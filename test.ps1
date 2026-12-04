@@ -43,6 +43,23 @@ if ($OneClick) {
     }
     $pids = @($devs | ForEach-Object { if ($_.InstanceId -match 'PID_([0-9A-Fa-f]{4})') { $matches[1].ToUpper() } })
     Write-Host ("[*] 检测到相机 PID: " + ($pids -join ", "))
+
+    # --- model gate: only ILCE-7RM3A (A7R3A) is supported -------------------
+    $models = @($devs | ForEach-Object { $_.FriendlyName } | Where-Object { $_ })
+    Write-Host ("[*] 检测到型号   : " + ($models -join " / "))
+    $isA7R3A = $false
+    foreach ($m in $models) {
+        if ($m -match 'ILCE-7RM3A' -or $m -match 'ILCE7RM3A' -or $m -match '7RM3A') { $isA7R3A = $true }
+    }
+    if (-not $isA7R3A) {
+        Write-Host ""
+        Write-Host "[X] 型号校验失败：本工具只支持 ILCE-7RM3A（A7R3A）。" -ForegroundColor Red
+        Write-Host "    检测到的型号：$($models -join ', ')" -ForegroundColor Red
+        Write-Host "    A7R3 / A7M3 / 其它机型请勿注入（偏移完全不同，会异常）。" -ForegroundColor Yellow
+        Read-Host "按回车退出"
+        exit 4
+    }
+    Write-Host "[OK] 型号校验通过：ILCE-7RM3A" -ForegroundColor Green
     if (-not ($pids -contains "0D99" -or $pids -contains "0336")) {
         Write-Host "[X] 相机不在「大容量存储」模式。" -ForegroundColor Red
         Write-Host "    请在相机上：MENU -> 设置 -> USB连接 -> 大容量存储" -ForegroundColor Yellow
@@ -181,3 +198,12 @@ $ErrorActionPreference = $prev
 exit (Show-Verdict "$root\build\last.log")
 
 
+
+
+# ---------------------------------------------------------------- one-click tail
+if ($OneClick) {
+    Write-Host ""
+    Write-Host "[OK] 注入完成 —— 相机上按 MENU，第 7 个大类就是拓展菜单。" -ForegroundColor Green
+    Write-Host "     卸载：双击 卸载.cmd   异常：拔电池 10 秒即可完全恢复" -ForegroundColor DarkGray
+    exit 0
+}
