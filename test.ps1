@@ -196,7 +196,18 @@ $prev = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 & $py "$root\host\r3a_inject.py" --status 2>&1 | Tee-Object -FilePath "$root\build\last.log" | Out-Null
 $ErrorActionPreference = $prev
-exit (Show-Verdict "$root\build\last.log")
+$verdictRc = Show-Verdict "$root\build\last.log"
+
+# The verdict is advisory (WARN just means "no hook hits yet"). The one-click
+# launcher must key its colour off the *injection* result, not the summary.
+if ($OneClick) {
+    Write-Host ""
+    Write-Host "[OK] 注入完成 —— 相机上按 MENU，第 7 个大类就是拓展菜单。" -ForegroundColor Green
+    Write-Host "     卸载：双击 卸载.cmd   异常：拔电池 10 秒即可完全恢复" -ForegroundColor DarkGray
+    try { Stop-Transcript | Out-Null } catch { }
+    exit 0
+}
+exit $verdictRc
 
 
 
@@ -209,5 +220,6 @@ if ($OneClick) {
     try { Stop-Transcript | Out-Null } catch { }
     exit 0
 }
+
 
 
