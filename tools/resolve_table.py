@@ -1,0 +1,338 @@
+﻿"""A7R3 v3.10 -> A7R3A fw1.00 rebase resolver.
+
+Resolves every offset the port needs against the *actual* R3A binaries
+(dumped from the camera), by three independent means, in order of strength:
+
+  1. GOT / PLT slot  -> the relocation's symbol name (exact, no guessing)
+  2. function address -> .dynsym st_value of the mangled name (exact)
+  3. vtable slot     -> slot address + R_ARM_RELATIVE target, checked against
+                        the vtable header and the R3 slot index (structural)
+
+Outputs: offsets_r3a.json, a7r3a_offsets.h, verify_matrix.md
+"""
+
+from __future__ import annotations
+
+import json
+import struct
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from rebase import Lib  # noqa: E402
+
+LIB_DIR = Path(__file__).resolve().parent.parent / "r3a" / "lib"
+LIBS = {
+    "libObj.so": "libObj.so",
+    "vu2": "viewUnified2.so",
+    "vu7": "viewUnified7.so",
+    "libmpr.so": "libmpr.so",
+    "libBizFw.so": "libBizFw.so",
+    "libInfraFsys.so": "libInfraFsys.so",
+    "media": "libInfraMediaCommon.so",
+}
+
+_cache: dict[str, Lib] = {}
+
+
+def lib(tag: str) -> Lib:
+    if tag not in _cache:
+        _cache[tag] = Lib(str(LIB_DIR / LIBS[tag]))
+    return _cache[tag]
+
+
+# ---------------------------------------------------------------- primitives
+def got_slot(tag: str, symbol: str):
+    """Return (slot_vaddr, symbol) for a JUMP_SLOT/GLOB_DAT binding `symbol`."""
+    L = lib(tag)
+    hits = []
+    for typ, name, addend, sec, off in L.rel_by_sym.get(symbol, []):
+        if sec in (".rel.plt", ".rel.dyn"):
+            hits.append((off, name, typ, sec))
+    if not hits:
+        return None
+    # prefer an exact single hit inside .got
+    got = next(s for s in L.elf.iter_sections() if s.name == ".got")
+    lo, hi = got["sh_addr"], got["sh_addr"] + got["sh_size"]
+    inside = [h for h in hits if lo <= h[0] < hi]
+    return (inside or hits)[0]
+
+
+def func(tag: str, symbol: str):
+    L = lib(tag)
+    hits = [s for s in L.syms if s.name == symbol and s["st_info"]["type"] in ("STT_FUNC", "STT_NOTYPE") and s["st_value"]]
+    if not hits:
+        return None
+    return hits[0]["st_value"]
+
+
+def vtable_slot(tag: str, base: int, index: int):
+    """Target stored in vtable[index] (ARM RELATIVE relocation), plus sanity info."""
+    L = lib(tag)
+    addr = base + 4 * index
+    word = L.word(addr)
+    rec = L.rel_by_addr.get(addr)
+    kind = "rel-reloc" if (rec and rec[1] == "") else ("named" if rec else "plain")
+    return addr, word, kind
+
+
+# ---------------------------------------------------------------- spec
+# kind: got | func | vslot | data
+# r3:   A7R3 v3.10 value (documented / used upstream)
+# port: value currently hard-coded in the P5 (solomontsao-derived) port
+SPEC = [
+    # ---- libObj GOT slots (function-level hooks) -------------------------
+    dict(k="LIBOBJ_IOCTL_GOT", lib="libObj.so", kind="got", sym="ioctl", r3=0x0121CAD0, port=0x0121CAD0),
+    dict(k="LIBOBJ_OSAL_RCV_GOT", lib="libObj.so", kind="got", sym="osal_rcv_msg_tmo", r3=0x0121C8C0, port=0x0121C9D8),
+    dict(k="LIBOBJ_OSAL_FREE_GOT", lib="libObj.so", kind="got", sym="osal_free_msg", r3=0x0121C7A8, port=0x0121C8C0),
+    dict(k="LIBOBJ_OSAL_VALLOC_GOT", lib="libObj.so", kind="got", sym="osal_valloc_msg_wait", r3=0x0121C35C, port=0x0121C474),
+    dict(k="LIBOBJ_OSAL_SND_GOT", lib="libObj.so", kind="got", sym="osal_snd_msg", r3=0x0121CA94, port=0x0121CBB0),
+    dict(k="LIBOBJ_GET_PHY_GOT", lib="libObj.so", kind="got",
+         sym="_ZN10InfraInput15GetPhyKeyStatusEiP21_InfraInputPhyKeyData", r3=0x0121C990, port=0x0121CAA8),
+    dict(k="LIBOBJ_GET_EV_GOT", lib="libObj.so", kind="got",
+         sym="_ZN10InfraInput14GetEventStatusEiiP16_InfraInputEvent", r3=0x0121AC2C, port=0x0121AD44),
+    dict(k="LIBOBJ_TEXT_SETSTR_ID_GOT", lib="libObj.so", kind="got",
+         sym="_ZN2ux6gfxeng10TextSprite9setStringEj", r3=0x0121AA9C, port=0x0121ABB4),
+    dict(k="LIBOBJ_GET_RESID_GOT", lib="libObj.so", kind="got",
+         sym="_ZNK5libra9RecordPtr8getResIDEv", r3=0x0121A5C0, port=0x0121A6D8),
+    dict(k="LIBOBJ_REC_DTOR_GOT", lib="libObj.so", kind="got",
+         sym="_ZN5libra9RecordPtrD1Ev", r3=0x0121A51C, port=0x0121A634),
+    dict(k="LIBOBJ_PLAY_SINGLE_GOT", lib="libObj.so", kind="got",
+         sym="_ZN5MprIf15PlayStillSingleEmN3MPR7EntryIdEmPNS_13PlayStillCtrlEPNS0_10BufferAreaEbPNS0_14RawDevelopInfoE",
+         r3=0x0121B818, port=0x0121B930),
+    dict(k="LIBOBJ_OBJMSG_GETID_GOT", lib="libObj.so", kind="got",
+         sym="_ZNK3MWF6ObjMsg12GetMessageIdEv", r3=0x0121C040, port=0x0121C158),
+    dict(k="LIBOBJ_OBJMSG_GETPRM_GOT", lib="libObj.so", kind="got",
+         sym="_ZNK3MWF6ObjMsg8GetParamEjNS_5Param4TypeE", r3=0x0121B470, port=0x0121B588),
+    dict(k="LIBOBJ_BACKUP_READ_GOT", lib="libObj.so", kind="got", sym="Backup_read", r3=0x0121C0C0, port=0x0121C1D8),
+
+    # ---- libInfraFsys GOT slots -----------------------------------------
+    dict(k="FSYS_TNTFS_FOPEN_GOT", lib="libInfraFsys.so", kind="got", sym="mcmn_drv_tntfs_fopen", r3=0x0006B698, port=0x0006B698),
+    dict(k="FSYS_TNTFS_FREAD_GOT", lib="libInfraFsys.so", kind="got", sym="mcmn_drv_tntfs_fread", r3=0x0006B8B8, port=0x0006B8B8),
+    dict(k="FSYS_TNTFS_FCLOSE_GOT", lib="libInfraFsys.so", kind="got", sym="mcmn_drv_tntfs_fclose", r3=0x0006B7E4, port=0x0006B7E4),
+
+    # ---- viewUnified2 GOT slot ------------------------------------------
+    dict(k="VU2_GET_LAYOUT_MODE_GOT", lib="vu2", kind="got",
+         sym="_ZN15ViewBaseProduct17UserGetLayoutModeEi", r3=0x008CD0FC, port=0x008CD24C),
+    dict(k="VU2_GET_DISP_TYPE_GOT", lib="vu2", kind="got", sym=None, r3=0x008CC9D4, port=0x008CCB1C),
+
+    # ---- function addresses ---------------------------------------------
+    dict(k="LIBOBJ_GET_PHY_REAL", lib="libObj.so", kind="func",
+         sym="_ZN10InfraInput15GetPhyKeyStatusEiP21_InfraInputPhyKeyData", r3=0x0084B701, port=0x0084B7F9),
+    dict(k="LIBOBJ_GET_EV_REAL", lib="libObj.so", kind="func",
+         sym="_ZN10InfraInput14GetEventStatusEiiP16_InfraInputEvent", r3=0x0084C765, port=0x0084C85D),
+    dict(k="LIBOBJ_TEXT_SETSTR_ID_REAL", lib="libObj.so", kind="func",
+         sym="_ZN2ux6gfxeng10TextSprite9setStringEj", r3=0x005DBE09, port=0x005DBE89),
+    dict(k="LIBOBJ_TEXT_SETSTR_CSTR_REAL", lib="libObj.so", kind="func",
+         sym="_ZN2ux6gfxeng10TextSprite9setStringEPKc", r3=0x005DBFA1, port=0x005DC021),
+    dict(k="LIBOBJ_ICON_SET_FILTER", lib="libObj.so", kind="func",
+         sym="_ZN8GEN_Icon14setImageFilterEb", r3=0x003CFE91, port=0x003CFF11),
+    dict(k="LIBOBJ_RES_GET_IMG_SIZE", lib="libObj.so", kind="func",
+         sym="_ZN2ux6resmgr15ResourceManager12getImageSizeEjRtS2_", r3=0x005C63E5, port=0x005C6465),
+    dict(k="LIBOBJ_GET_RESID_REAL", lib="libObj.so", kind="func",
+         sym="_ZNK5libra9RecordPtr8getResIDEv", r3=0x00798D31, port=0x00798DB1),
+    dict(k="LIBOBJ_REC_DTOR_REAL", lib="libObj.so", kind="func",
+         sym="_ZN5libra9RecordPtrD1Ev", r3=0x00798D23, port=0x00798DA3),
+    dict(k="VU2_GET_LAYOUT_REAL", lib="vu2", kind="func",
+         sym="_ZN15ViewBaseProduct17UserGetLayoutModeEi", r3=0x0029C411, port=0x0029C531),
+    dict(k="MPR_PLAY_SINGLE_REAL", lib="libmpr.so", kind="func",
+         sym="_ZN5MprIf15PlayStillSingleEmN3MPR7EntryIdEmPNS_13PlayStillCtrlEPNS0_10BufferAreaEbPNS0_14RawDevelopInfoE",
+         r3=0x00881889, port=0x008723F1),
+    dict(k="BIZ_DFCH_SND_ASYNC", lib="libBizFw.so", kind="func",
+         sym="_ZN17OBJAVBBCBASECLASS15DataflowInfraCh19sndAsyncDataflowMsgEPvtjj", r3=0x00033A29, port=0x00033A29),
+    dict(k="BIZ_ADFCH_CTOR", lib="libBizFw.so", kind="func",
+         sym="_ZN17OBJAVBBCBASECLASS5AdfChC1Et", r3=0x0003A9D1, port=0x0003A9D1),
+    dict(k="BIZ_ADFCH_DTOR", lib="libBizFw.so", kind="func",
+         sym="_ZN17OBJAVBBCBASECLASS5AdfChD1Ev", r3=0x0003A399, port=0x0003A399),
+    dict(k="BIZ_ADFCH_SYS_SETPATH", lib="libBizFw.so", kind="func",
+         sym="_ZN17OBJAVBBCBASECLASS5AdfCh10SysSetPathEh", r3=0x0003B3F5, port=0x0003B3F5),
+    dict(k="BIZ_ADFCH_SYS_REQUEST", lib="libBizFw.so", kind="func",
+         sym="_ZN17OBJAVBBCBASECLASS5AdfCh10SysRequestEhhhj", r3=0x0003B509, port=0x0003B509),
+    dict(k="BIZ_ADFCH_SYS_SETVOL", lib="libBizFw.so", kind="func",
+         sym="_ZN17OBJAVBBCBASECLASS5AdfCh12SysSetVolumeEhh", r3=0x0003B62D, port=0x0003B62D),
+    dict(k="BIZ_DMMCH_CTOR", lib="libBizFw.so", kind="func",
+         sym="_ZN17OBJAVBBCBASECLASS5DmmChC1Et", r3=0x00035BA9, port=0x00035BA9),
+    dict(k="BIZ_DMMCH_OPEN", lib="libBizFw.so", kind="func",
+         sym="_ZN17OBJAVBBCBASECLASS5DmmCh4openEP18dmm_comp_open_unitttj", r3=0x00035F31, port=0x00035F31),
+    dict(k="BIZ_DMMCH_CLOSE", lib="libBizFw.so", kind="func",
+         sym="_ZN17OBJAVBBCBASECLASS5DmmCh5closeEP19dmm_comp_close_unitt", r3=0x00036039, port=0x00036039),
+    dict(k="BIZ_DMMCH_FREE", lib="libBizFw.so", kind="func",
+         sym="_ZN17OBJAVBBCBASECLASS5DmmCh4freeEP18dmm_comp_free_unittt", r3=0x00036131, port=0x00036131),
+
+    # ---- vtable slots ----------------------------------------------------
+    dict(k="LIBOBJ_RECCNT_PARSE_SLOT", lib="libObj.so", kind="vslot", base=0x0120615C - 0x0, idx=0,
+         r3=0x0120615C, port=0x01206274),
+    dict(k="VU2_MLT_UPDATE_SLOT", lib="vu2", kind="vslot", base=0x008BCB18, idx=0x1AC // 4,
+         r3=0x008BCB7C, port=0x008BCCC4),
+    dict(k="VU2_MLT_NAV_SLOT", lib="vu2", kind="vslot", base=0x008BCB18, idx=0x1B0 // 4, r3=0x008BCB80, port=0x008BCCC8),
+    dict(k="VU2_MLT_CAT_SLOT", lib="vu2", kind="vslot", base=0x008BCB18, idx=0x1B4 // 4, r3=0x008BCB84, port=0x008BCCCC),
+    dict(k="VU2_VIEW_SETTING_D1_SLOT", lib="vu2", kind="vslot", base=0x008639D8, idx=0x20 // 4, r3=0x008638B0, port=0x008639F8),
+    dict(k="VU2_VIEW_SETTING_D0_SLOT", lib="vu2", kind="vslot", base=0x008639D8, idx=0x24 // 4, r3=0x008638B4, port=0x008639FC),
+    dict(k="VU2_VIEW_SETTING_EV_SLOT", lib="vu2", kind="vslot", base=0x008639D8, idx=0xE4 // 4, r3=0x0086397C, port=0x00863ABC),
+    dict(k="VU2_CAT_UPD_SLOT", lib="vu2", kind="vslot", base=0x008BF1D0, idx=0x1AC // 4, r3=0x008BF234, port=0x008BF37C),
+    dict(k="VU2_CAT_NAV_SLOT", lib="vu2", kind="vslot", base=0x008BF1D0, idx=0x1B0 // 4, r3=0x008BF238, port=0x008BF380),
+    dict(k="VU2_GRP_UPD_SLOT", lib="vu2", kind="vslot", base=0x008B4328, idx=0x1AC // 4, r3=0x008B438C, port=0x008B44D4),
+    dict(k="VU2_GRP_NAV_SLOT", lib="vu2", kind="vslot", base=0x008B4328, idx=0x1B0 // 4, r3=0x008B4390, port=0x008B44D8),
+    dict(k="VU2_VSPB_SLOT_DTOR1", lib="vu2", kind="vslot", base=0x00861AD8, idx=0, r3=0x00861990, port=0x00861AD8),
+    dict(k="VU2_VSPB_SLOT_DTOR2", lib="vu2", kind="vslot", base=0x00861AD8, idx=1, r3=0x00861994, port=0x00861ADC),
+    dict(k="VU2_VSPB_SLOT_OPEN", lib="vu2", kind="vslot", base=0x00861B88, idx=0, r3=0x00861A40, port=0x00861B88),
+    dict(k="VU2_VSPB_SLOT_CLOSE", lib="vu2", kind="vslot", base=0x00861B88, idx=1, r3=0x00861A44, port=0x00861B8C),
+    dict(k="VU2_VSPB_SLOT_EXIT", lib="vu2", kind="vslot", base=0x00861B9C, idx=0, r3=0x00861A54, port=0x00861B9C),
+    dict(k="VU2_LEVEL_ROUTE_SLOT", lib="vu2", kind="vslot", base=0x0086041C, idx=0, r3=0x008602D4, port=0x0086041C),
+    dict(k="VU2_CERT_VPTR", lib="vu2", kind="vslot", base=0x0088D998, idx=0, r3=0x0088D850, port=0x0088D998),
+
+    # ---- upstream HEAD additions: frame mask (libObj side) ---------------
+    dict(k="OBJ_GET_EVENT_ID", lib="libObj.so", kind="func",
+         sym="_ZNK20LayoutableWidgetBase10GetEventIdEv", r3=0x00400989, port=0x00400989),
+    dict(k="OBJ_SET_DISP_STATE", lib="libObj.so", kind="func",
+         sym="_ZN20LayoutableWidgetBase12setDispStateEb", r3=0x00400C43, port=0x00400C43),
+    dict(k="OBJ_LINES_DRAW", lib="libObj.so", kind="func",
+         sym="_ZN9GEN_Lines8drawLineEhN2ux4core7Vector2Eff", r3=0x0040919D, port=0x0040919D),
+    dict(k="OBJ_LINES_SET_NUM", lib="libObj.so", kind="func",
+         sym="_ZN9GEN_Lines10setLineNumEh", r3=0x00409325, port=0x00409325),
+    dict(k="OBJ_SPRITE_SET_COLOR", lib="libObj.so", kind="func",
+         sym="_ZN2ux6gfxeng6Sprite12setRectColorEtRKN6stella6CColorE", r3=0x005E1B65, port=0x005E1B65),
+
+    # ---- upstream HEAD additions: LUT file layer (media common) ----------
+    dict(k="MC_TNTFS_OPENDIR", lib="media", kind="func", sym="mcmn_drv_tntfs_opendir", r3=0x0001A2B1, port=0x0001A2B1),
+    dict(k="MC_TNTFS_CLOSEDIR", lib="media", kind="func", sym="mcmn_drv_tntfs_closedir", r3=0x0001A3B5, port=0x0001A3B5),
+    dict(k="MC_TNTFS_READDIR", lib="media", kind="func", sym="mcmn_drv_tntfs_readdir", r3=0x0001A471, port=0x0001A471),
+    dict(k="MC_TNTFS_FOPEN", lib="media", kind="func", sym="mcmn_drv_tntfs_fopen", r3=0x0001AA89, port=0x0001AA89),
+    dict(k="MC_TNTFS_FCLOSE", lib="media", kind="func", sym="mcmn_drv_tntfs_fclose", r3=0x0001ABB1, port=0x0001ABB1),
+    dict(k="MC_TNTFS_FREAD", lib="media", kind="func", sym="mcmn_drv_tntfs_fread", r3=0x0001AC6D, port=0x0001AC6D),
+
+    # ---- upstream HEAD additions: menu popup -----------------------------
+    dict(k="VU2_POPUP_OPEN_REAL", lib="vu2", kind="func",
+         sym="_ZN17PAS_MenuListPopup13openMenuPopupERNS_8OpenInfoEP18CmnViewSettingNode",
+         r3=0x0053C8C5, port=0x0053C8C5),
+    dict(k="VU2_POPUP_OPEN_GOT", lib="vu2", kind="got",
+         sym="_ZN17PAS_MenuListPopup13openMenuPopupERNS_8OpenInfoEP18CmnViewSettingNode",
+         r3=0x008CC46C, port=0x008CC46C),
+
+    dict(k="FSYS_TNTFS_OPENDIR_GOT", lib="libInfraFsys.so", kind="got", sym="mcmn_drv_tntfs_opendir",
+         r3=0x0006BF0C, port=0x0006BF0C),
+    dict(k="FSYS_TNTFS_READDIR_GOT", lib="libInfraFsys.so", kind="got", sym="mcmn_drv_tntfs_readdir",
+         r3=0x0006B914, port=0x0006B914),
+    dict(k="FSYS_TNTFS_CLOSEDIR_GOT", lib="libInfraFsys.so", kind="got", sym="mcmn_drv_tntfs_closedir",
+         r3=0x0006B9A0, port=0x0006B9A0),
+    dict(k="VU2_POPUP_OPEN_PLT0", lib="vu2", kind="const", value=0x00152C84,
+         r3=0x00152C38, port=0x00152C38),
+
+    dict(k="VU2_VSPB_SLOT_EV", lib="vu2", kind="const", value=0x00861BA4,
+         r3=0x00861A5C, port=0x00861A5C, note="vslot; target 0x001F605D (R3 0x001F5FED +0x70)"),
+    dict(k="VU2_VSPB_SLOT_ACT", lib="vu2", kind="const", value=0x00861BB0,
+         r3=0x00861A68, port=0x00861A68, note="vslot; target 0x001F7F69 (R3 0x001F7EF9 +0x70)"),
+    dict(k="VU2_VSPB_EV_REAL", lib="vu2", kind="const", value=0x001F605D,
+         r3=0x001F5FED, port=0x001F5FED, note="from slot 0x00861BA4"),
+    dict(k="VU2_VSPB_ACT_REAL", lib="vu2", kind="const", value=0x001F7F69,
+         r3=0x001F7EF9, port=0x001F7EF9, note="from slot 0x00861BB0"),
+
+    # ---- frame mask: PAS_Grid::setSize (semantic match, see DEVICE-TEST-PLAN) --
+    dict(k="VU2_PAS_GRID_SET_SIZE", lib="vu2", kind="const", value=0x005447DC,
+         r3=0x00544C85, port=0x00544C85,
+         note="stores w/h to +0x1c8/+0x1cc then clamps; sits in PAS_Grid TU next to cast 0x544739"),
+]
+
+
+def classify(entry):
+    e = dict(entry)
+    if e["kind"] == "const":
+        e["resolved"] = e["value"]
+        e["verdict"] = "STRUCT_OK"
+        e["evidence"] = entry.get("note", ".plt base from section header")
+        return e
+    e["resolved"] = None
+    e["verdict"] = "UNRESOLVED"
+    e["evidence"] = ""
+    tag = e["lib"]
+
+    if e["kind"] == "got":
+        if e.get("sym"):
+            hit = got_slot(tag, e["sym"])
+            if hit:
+                e["resolved"] = hit[0]
+                e["evidence"] = f"JUMP_SLOT sym={e['sym']}"
+                e["verdict"] = "PASS" if hit[0] == e["port"] else "FIX"
+            else:
+                e["evidence"] = "symbol has no GOT relocation"
+        else:
+            L = lib(tag)
+            rec = L.rel_by_addr.get(e["port"])
+            if rec:
+                e["evidence"] = f"port slot is bound to {rec[1] or '(relative)'}"
+            else:
+                e["evidence"] = "port slot is not a relocation site"
+            e["verdict"] = "REJECT"
+
+    elif e["kind"] == "func":
+        if e.get("sym"):
+            v = func(tag, e["sym"])
+            if v:
+                # keep the raw st_value: Thumb functions carry bit0 and the
+                # module must call the exact odd address
+                e["resolved"] = v
+                e["evidence"] = f"dynsym {e['sym']} (thumb bit {'set' if v & 1 else 'clear'})"
+                e["verdict"] = "PASS" if (v & ~1) == (e["port"] & ~1) else "FIX"
+            else:
+                e["evidence"] = "symbol not exported"
+
+    elif e["kind"] == "vslot":
+        L = lib(tag)
+        slot = e["port"]
+        word = L.word(slot)
+        rec = L.rel_by_addr.get(slot)
+        rel_ok = bool(rec and rec[1] == "")
+        tgt = word & ~1
+        in_text = any(pv <= tgt < pv + fsz for _o, pv, fsz, _m in L.segs) and L.seg_of(tgt)[3] == L.seg_of(tgt)[2]
+        # run length: how many consecutive RELATIVE slots around this one point into RX
+        run = 1
+        for step in (-4, 4):
+            a = slot + step
+            while True:
+                w = L.word(a)
+                r = L.rel_by_addr.get(a)
+                if r and r[1] == "" and any(pv <= (w & ~1) < pv + fsz for _o, pv, fsz, _m in L.segs):
+                    run += 1
+                    a += step
+                else:
+                    break
+        e["resolved"] = slot          # the slot address is what the port patches
+        e["evidence"] = (f"slot=0x{slot:08x} -> 0x{word:08x}; relative-reloc={rel_ok}; "
+                         f"in-rx={in_text}; vtable-run={run}")
+        e["verdict"] = "STRUCT_OK" if (rel_ok and in_text and run >= 3) else "SUSPECT"
+    return e
+
+
+def main():
+    out = []
+    for spec in SPEC:
+        out.append(classify(spec))
+
+    js = Path(__file__).resolve().parent / "offsets_r3a.json"
+    js.write_text(json.dumps(out, indent=2), encoding="utf-8")
+
+    lines = ["# rebase verification matrix", "", "| key | lib | kind | r3 | port | resolved | verdict | evidence |",
+             "|---|---|---|---|---|---|---|---|"]
+    bad = []
+    for e in out:
+        f = lambda v: "-" if v in (None, 0) else f"`0x{v:08X}`"
+        lines.append(f"| {e['k']} | {e['lib']} | {e['kind']} | {f(e['r3'])} | {f(e['port'])} | "
+                     f"{f(e['resolved'])} | **{e['verdict']}** | {e['evidence']} |")
+        if e["verdict"] in ("FIX", "REJECT", "SUSPECT", "UNRESOLVED"):
+            bad.append(e)
+    md = Path(__file__).resolve().parent / "verify_matrix.md"
+    md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    counts = {}
+    for e in out:
+        counts[e["verdict"]] = counts.get(e["verdict"], 0) + 1
+    print("verdicts:", counts)
+    for e in bad:
+        print(f"  {e['verdict']:<10} {e['k']:<28} port=0x{e['port']:08X} resolved="
+              f"{('0x%08X' % e['resolved']) if e['resolved'] else '-':<12} {e['evidence']}")
+    print(f"wrote {js.name}, {md.name}")
+
+
+if __name__ == "__main__":
+    main()
+

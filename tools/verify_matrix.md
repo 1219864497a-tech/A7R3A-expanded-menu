@@ -1,0 +1,98 @@
+# rebase verification matrix
+
+| key | lib | kind | r3 | port | resolved | verdict | evidence |
+|---|---|---|---|---|---|---|---|
+| LIBOBJ_IOCTL_GOT | libObj.so | got | `0x0121CAD0` | `0x0121CAD0` | `0x0121CBEC` | **FIX** | JUMP_SLOT sym=ioctl |
+| LIBOBJ_OSAL_RCV_GOT | libObj.so | got | `0x0121C8C0` | `0x0121C9D8` | `0x0121C9D8` | **PASS** | JUMP_SLOT sym=osal_rcv_msg_tmo |
+| LIBOBJ_OSAL_FREE_GOT | libObj.so | got | `0x0121C7A8` | `0x0121C8C0` | `0x0121C8C0` | **PASS** | JUMP_SLOT sym=osal_free_msg |
+| LIBOBJ_OSAL_VALLOC_GOT | libObj.so | got | `0x0121C35C` | `0x0121C474` | `0x0121C474` | **PASS** | JUMP_SLOT sym=osal_valloc_msg_wait |
+| LIBOBJ_OSAL_SND_GOT | libObj.so | got | `0x0121CA94` | `0x0121CBB0` | `0x0121CBB0` | **PASS** | JUMP_SLOT sym=osal_snd_msg |
+| LIBOBJ_GET_PHY_GOT | libObj.so | got | `0x0121C990` | `0x0121CAA8` | `0x0121CAA8` | **PASS** | JUMP_SLOT sym=_ZN10InfraInput15GetPhyKeyStatusEiP21_InfraInputPhyKeyData |
+| LIBOBJ_GET_EV_GOT | libObj.so | got | `0x0121AC2C` | `0x0121AD44` | `0x0121AD44` | **PASS** | JUMP_SLOT sym=_ZN10InfraInput14GetEventStatusEiiP16_InfraInputEvent |
+| LIBOBJ_TEXT_SETSTR_ID_GOT | libObj.so | got | `0x0121AA9C` | `0x0121ABB4` | `0x0121ABB4` | **PASS** | JUMP_SLOT sym=_ZN2ux6gfxeng10TextSprite9setStringEj |
+| LIBOBJ_GET_RESID_GOT | libObj.so | got | `0x0121A5C0` | `0x0121A6D8` | `0x0121A6D8` | **PASS** | JUMP_SLOT sym=_ZNK5libra9RecordPtr8getResIDEv |
+| LIBOBJ_REC_DTOR_GOT | libObj.so | got | `0x0121A51C` | `0x0121A634` | `0x0121A634` | **PASS** | JUMP_SLOT sym=_ZN5libra9RecordPtrD1Ev |
+| LIBOBJ_PLAY_SINGLE_GOT | libObj.so | got | `0x0121B818` | `0x0121B930` | `0x0121B930` | **PASS** | JUMP_SLOT sym=_ZN5MprIf15PlayStillSingleEmN3MPR7EntryIdEmPNS_13PlayStillCtrlEPNS0_10BufferAreaEbPNS0_14RawDevelopInfoE |
+| LIBOBJ_OBJMSG_GETID_GOT | libObj.so | got | `0x0121C040` | `0x0121C158` | `0x0121C158` | **PASS** | JUMP_SLOT sym=_ZNK3MWF6ObjMsg12GetMessageIdEv |
+| LIBOBJ_OBJMSG_GETPRM_GOT | libObj.so | got | `0x0121B470` | `0x0121B588` | `0x0121B588` | **PASS** | JUMP_SLOT sym=_ZNK3MWF6ObjMsg8GetParamEjNS_5Param4TypeE |
+| LIBOBJ_BACKUP_READ_GOT | libObj.so | got | `0x0121C0C0` | `0x0121C1D8` | `0x0121C1D8` | **PASS** | JUMP_SLOT sym=Backup_read |
+| FSYS_TNTFS_FOPEN_GOT | libInfraFsys.so | got | `0x0006B698` | `0x0006B698` | `0x0006B698` | **PASS** | JUMP_SLOT sym=mcmn_drv_tntfs_fopen |
+| FSYS_TNTFS_FREAD_GOT | libInfraFsys.so | got | `0x0006B8B8` | `0x0006B8B8` | `0x0006B8B8` | **PASS** | JUMP_SLOT sym=mcmn_drv_tntfs_fread |
+| FSYS_TNTFS_FCLOSE_GOT | libInfraFsys.so | got | `0x0006B7E4` | `0x0006B7E4` | `0x0006B7E4` | **PASS** | JUMP_SLOT sym=mcmn_drv_tntfs_fclose |
+| VU2_GET_LAYOUT_MODE_GOT | vu2 | got | `0x008CD0FC` | `0x008CD24C` | `0x008CD24C` | **PASS** | JUMP_SLOT sym=_ZN15ViewBaseProduct17UserGetLayoutModeEi |
+| VU2_GET_DISP_TYPE_GOT | vu2 | got | `0x008CC9D4` | `0x008CCB1C` | - | **REJECT** | port slot is bound to _ZN18WrapperSettingUtilD2Ev |
+| LIBOBJ_GET_PHY_REAL | libObj.so | func | `0x0084B701` | `0x0084B7F9` | `0x0084B7F9` | **PASS** | dynsym _ZN10InfraInput15GetPhyKeyStatusEiP21_InfraInputPhyKeyData (thumb bit set) |
+| LIBOBJ_GET_EV_REAL | libObj.so | func | `0x0084C765` | `0x0084C85D` | `0x0084C85D` | **PASS** | dynsym _ZN10InfraInput14GetEventStatusEiiP16_InfraInputEvent (thumb bit set) |
+| LIBOBJ_TEXT_SETSTR_ID_REAL | libObj.so | func | `0x005DBE09` | `0x005DBE89` | `0x005DBE89` | **PASS** | dynsym _ZN2ux6gfxeng10TextSprite9setStringEj (thumb bit set) |
+| LIBOBJ_TEXT_SETSTR_CSTR_REAL | libObj.so | func | `0x005DBFA1` | `0x005DC021` | `0x005DC021` | **PASS** | dynsym _ZN2ux6gfxeng10TextSprite9setStringEPKc (thumb bit set) |
+| LIBOBJ_ICON_SET_FILTER | libObj.so | func | `0x003CFE91` | `0x003CFF11` | `0x003CFF11` | **PASS** | dynsym _ZN8GEN_Icon14setImageFilterEb (thumb bit set) |
+| LIBOBJ_RES_GET_IMG_SIZE | libObj.so | func | `0x005C63E5` | `0x005C6465` | `0x005C6465` | **PASS** | dynsym _ZN2ux6resmgr15ResourceManager12getImageSizeEjRtS2_ (thumb bit set) |
+| LIBOBJ_GET_RESID_REAL | libObj.so | func | `0x00798D31` | `0x00798DB1` | `0x00798DB1` | **PASS** | dynsym _ZNK5libra9RecordPtr8getResIDEv (thumb bit set) |
+| LIBOBJ_REC_DTOR_REAL | libObj.so | func | `0x00798D23` | `0x00798DA3` | `0x00798DA3` | **PASS** | dynsym _ZN5libra9RecordPtrD1Ev (thumb bit set) |
+| VU2_GET_LAYOUT_REAL | vu2 | func | `0x0029C411` | `0x0029C531` | `0x0029C531` | **PASS** | dynsym _ZN15ViewBaseProduct17UserGetLayoutModeEi (thumb bit set) |
+| MPR_PLAY_SINGLE_REAL | libmpr.so | func | `0x00881889` | `0x008723F1` | `0x008723F1` | **PASS** | dynsym _ZN5MprIf15PlayStillSingleEmN3MPR7EntryIdEmPNS_13PlayStillCtrlEPNS0_10BufferAreaEbPNS0_14RawDevelopInfoE (thumb bit set) |
+| BIZ_DFCH_SND_ASYNC | libBizFw.so | func | `0x00033A29` | `0x00033A29` | `0x00033A29` | **PASS** | dynsym _ZN17OBJAVBBCBASECLASS15DataflowInfraCh19sndAsyncDataflowMsgEPvtjj (thumb bit set) |
+| BIZ_ADFCH_CTOR | libBizFw.so | func | `0x0003A9D1` | `0x0003A9D1` | `0x0003A9D1` | **PASS** | dynsym _ZN17OBJAVBBCBASECLASS5AdfChC1Et (thumb bit set) |
+| BIZ_ADFCH_DTOR | libBizFw.so | func | `0x0003A399` | `0x0003A399` | `0x0003A399` | **PASS** | dynsym _ZN17OBJAVBBCBASECLASS5AdfChD1Ev (thumb bit set) |
+| BIZ_ADFCH_SYS_SETPATH | libBizFw.so | func | `0x0003B3F5` | `0x0003B3F5` | `0x0003B3F5` | **PASS** | dynsym _ZN17OBJAVBBCBASECLASS5AdfCh10SysSetPathEh (thumb bit set) |
+| BIZ_ADFCH_SYS_REQUEST | libBizFw.so | func | `0x0003B509` | `0x0003B509` | `0x0003B509` | **PASS** | dynsym _ZN17OBJAVBBCBASECLASS5AdfCh10SysRequestEhhhj (thumb bit set) |
+| BIZ_ADFCH_SYS_SETVOL | libBizFw.so | func | `0x0003B62D` | `0x0003B62D` | `0x0003B62D` | **PASS** | dynsym _ZN17OBJAVBBCBASECLASS5AdfCh12SysSetVolumeEhh (thumb bit set) |
+| BIZ_DMMCH_CTOR | libBizFw.so | func | `0x00035BA9` | `0x00035BA9` | `0x00035BA9` | **PASS** | dynsym _ZN17OBJAVBBCBASECLASS5DmmChC1Et (thumb bit set) |
+| BIZ_DMMCH_OPEN | libBizFw.so | func | `0x00035F31` | `0x00035F31` | `0x00035F31` | **PASS** | dynsym _ZN17OBJAVBBCBASECLASS5DmmCh4openEP18dmm_comp_open_unitttj (thumb bit set) |
+| BIZ_DMMCH_CLOSE | libBizFw.so | func | `0x00036039` | `0x00036039` | `0x00036039` | **PASS** | dynsym _ZN17OBJAVBBCBASECLASS5DmmCh5closeEP19dmm_comp_close_unitt (thumb bit set) |
+| BIZ_DMMCH_FREE | libBizFw.so | func | `0x00036131` | `0x00036131` | `0x00036131` | **PASS** | dynsym _ZN17OBJAVBBCBASECLASS5DmmCh4freeEP18dmm_comp_free_unittt (thumb bit set) |
+| LIBOBJ_RECCNT_PARSE_SLOT | libObj.so | vslot | `0x0120615C` | `0x01206274` | `0x01206274` | **STRUCT_OK** | slot=0x01206274 -> 0x008641f5; relative-reloc=True; in-rx=True; vtable-run=82 |
+| VU2_MLT_UPDATE_SLOT | vu2 | vslot | `0x008BCB7C` | `0x008BCCC4` | `0x008BCCC4` | **STRUCT_OK** | slot=0x008bccc4 -> 0x0056f06d; relative-reloc=True; in-rx=True; vtable-run=15 |
+| VU2_MLT_NAV_SLOT | vu2 | vslot | `0x008BCB80` | `0x008BCCC8` | `0x008BCCC8` | **STRUCT_OK** | slot=0x008bccc8 -> 0x0056e7cb; relative-reloc=True; in-rx=True; vtable-run=15 |
+| VU2_MLT_CAT_SLOT | vu2 | vslot | `0x008BCB84` | `0x008BCCCC` | `0x008BCCCC` | **STRUCT_OK** | slot=0x008bcccc -> 0x0056e783; relative-reloc=True; in-rx=True; vtable-run=15 |
+| VU2_VIEW_SETTING_D1_SLOT | vu2 | vslot | `0x008638B0` | `0x008639F8` | `0x008639F8` | **STRUCT_OK** | slot=0x008639f8 -> 0x00207585; relative-reloc=True; in-rx=True; vtable-run=4 |
+| VU2_VIEW_SETTING_D0_SLOT | vu2 | vslot | `0x008638B4` | `0x008639FC` | `0x008639FC` | **STRUCT_OK** | slot=0x008639fc -> 0x002075f1; relative-reloc=True; in-rx=True; vtable-run=4 |
+| VU2_CAT_UPD_SLOT | vu2 | vslot | `0x008BF234` | `0x008BF37C` | `0x008BF37C` | **STRUCT_OK** | slot=0x008bf37c -> 0x0057ddf9; relative-reloc=True; in-rx=True; vtable-run=14 |
+| VU2_CAT_NAV_SLOT | vu2 | vslot | `0x008BF238` | `0x008BF380` | `0x008BF380` | **STRUCT_OK** | slot=0x008bf380 -> 0x0057d6fd; relative-reloc=True; in-rx=True; vtable-run=14 |
+| VU2_GRP_UPD_SLOT | vu2 | vslot | `0x008B438C` | `0x008B44D4` | `0x008B44D4` | **STRUCT_OK** | slot=0x008b44d4 -> 0x0053884d; relative-reloc=True; in-rx=True; vtable-run=14 |
+| VU2_GRP_NAV_SLOT | vu2 | vslot | `0x008B4390` | `0x008B44D8` | `0x008B44D8` | **STRUCT_OK** | slot=0x008b44d8 -> 0x00538625; relative-reloc=True; in-rx=True; vtable-run=14 |
+| VU2_VSPB_SLOT_DTOR1 | vu2 | vslot | `0x00861990` | `0x00861AD8` | `0x00861AD8` | **STRUCT_OK** | slot=0x00861ad8 -> 0x001eada9; relative-reloc=True; in-rx=True; vtable-run=4 |
+| VU2_VSPB_SLOT_DTOR2 | vu2 | vslot | `0x00861994` | `0x00861ADC` | `0x00861ADC` | **STRUCT_OK** | slot=0x00861adc -> 0x001eadf1; relative-reloc=True; in-rx=True; vtable-run=4 |
+| VU2_VSPB_SLOT_OPEN | vu2 | vslot | `0x00861A40` | `0x00861B88` | `0x00861B88` | **STRUCT_OK** | slot=0x00861b88 -> 0x001f5aeb; relative-reloc=True; in-rx=True; vtable-run=14 |
+| VU2_VSPB_SLOT_CLOSE | vu2 | vslot | `0x00861A44` | `0x00861B8C` | `0x00861B8C` | **STRUCT_OK** | slot=0x00861b8c -> 0x001f5b75; relative-reloc=True; in-rx=True; vtable-run=14 |
+| VU2_VSPB_SLOT_EXIT | vu2 | vslot | `0x00861A54` | `0x00861B9C` | `0x00861B9C` | **STRUCT_OK** | slot=0x00861b9c -> 0x001f7a2d; relative-reloc=True; in-rx=True; vtable-run=14 |
+| VU2_LEVEL_ROUTE_SLOT | vu2 | vslot | `0x008602D4` | `0x0086041C` | `0x0086041C` | **STRUCT_OK** | slot=0x0086041c -> 0x0017a121; relative-reloc=True; in-rx=True; vtable-run=4 |
+| VU2_CERT_VPTR | vu2 | vslot | `0x0088D850` | `0x0088D998` | `0x0088D998` | **STRUCT_OK** | slot=0x0088d998 -> 0x003e6e0d; relative-reloc=True; in-rx=True; vtable-run=3 |
+| OBJ_GET_EVENT_ID | libObj.so | func | `0x00400989` | `0x00400989` | `0x00400A09` | **FIX** | dynsym _ZNK20LayoutableWidgetBase10GetEventIdEv (thumb bit set) |
+| OBJ_SET_DISP_STATE | libObj.so | func | `0x00400C43` | `0x00400C43` | `0x00400CC3` | **FIX** | dynsym _ZN20LayoutableWidgetBase12setDispStateEb (thumb bit set) |
+| OBJ_LINES_DRAW | libObj.so | func | `0x0040919D` | `0x0040919D` | `0x0040921D` | **FIX** | dynsym _ZN9GEN_Lines8drawLineEhN2ux4core7Vector2Eff (thumb bit set) |
+| OBJ_LINES_SET_NUM | libObj.so | func | `0x00409325` | `0x00409325` | `0x004093A5` | **FIX** | dynsym _ZN9GEN_Lines10setLineNumEh (thumb bit set) |
+| OBJ_SPRITE_SET_COLOR | libObj.so | func | `0x005E1B65` | `0x005E1B65` | `0x005E1BE5` | **FIX** | dynsym _ZN2ux6gfxeng6Sprite12setRectColorEtRKN6stella6CColorE (thumb bit set) |
+| MC_TNTFS_OPENDIR | media | func | `0x0001A2B1` | `0x0001A2B1` | `0x0001A2B1` | **PASS** | dynsym mcmn_drv_tntfs_opendir (thumb bit set) |
+| MC_TNTFS_CLOSEDIR | media | func | `0x0001A3B5` | `0x0001A3B5` | `0x0001A3B5` | **PASS** | dynsym mcmn_drv_tntfs_closedir (thumb bit set) |
+| MC_TNTFS_READDIR | media | func | `0x0001A471` | `0x0001A471` | `0x0001A471` | **PASS** | dynsym mcmn_drv_tntfs_readdir (thumb bit set) |
+| MC_TNTFS_FOPEN | media | func | `0x0001AA89` | `0x0001AA89` | `0x0001AA89` | **PASS** | dynsym mcmn_drv_tntfs_fopen (thumb bit set) |
+| MC_TNTFS_FCLOSE | media | func | `0x0001ABB1` | `0x0001ABB1` | `0x0001ABB1` | **PASS** | dynsym mcmn_drv_tntfs_fclose (thumb bit set) |
+| MC_TNTFS_FREAD | media | func | `0x0001AC6D` | `0x0001AC6D` | `0x0001AC6D` | **PASS** | dynsym mcmn_drv_tntfs_fread (thumb bit set) |
+| VU2_POPUP_OPEN_REAL | vu2 | func | `0x0053C8C5` | `0x0053C8C5` | `0x0053C9F5` | **FIX** | dynsym _ZN17PAS_MenuListPopup13openMenuPopupERNS_8OpenInfoEP18CmnViewSettingNode (thumb bit set) |
+| VU2_POPUP_OPEN_GOT | vu2 | got | `0x008CC46C` | `0x008CC46C` | `0x008CC5BC` | **FIX** | JUMP_SLOT sym=_ZN17PAS_MenuListPopup13openMenuPopupERNS_8OpenInfoEP18CmnViewSettingNode |
+| FSYS_TNTFS_OPENDIR_GOT | libInfraFsys.so | got | `0x0006BF0C` | `0x0006BF0C` | `0x0006BF0C` | **PASS** | JUMP_SLOT sym=mcmn_drv_tntfs_opendir |
+| FSYS_TNTFS_READDIR_GOT | libInfraFsys.so | got | `0x0006B914` | `0x0006B914` | `0x0006B914` | **PASS** | JUMP_SLOT sym=mcmn_drv_tntfs_readdir |
+| FSYS_TNTFS_CLOSEDIR_GOT | libInfraFsys.so | got | `0x0006B9A0` | `0x0006B9A0` | `0x0006B9A0` | **PASS** | JUMP_SLOT sym=mcmn_drv_tntfs_closedir |
+| VU2_POPUP_OPEN_PLT0 | vu2 | const | `0x00152C38` | `0x00152C38` | `0x00152C84` | **STRUCT_OK** | .plt base from section header |
+| VU2_VSPB_SLOT_EV | vu2 | const | `0x00861A5C` | `0x00861A5C` | `0x00861BA4` | **STRUCT_OK** | vslot; target 0x001F605D (R3 0x001F5FED +0x70) |
+| VU2_VSPB_SLOT_ACT | vu2 | const | `0x00861A68` | `0x00861A68` | `0x00861BB0` | **STRUCT_OK** | vslot; target 0x001F7F69 (R3 0x001F7EF9 +0x70) |
+| VU2_VSPB_EV_REAL | vu2 | const | `0x001F5FED` | `0x001F5FED` | `0x001F605D` | **STRUCT_OK** | from slot 0x00861BA4 |
+| VU2_VSPB_ACT_REAL | vu2 | const | `0x001F7EF9` | `0x001F7EF9` | `0x001F7F69` | **STRUCT_OK** | from slot 0x00861BB0 |
+| VU2_PAS_GRID_SET_SIZE | vu2 | const | `0x00544C85` | `0x00544C85` | `0x005447DC` | **STRUCT_OK** | stores w/h to +0x1c8/+0x1cc then clamps; sits in PAS_Grid TU next to cast 0x544739 |
+| VU2_VIEW_SETTING_EV_SLOT | vu2 | const | `0x0086397C` | `0x00863ABC` | `0x00863AC4` | **STRUCT_OK** | R3 vtable +0xEC; R3A target 0x210BA1 = R3 onEvent 0x210B31 +0x70 |
+| VU2_VIEW_SETTING_EV_REAL | vu2 | const | `0x00210B31` | `0x00216055` | `0x00210BA1` | **STRUCT_OK** | onEvent of the slot at +0xEC; R3 0x210B31 +0x70 (vu2 family delta) |
+| LIBOBJ_SYSSND_STOP_SLOT | obj | const | `0x011E0BA0` | `0x011E0BA0` | `0x011E0CB8` | **STRUCT_OK** | vtable slot +0x20/+0x24 run; R3 slot has NO relocation on R3A |
+| LIBOBJ_SYSSND_STOP_REAL | obj | const | `0x0029283D` | `0x0029283D` | `0x002928BD` | **STRUCT_OK** | onStopping, +0x80 |
+| LIBOBJ_SYSSND_RESUME_SLOT | obj | const | `0x011E0BC0` | `0x011E0BC0` | `0x011E0CD8` | **STRUCT_OK** | STOP_SLOT + 0x20 |
+| LIBOBJ_SYSSND_RESUME_REAL | obj | const | `0x00292721` | `0x00292721` | `0x002927A1` | **STRUCT_OK** | onResuming, +0x80 |
+| LIBOBJ_SYSSND_SUSPEND_SLOT | obj | const | `0x011E0BC4` | `0x011E0BC4` | `0x011E0CDC` | **STRUCT_OK** | STOP_SLOT + 0x24 |
+| LIBOBJ_SYSSND_SUSPEND_REAL | obj | const | `0x00292571` | `0x00292571` | `0x002925F1` | **STRUCT_OK** | onSuspending, +0x80 |
+| VU2_GRID_VT_DTOR1 | vu2 | const | `0x0089BA30` | `0x0089BA30` | `0x0089BB78` | **STRUCT_OK** | R3 slot has no relocation on R3A; run found at +0x148 |
+| VU2_GRID_VT_DTOR0 | vu2 | const | `0x0089BA34` | `0x0089BA34` | `0x0089BB7C` | **STRUCT_OK** | DTOR1 + 4 |
+| VU2_GRID_VT_UPDATE | vu2 | const | `0x0089BB70` | `0x0089BB70` | `0x0089BCB8` | **STRUCT_OK** | DTOR1 + 0x140 -> 0x0052DC69 |
+| VU2_GRID_DTOR1_REAL | vu2 | const | `0x0048C3D1` | `0x0048C3D1` | `0x0048C501` | **STRUCT_OK** | +0x130 |
+| VU2_GRID_DTOR0_REAL | vu2 | const | `0x0048C41D` | `0x0048C41D` | `0x0048C54D` | **STRUCT_OK** | +0x130, 0x4C after DTOR1 |
+| VU2_GRID_UPDATE_REAL | vu2 | const | `0x0052DB39` | `0x0052DB39` | `0x0052DC69` | **STRUCT_OK** | +0x130 |
+| VU2_GRID_UPDATE_IMPL | vu2 | const | `0x0052D8C1` | `0x0052D8C1` | `0x0052D9F1` | **STRUCT_OK** | +0x130, same TU as UPDATE |
+| VU2_GRID_HAS_DIRTY | vu2 | const | `0x0052DAE1` | `0x0052DAE1` | `0x0052DC11` | **STRUCT_OK** | +0x130, same TU as UPDATE |

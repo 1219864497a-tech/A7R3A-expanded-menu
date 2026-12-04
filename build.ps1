@@ -1,0 +1,131 @@
+﻿# build.ps1 - A7R3A port of a7r3-ram-extension-menu (from scratch)
+#
+# Pipeline:  vendor (pristine HEAD)  ->  build/src (rebase)  ->  .so  ->  doctor checks
+#
+#   .\build.ps1                 full build
+#   .\build.ps1 -RebaseOnly     only regenerate build/src
+#   .\build.ps1 -Core           original 6 modules only (no gesture/frame_mask/lut)
+
+param(
+    [switch]$RebaseOnly,
+    [switch]$Core,
+    [switch]$Minimal,
+    [switch]$Release,
+    [string]$Out = ""
+)
+
+$ErrorActionPreference = "Stop"
+$root = $PSScriptRoot
+Set-Location $root
+
+$py   = "C:\Espressif\tools\python\python.exe"
+if (-not (Test-Path $py)) { $py = "python" }
+$zig  = "C:\Users\12198\Documents\deepseek-harness\default-workspace\.toolchain\ziglang\zig.exe"
+if (-not (Test-Path $zig)) { $zig = Join-Path $root ".toolchain\ziglang\zig.exe" }
+if (-not (Test-Path $zig)) { throw "zig not found" }
+
+$src  = Join-Path $root "build\src"
+$sys  = Join-Path $root "sysroot"
+if (-not $Out) { $Out = Join-Path $root ("build\" + ($(if ($Core) { "addon_core" } else { "addon_all" }) + ".so")) }
+
+# ---------------------------------------------------------------- 1. rebase
+Write-Host "[1/4] rebase: vendor -> build/src" -ForegroundColor Cyan
+& $py (Join-Path $root "tools\merge_port.py") `
+    --base (Join-Path $root "vendor\upstream-src") `
+    --port "..\_x_p1\A7R3A-Expanded-Menu-P5-main\src" `
+    --out $src | Select-Object -First 4
+& $py (Join-Path $root "tools\port_patches.py") $src
+if ($RebaseOnly) { return }
+
+# ---------------------------------------------------------------- 2. compile
+Write-Host "[2/4] compile" -ForegroundColor Cyan
+if ($Minimal) {
+    $Out = Join-Path $root "build\addon_min.so"
+    $sources = @(
+        (Join-Path $root "local\min_entry.c"),
+        (Join-Path $src "core\a7r3_sys.c")
+    )
+} else {
+$sources = @(
+    (Join-Path $root "local\a7r3a_entry.c"),
+    (Join-Path $root "local\a7r3a_stubs.c"),
+    (Join-Path $src "core\a7r3_sys.c"),
+    (Join-Path $src "core\a7r3_input.c"),
+    (Join-Path $src "core\a7r3_fb.c"),
+    (Join-Path $src "core\a7r3_draw.c"),
+    (Join-Path $src "modules\a7r3_native_tab7.c"),
+    (Join-Path $src "modules\a7r3_menu_touch.c"),
+    (Join-Path $src "modules\a7r3_dual_hud.c")
+)
+if ($Release) {
+    # proven-on-device set: fb + input + dual_hud + pb_focus + touch + tab7.
+    # shutter_sfx / gesture / frame_mask / lut stay as weak stubs.
+    # Release = everything proven on the device. LUT and the frame mask stay
+    # stubbed: both need object layouts that differ from A7R3.
+    $sources += @(
+        (Join-Path $src "modules\a7r3_pb_focus.c"),
+        (Join-Path $src "modules\a7r3_shutter_sfx.c"),
+        (Join-Path $src "modules\a7r3_gesture.c")
+    )
+    $Out = Join-Path $root "build\addon_release.so"
+} else {
+    $sources += @(
+        (Join-Path $src "modules\a7r3_pb_focus.c"),
+        (Join-Path $src "modules\a7r3_shutter_sfx.c")
+    )
+}
+if ((-not $Core) -and (-not $Release)) {
+    $sources += @(
+        (Join-Path $src "modules\a7r3_gesture.c"),
+        (Join-Path $src "modules\a7r3_frame_mask.c"),
+        (Join-Path $src "modules\a7r3_lut.c"),
+        (Join-Path $src "kmod\a7r3_fl4_stub.c")
+    )
+}
+}
+
+$zargs = @(
+    '-target', 'arm-linux-gnueabi', '-mcpu=cortex_a9', '-mfloat-abi=soft',
+    '-shared', '-fPIC', '-O2', '-nostdlib', '-ffreestanding', '-fno-builtin',
+    '-fno-exceptions', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
+    '-fvisibility=hidden',
+    # pb_focus's GetDispType hook has no valid R3A target: the GOT slot it uses
+    # is bound to ~WrapperSettingUtil and the "real" address is mid-function.
+    # Upstream already guards the block with this macro; P5 shipped the same way.
+    '-DA7R3A_PB_NO_DISPTYPE',
+    '-I', $src,
+    '-I', (Join-Path $src "core"),
+    '-I', (Join-Path $src "modules"),
+    '-I', (Join-Path $src "legacy"),
+    '-I', (Join-Path $src "kmod"),
+    '-I', (Join-Path $root "include"),
+    '-o', $Out
+) + $sources + @(
+    (Join-Path $sys "libc-2.11.2.so"),
+    (Join-Path $sys "libdl-2.11.2.so"),
+    (Join-Path $sys "libpthread-2.11.2.so")
+)
+
+& $zig cc @zargs
+if ($LASTEXITCODE -ne 0) { throw "compile failed" }
+
+# ------------------------------------------------------- 3. dt_relcount fix
+# lld emits DT_RELCOUNT for the relative relocations; glibc 2.11.2's dlopen
+# walks it and segfaults. Rewrite the tag to DT_DEBUG (ignored for a DSO).
+Write-Host "[3/4] DT_RELCOUNT -> DT_DEBUG" -ForegroundColor Cyan
+$env:PYTHONIOENCODING = 'utf-8'
+& $py (Join-Path $root "tools\so_doctor.py") fix $Out | Select-Object -Last 1
+
+# ------------------------------------------------------- 4. symbol sanity
+# Strong undefined symbols make dlopen(RTLD_NOW) return NULL with no message.
+Write-Host "[4/4] undefined-symbol check" -ForegroundColor Cyan
+& $py (Join-Path $root "tools\undef_check.py") $Out
+if ($LASTEXITCODE -ne 0) { throw "strong undefined symbols present" }
+
+Write-Host ""
+Write-Host "[OK] $Out ($((Get-Item $Out).Length) B)" -ForegroundColor Green
+
+
+
+
+
