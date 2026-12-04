@@ -1,5 +1,8 @@
-# A7R3A 拓展菜单（纯 RAM 注入）
+﻿# A7R3A 拓展菜单（纯 RAM 注入）
 
+> **版本 V1.00** ｜ **纯 RAM 注入 · 低风险 · 未固化**
+> 不写 Flash、不做任何持久化修改；拔电池即完全恢复。
+> 适用机型：ILCE-7RM3A（fw 1.00 / build 37161_01.2021032401）
 把 [a7r3-ram-extension-menu](https://github.com/Kevin2651486613/a7r3-ram-extension-menu)
 （A7R3 v3.10）移植到 **ILCE-7RM3A（A7R3A）**。
 
@@ -86,3 +89,4 @@ docs → *.md              各类文档（见下）
 本项目代码：MIT（见 `LICENSE`）。
 上游 `a7r3-ram-extension-menu`：MIT。
 `prebuilt/default-18.bin` 及其许可：见上游 `LICENSE-default-18-MIT.txt`。
+
