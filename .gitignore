@@ -1,6 +1,5 @@
 ﻿# Python deps are shipped in .toolchain/ for the ready-to-run package; the repo
 # keeps them out and lists them here instead.
-.toolchain/
 __pycache__/
 *.pyc
 build/src/
