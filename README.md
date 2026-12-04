@@ -117,7 +117,11 @@ A7R3A-拓展菜单-V1.00/
 ├─ LICENSE.md              ← MIT + 上游许可 + 第三方声明
 ├─ requirements.txt        ← Python 依赖（已随包，可忽略）
 ├─ build/
-│   └─ addon_release.so    ← 实际注入的模块（434 KB）
+│   ├─ addon_release.so    ← 实际注入的模块（434 KB，V1.00）
+│   ├─ addon_all.so        ← 全模块（含实验功能）
+│   ├─ addon_core.so       ← 核心版
+│   └─ addon_s1..s5.so     ← 分级探针
+├─ dist/                   ← 成品 + SHA256SUMS.txt（校验用）
 ├─ docs/                   ← 全部技术文档
 │   ├─ LUT-PROGRESS.md         LUT 内核侧进度与卡点（下次继续从这里读）
 │   ├─ MASK-ANALYSIS.md        画幅遮罩：结论与卡点
@@ -154,4 +158,5 @@ A7R3A-拓展菜单-V1.00/
 上游 `a7r3-ram-extension-menu`：MIT。
 `prebuilt/default-18.bin`：见 `LICENSE-default-18-MIT.txt`。
 Sony / ILCE / BIONZ 为 Sony 集团商标；本项目为独立非官方作品，与 Sony 无关。
+
 
