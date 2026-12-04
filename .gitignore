@@ -11,3 +11,5 @@ build/src/
 build/addon_arm*.so
 build/*_2.so
 build/*_3.so
+inject-log.txt
+build/last.log
