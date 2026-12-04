@@ -1,9 +1,11 @@
-# A7R3A 拓展菜单 V1.00（纯 RAM 注入）
+﻿# A7R3A 拓展菜单 V1.00（纯 RAM 注入）
 
 > **版本 V1.00** ｜ **纯 RAM 注入 · 低风险 · 未固化**
 > 不写 Flash、不做任何持久化修改；**拔电池即完全恢复**。
 > 适用机型：**ILCE-7RM3A（A7R3A）**，fw 1.00 / build `37161_01.2021032401`。
 > 其它机型（A7R3 / A7M3…）偏移完全不同，程序会**拒绝注入**。
+>
+> 仓库地址：<https://github.com/1219864497a-tech/A7R3A---V1.00>
 
 把 [a7r3-ram-extension-menu](https://github.com/Kevin2651486613/a7r3-ram-extension-menu)（A7R3 v3.10）
 移植到 A7R3A。菜单、触摸、手势、音效等全部运行在相机 RAM（`/tmp_bt` tmpfs）里。
@@ -152,3 +154,4 @@ A7R3A-拓展菜单-V1.00/
 上游 `a7r3-ram-extension-menu`：MIT。
 `prebuilt/default-18.bin`：见 `LICENSE-default-18-MIT.txt`。
 Sony / ILCE / BIONZ 为 Sony 集团商标；本项目为独立非官方作品，与 Sony 无关。
+
