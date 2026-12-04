@@ -5,3 +5,9 @@ __pycache__/
 *.pyc
 build/src/
 build/*.log
+build/*.bak
+build/*.log
+build/src/
+build/addon_arm*.so
+build/*_2.so
+build/*_3.so
