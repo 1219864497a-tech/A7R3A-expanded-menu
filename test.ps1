@@ -49,8 +49,16 @@ if ($OneClick) {
     $models = @($devs | ForEach-Object { $_.FriendlyName } | Where-Object { $_ })
     Write-Host ("[*] 检测到型号   : " + ($models -join " / "))
     $isA7R3A = $false
+    $named = $false
     foreach ($m in $models) {
+        if ($m -match 'ILCE') { $named = $true }
         if ($m -match 'ILCE-7RM3A' -or $m -match 'ILCE7RM3A' -or $m -match '7RM3A') { $isA7R3A = $true }
+    }
+    if (-not $named) {
+        # Service mode reports a placeholder name ("Sony Service Mode ..."), so the
+        # model cannot be read here; the injector verifies it over the protocol.
+        Write-Host "[!] 相机已在 Service Mode，PnP 读不到型号 —— 改由注入器在线校验。" -ForegroundColor Yellow
+        $isA7R3A = $true
     }
     if (-not $isA7R3A) {
         Write-Host ""
