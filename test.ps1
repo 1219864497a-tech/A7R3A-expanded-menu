@@ -17,13 +17,43 @@ param(
     [switch]$Quit,
     [switch]$Arm,
     [switch]$Restore,
-    [switch]$Force
+    [switch]$Force,
+    [switch]$OneClick
 )
 
 $ErrorActionPreference = "Stop"
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $root = $PSScriptRoot
 Set-Location $root
+
+# ---------------------------------------------------------------- one-click
+# Everything the desktop launcher needs lives here (PowerShell is far more
+# reliable than a .cmd with Chinese paths and escaped quotes).
+if ($OneClick) {
+    Write-Host "=== A7R3A 拓展菜单 V1.00 ===" -ForegroundColor Cyan
+    Write-Host "    纯 RAM 注入 · 低风险 · 未固化（拔电池即恢复）" -ForegroundColor DarkGray
+    Write-Host ""
+
+    $devs = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+              Where-Object { $_.InstanceId -like 'USB\VID_054C*' })
+    if ($devs.Count -eq 0) {
+        Write-Host "[X] 没有检测到相机：请开机、插好数据线（数据线，不是充电线）。" -ForegroundColor Red
+        Read-Host "按回车退出"
+        return
+    }
+    $pids = @($devs | ForEach-Object { if ($_.InstanceId -match 'PID_([0-9A-Fa-f]{4})') { $matches[1].ToUpper() } })
+    Write-Host ("[*] 检测到相机 PID: " + ($pids -join ", "))
+    if (-not ($pids -contains "0D99" -or $pids -contains "0336")) {
+        Write-Host "[X] 相机不在「大容量存储」模式。" -ForegroundColor Red
+        Write-Host "    请在相机上：MENU -> 设置 -> USB连接 -> 大容量存储" -ForegroundColor Yellow
+        Write-Host "    然后重新双击本脚本。" -ForegroundColor Yellow
+        Read-Host "按回车退出"
+        return
+    }
+    Write-Host "[OK] USB 模式正确" -ForegroundColor Green
+    Write-Host ""
+    $So = Join-Path $root "build\addon_release.so"
+}
 
 $py = "C:\Espressif\tools\python\python.exe"
 if (-not (Test-Path $py)) { $py = "python" }
@@ -149,4 +179,5 @@ $ErrorActionPreference = "Continue"
 & $py "$root\host\r3a_inject.py" --status 2>&1 | Tee-Object -FilePath "$root\build\last.log" | Out-Null
 $ErrorActionPreference = $prev
 exit (Show-Verdict "$root\build\last.log")
+
 
