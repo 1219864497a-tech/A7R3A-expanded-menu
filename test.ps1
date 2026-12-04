@@ -70,6 +70,18 @@ if ($OneClick) {
     }
     Write-Host "[OK] USB 模式正确" -ForegroundColor Green
     Write-Host ""
+    Write-Host "  ------------------------------------------------------------" -ForegroundColor Yellow
+    Write-Host "  风险说明（读完再继续）" -ForegroundColor Yellow
+    Write-Host "    * 纯 RAM 注入：只写入相机临时内存 /tmp_bt，不写 Flash、" -ForegroundColor Yellow
+    Write-Host "      不改固件、不留任何持久化痕迹。" -ForegroundColor Yellow
+    Write-Host "    * 注入过程中画面可能卡顿、按键短暂无响应，属正常现象。" -ForegroundColor Yellow
+    Write-Host "    * 出现任何异常：拔掉电池，等 10 秒再装回，相机即完全恢复。" -ForegroundColor Yellow
+    Write-Host "    * 一次开机只能注入一次，重复注入会提示 ALREADY_LOADED。" -ForegroundColor Yellow
+    Write-Host "  ------------------------------------------------------------" -ForegroundColor Yellow
+    Write-Host ""
+    Write-Host "  按任意键开始注入（Ctrl+C 取消）..." -ForegroundColor Cyan
+    try { [void][Console]::ReadKey($true) } catch { Start-Sleep -Seconds 2 }
+    Write-Host ""
     $So = Join-Path $root "build\addon_release.so"
 }
 
@@ -231,6 +243,7 @@ if ($OneClick) {
     try { Stop-Transcript | Out-Null } catch { }
     exit 0
 }
+
 
 
 
