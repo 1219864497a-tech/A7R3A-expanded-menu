@@ -2,24 +2,19 @@
 color 0A
 cd /d "%~dp0"
 title A7R3A Expanded Menu V1.00
+echo Starting... (log: inject-log.txt)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0test.ps1" -OneClick
-if errorlevel 1 goto failed
-goto done
-
-:failed
-color 0C
+set RC=%errorlevel%
+if not "%RC%"=="0" color 0C
 echo.
-echo ==========================================================
-echo   INJECT FAILED - please read the messages above
-echo   Common causes:
-echo     - camera USB mode is not Mass Storage
-echo     - camera is not ILCE-7RM3A
-echo     - USB cable does not carry data
-echo     - module already injected in this boot (pull the battery)
-echo ==========================================================
-echo.
-
-:done
+echo ----------------------------------------------------------
+if "%RC%"=="0" echo   OK - open MENU on the camera, 7th tab
+if "%RC%"=="1" echo   FAILED (1) - injection error, see messages above
+if "%RC%"=="2" echo   FAILED (2) - camera not detected
+if "%RC%"=="3" echo   FAILED (3) - camera USB mode is not Mass Storage
+if "%RC%"=="4" echo   FAILED (4) - camera model is not ILCE-7RM3A
+echo   log file: %~dp0inject-log.txt
+echo ----------------------------------------------------------
 echo.
 pause
 color 07

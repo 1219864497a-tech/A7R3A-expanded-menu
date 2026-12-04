@@ -30,6 +30,7 @@ Set-Location $root
 # Everything the desktop launcher needs lives here (PowerShell is far more
 # reliable than a .cmd with Chinese paths and escaped quotes).
 if ($OneClick) {
+    try { Start-Transcript -Path (Join-Path $root "inject-log.txt") -Append -Force | Out-Null } catch { }
     Write-Host "=== A7R3A 拓展菜单 V1.00 ===" -ForegroundColor Cyan
     Write-Host "    纯 RAM 注入 · 低风险 · 未固化（拔电池即恢复）" -ForegroundColor DarkGray
     Write-Host ""
@@ -205,6 +206,8 @@ if ($OneClick) {
     Write-Host ""
     Write-Host "[OK] 注入完成 —— 相机上按 MENU，第 7 个大类就是拓展菜单。" -ForegroundColor Green
     Write-Host "     卸载：双击 卸载.cmd   异常：拔电池 10 秒即可完全恢复" -ForegroundColor DarkGray
+    try { Stop-Transcript | Out-Null } catch { }
     exit 0
 }
+
 
