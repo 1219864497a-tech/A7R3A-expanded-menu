@@ -201,9 +201,17 @@ $verdictRc = Show-Verdict "$root\build\last.log"
 # The verdict is advisory (WARN just means "no hook hits yet"). The one-click
 # launcher must key its colour off the *injection* result, not the summary.
 if ($OneClick) {
+    Write-Host "   ====================================================================" -ForegroundColor Green
+    Write-Host " ####  #   #   ####   ####  #####   ####   ####  #####  #   #  #" -ForegroundColor Green
+    Write-Host "#      #   #  #      #      #      #      #      #      #   #  #" -ForegroundColor Green
+    Write-Host " ####  #   #  #      #      ####    ####   ####  ####   #   #  #" -ForegroundColor Green
+    Write-Host "    #  #   #  #      #      #          #      #  #      #   #  #" -ForegroundColor Green
+    Write-Host "####    ###    ####   ####  #####  ####   ####   #       ###   #####" -ForegroundColor Green
+    Write-Host "   ====================================================================" -ForegroundColor Green
     Write-Host ""
-    Write-Host "[OK] 注入完成 —— 相机上按 MENU，第 7 个大类就是拓展菜单。" -ForegroundColor Green
-    Write-Host "     卸载：双击 卸载.cmd   异常：拔电池 10 秒即可完全恢复" -ForegroundColor DarkGray
+    Write-Host "  [OK] Module injected. Press MENU on the camera -> 7th tab." -ForegroundColor Green
+    Write-Host "  [OK] 注入成功：相机上按 MENU，第 7 个大类就是拓展菜单。" -ForegroundColor Green
+    Write-Host "  Unload: 卸载.cmd   |   Any trouble: pull the battery for 10 s." -ForegroundColor DarkGray
     try { Stop-Transcript | Out-Null } catch { }
     exit 0
 }
@@ -215,11 +223,15 @@ exit $verdictRc
 # ---------------------------------------------------------------- one-click tail
 if ($OneClick) {
     Write-Host ""
+    Write-Host "   #      #   #  #      #      #      #      #      #      #   #  #" -ForegroundColor Green
+    Write-Host "       #  #   #  #      #      #          #      #  #      #   #  #" -ForegroundColor Green
+    Write-Host ""
     Write-Host "[OK] 注入完成 —— 相机上按 MENU，第 7 个大类就是拓展菜单。" -ForegroundColor Green
     Write-Host "     卸载：双击 卸载.cmd   异常：拔电池 10 秒即可完全恢复" -ForegroundColor DarkGray
     try { Stop-Transcript | Out-Null } catch { }
     exit 0
 }
+
 
 
 
