@@ -28,6 +28,24 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=601
 - 预览 gamma 钩子**每帧**运行（`byp=913` / 约 15 秒 ≈ 60 Hz）；
 - 相机上第 7 大类第 3 页 LUT 可列出、可选，选不同 look 画面变化不同。
 
+### 2.1 四条管线的运行时证据（2026-12-07 补测）
+
+上面的 `en=11111` / `byp=913` 只能证明**装上了**，不能证明四条管线**都在写**
+（`mask=f` 只是使能位；矩阵/系数共用 coord 一个站点，链不对会静默跳过）。
+
+按需触发 STAT 后，在「选中 look → 半按对焦 → 实拍一张」三个阶段各抓一次：
+
+| 管线 | 站点 | 证据 | 结论 |
+|---|---|---|---|
+| 色彩矩阵 / 系数 | coord `0x63D8FBDE` | `hooks[0]` 6 → **8** | ✅ |
+| gamma 预览 | pgamma `0x63DBACD2` | `app[0]` +570 | ✅ |
+| gamma 拍照 | photoB `0x63B7CFF6` | `app[1]` 0 → **1** | ✅ |
+| （同组） | photoA `0x63B7ABE2` | `hooks[1]` 全程 **0** | ⚠️ 不触发 |
+| 3D 网格 | grid `0x63D926F2` | `hooks[3]` 7 → **8** | ✅ |
+
+**四条数据管线实测同时在线；拍照 gamma 由 photoB 单独承载，photoA 是无效补丁点。**
+完整快照、方法与复现步骤见 [LUT-VERIFICATION.md](LUT-VERIFICATION.md)。
+
 ## 3. 挂钩点（全部从本机 av-cam.bin 反汇编推导）
 
 基址 `0x635C6000`（由 av-cam.bin 的 `ORIL` 容器头指针表反推）。
@@ -82,6 +100,10 @@ python host\r3a_inject.py --cmd "/bin/busybox dmesg | /bin/busybox grep a7r3_fl4
 | `calls` | `coord,photoA,preview,grid,photoB` 的调用次数 |
 | `pseg/cseg` | 观测到的 9 段 gamma 轴（与 A7R3 标准轴一致） |
 
+> 注：`prebuilt/` 里的 `a7r3_fl4_r3a.ko` 是较早的构建，STAT 打的是 `hooks=h0..h4`
+> （各站最后一次命中时的 gen），没有 `calls=` 那一行。两种字段的语义见
+> [LUT-VERIFICATION.md](LUT-VERIFICATION.md) §2。
+
 只读探针（不写任何字节，用于确认运行镜像与离线镜像一致）：
 
 ```powershell
@@ -106,6 +128,9 @@ vermagic `3.0.27_nl-rt106+ SMP preempt mod_unload ARMv7 `，`__this_module` 0x13
 1. **直出 JPEG 已实测带 LUT**（2026-12-06 补测：同场景关/开各拍一张，JPEG 明显不同）。
    早期版本写的"JPEG 待确认"作废。
 2. `photoa/photob` 是按"96×10bit gamma + 9 word 轴"拷贝语义推断的站点，不是逐字节同源证据。
+   2026-12-07 实测：**photoB（`0x63B7CFF6`）会触发并承载拍照 gamma，photoA（`0x63B7ABE2`）
+   全程 0 次**。拍一张 JPEG 后 `app[1]` 恰好 +1，说明拍照 gamma 只用 photoB 一处就够。
+   见 [LUT-VERIFICATION.md](LUT-VERIFICATION.md)。
 3. 社区在 issue #1 报告了**另一个**照片 gamma 站点：`0x63DC41CA` 的 `b.w 0x63BDE354`
    （提交路径，需要 cave，回调必须 `0x63BDE355`）。本项目没有采用它（我们用两处内联拷贝），
    两套方案缓冲不同、互不冲突。核对与对比见 [ISSUE-1-LUT-GAMMA-SITE.md](ISSUE-1-LUT-GAMMA-SITE.md)。

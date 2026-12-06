@@ -258,6 +258,7 @@ A7R3A-拓展菜单-V1.00/
 ├─ docs/                   ← 全部技术文档
 │   ├─ LUT-GUIDE.md             LUT 使用 / SD 卡格式 / 自制参考（本次新增）
 │   ├─ FL4-R3A.md               FL4 内核模块：站点表、证据、排查
+│   ├─ LUT-VERIFICATION.md      四条管线实机认证记录（三次 STAT 快照 + 逐管线判定）
 │   ├─ ISSUE-1-LUT-GAMMA-SITE.md  issue #1：社区给的 b.w 照片 gamma 站点核对与回复
 │   ├─ LUT-PROGRESS.md          LUT 早期进度（历史，结论已被 FL4-R3A.md 取代）
 │   ├─ MASK-ANALYSIS.md         画幅遮罩：结论与卡点
