@@ -1,7 +1,14 @@
 ﻿A7R3A 拓展菜单
-版本：V1.00
+版本：V1.1
 项目名：A7R3A-拓展菜单（A7R3A Expanded Menu）
 性质：纯 RAM 注入 · 低风险 · 未固化（不写 Flash，拔电池即完全恢复）
 适用：ILCE-7RM3A（A7R3A），fw 1.00 / build 37161_01.2021032401
-日期：2026-12-04
+日期：2026-12-06
 作者：A7R3A port（基于 Kevin2651486613/a7r3-ram-extension-menu，MIT）
+
+V1.1 变更
+  - 新增 FL4 内核模块 prebuilt/a7r3_fl4_r3a.ko：第 7 大类第 3 页 LUT 真正作用于画面
+  - 新增只读探针 prebuilt/a7r3_fl4_r3a_probe.ko（核对 5 个挂钩点，不写内存）
+  - 一键注入改为两步：先内核模块，再菜单模块（build/addon_lut.so）
+  - test.ps1 新增 -Kmod；脚本改为 UTF-8 BOM（PowerShell 5.1 解析中文更稳）
+  - 实机验证：5/5 挂钩点写入通过；预览 gamma 每帧生效；LUT 页可选择

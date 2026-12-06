@@ -1,6 +1,6 @@
-﻿# A7R3A 拓展菜单 V1.00（纯 RAM 注入）
+﻿# A7R3A 拓展菜单 V1.1（纯 RAM 注入 · 含 LUT）
 
-> **版本 V1.00** ｜ **纯 RAM 注入 · 低风险 · 未固化**
+> **版本 V1.1** ｜ **纯 RAM 注入 · 低风险 · 未固化**
 > 不写 Flash、不做任何持久化修改；**拔电池即完全恢复**。
 > 适用机型：**ILCE-7RM3A（A7R3A）**，fw 1.00 / build `37161_01.2021032401`。
 > 其它机型（A7R3 / A7M3…）偏移完全不同，程序会**拒绝注入**。
@@ -8,7 +8,10 @@
 > 仓库地址：<https://github.com/1219864497a-tech/A7R3A---V1.00>
 
 把 [a7r3-ram-extension-menu](https://github.com/Kevin2651486613/a7r3-ram-extension-menu)（A7R3 v3.10）
-移植到 A7R3A。菜单、触摸、手势、音效等全部运行在相机 RAM（`/tmp_bt` tmpfs）里。
+移植到 A7R3A。菜单、触摸、手势、音效、**LUT** 等全部运行在相机 RAM（`/tmp_bt` tmpfs）里。
+
+V1.1 新增：**FL4 内核模块**（`prebuilt/a7r3_fl4_r3a.ko`）——第 7 大类第 3 页的 LUT
+现在真正作用于画面（内核侧见 [docs/FL4-R3A.md](docs/FL4-R3A.md)）。
 
 ---
 
@@ -21,7 +24,7 @@
 | 相机 | ILCE-7RM3A，电量 50% 以上或假电池供电 |
 | 电脑 | Windows 10/11，已装好本工具（免安装，绿色） |
 | USB 线 | **数据线**（能传照片的那种），直连电脑，**不要用 Hub** |
-| 内存卡 | 可选；放自定义快门音效时才需要 |
+| 内存卡 | 放自定义 LUT / 快门音效时需要 |
 
 ### 步骤
 
@@ -40,22 +43,23 @@ MENU → 设置（黄箱子）→ **USB连接** → **大容量存储**
 窗口是绿色的，正常情况下会依次显示：
 
 ```
-=== A7R3A 拓展菜单 V1.00 ===
-    纯 RAM 注入 · 低风险 · 未固化（拔电池即恢复）
-
-[*] 检测到相机 PID: 0D99
-[*] 检测到型号   : ILCE-7RM3A
+=== A7R3A 拓展菜单 V1.1（含 LUT） ===
 [OK] 型号校验通过：ILCE-7RM3A
 [OK] USB 模式正确
 
-[1/3] 检查驱动状态 ...
-[2/3] 注入模块（约 20 秒）...
-[+] dlopen(/tmp_bt/addon_ram.so) -> handle=0x...
-SDK_INSTALL_MASK=0x7f
+[*] kmod   : ...\prebuilt\a7r3_fl4_r3a.ko
+a7r3_fl4: site coord  @63d8fbde patched -> ...
 ...
+a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...)
+[OK] FL4 内核模块已加载（5 个钩子全部安装）
 
-[OK] 注入完成 —— 相机上按 MENU，第 7 个大类就是拓展菜单。
+[*] module : ...\build\addon_lut.so
+[+] dlopen(/tmp_bt/addon_ram_N.so) -> handle=...
+...
+[OK] 注入成功：相机上按 MENU，第 7 个大类就是拓展菜单。
 ```
+
+> 顺序是**先内核模块、再菜单模块**；内核模块只是改 RAM，`sel=0` 时全部直通，相机行为不变。
 
 **4. 使用**
 
@@ -65,14 +69,18 @@ SDK_INSTALL_MASK=0x7f
 |---|---|
 | 第 1 页 | EV 拨盘屏蔽 · 水平仪+直方图双显 · 回放对焦框 · 触摸开关 · 快门音效模式 · 音量 |
 | 第 2 页 | 音效选择 · 试听 · 重新扫描 · 恢复默认 |
+| **第 3 页** | **LUT：自定风格 · 强度 · 对比度 · 饱和度 · 褪色 · 刷新 SD 卡 LUT 包** |
 
-- **菜单触摸**：注入后默认可用，直接点屏幕即可，不用进菜单开开关；
+- **菜单触摸**：注入后默认可用，直接点屏幕即可；
 - **双指缩放 / 滑动翻页**：回放里双指缩放图片，左右滑动翻页；菜单里左右滑动切页；
-- **快门音效**：第 1 页把「快门音效模式」设为 ON，第 2 页选音源，开电子快门拍摄即可听到。
+- **LUT**：第 3 页选一个风格（如 ClassicChrome），回取景即生效；选「关闭」恢复原生色彩；
+- **快门音效**：第 1 页把「快门音效模式」设为 ON，第 2 页选音源。
 
 **5. 结束使用**
 
-双击 **`卸载.cmd`**（蓝色窗口），或直接**关机/拔电池** —— 两种方式都能让相机回到完全原生状态。
+双击 **`卸载.cmd`**（蓝色窗口），或直接**关机/拔电池**。
+`卸载.cmd` 只卸载菜单模块；FL4 内核模块没有卸载函数（`sel=0` 时完全直通），
+拔电池冷启动后彻底消失。
 
 ---
 
@@ -82,9 +90,11 @@ SDK_INSTALL_MASK=0x7f
 |---|---|
 | 窗口红色，提示 `型号校验失败` | 不是 A7R3A。本工具只支持 ILCE-7RM3A |
 | 窗口红色，提示 `相机不在「大容量存储」模式` | 回步骤 1 改 USB 模式 |
-| 窗口红色，提示 `ALREADY_LOADED` | 这一开机周期已经注入过。**拔电池 10 秒**后重来（软关机不清 RAM） |
 | 提示 `没有检测到相机` | 换数据线 / 换 USB 口 / 关掉"此电脑"里打开的相机盘符 |
-| 注入成功但没看到第 7 大类 | 拔电池重来；或相机在回放界面，按一下 MENU 退出再进 |
+| 提示 `ALREADY_LOADED` / `File exists` | 这一开机周期已经注入过。**拔电池 10 秒**后重来（软关机不清 RAM） |
+| 见到 `[!] FL4 内核模块未加载` | 菜单照常可用，只是 LUT 页无效；原因看 dmesg 里的 `a7r3_fl4:` 行 |
+| LUT 页是灰的 | 内核模块没装（同上），或注入顺序反了：冷启动后重跑 `一键注入.cmd` |
+| LUT 选了但画面不变 | 看 dmesg：`sel` 是否非 0、`cat` 是否 18、`app` 是否增长（见 [docs/FL4-R3A.md](docs/FL4-R3A.md) §5） |
 | 相机卡住、按键无反应 | 拔电池 10 秒。**不会损坏相机**（本方案不写 Flash） |
 | 音效列表是空的 | 卡根目录建 `SHUTTER_SFX\`，放 `.wav`（PCM 8/16/24-bit，单/双声道，4k–96kHz） |
 
@@ -101,7 +111,7 @@ SDK_INSTALL_MASK=0x7f
 | EV 拨盘屏蔽 | ✅ |
 | 回放对焦框 | ✅ |
 | 快门音效（内置 + 卡上自定义） | ✅ |
-| LUT 列表 / 选择 | ⏸ 需内核侧 gamma 补丁，见 [docs/LUT-PROGRESS.md](docs/LUT-PROGRESS.md) |
+| **LUT（自定风格 / 强度 / 对比 / 饱和 / 褪色）** | ✅ 预览已实机验证（2026-12-06）｜直出 JPEG 待单独确认 |
 | 画幅遮罩 | ⏸ 需重写 Sony 线条对象，见 [docs/MASK-ANALYSIS.md](docs/MASK-ANALYSIS.md) |
 
 ---
@@ -110,32 +120,35 @@ SDK_INSTALL_MASK=0x7f
 
 ```
 A7R3A-拓展菜单-V1.00/
-├─ 一键注入.cmd            ← 双击注入（绿色，失败变红）
-├─ 卸载.cmd                ← 双击卸载
+├─ 一键注入.cmd            ← 双击注入（绿色，失败变红）：先内核模块，再菜单模块
+├─ 卸载.cmd                ← 双击卸载菜单模块
 ├─ README.md               ← 本文件
 ├─ VERSION.txt             ← 版本与适用机型
 ├─ LICENSE.md              ← MIT + 上游许可 + 第三方声明
-├─ requirements.txt        ← Python 依赖（已随包，可忽略）
+├─ test.ps1 / test.cmd     ← 注入流程（-OneClick / -So / -Kmod / -Gates / -Quit ...）
 ├─ build/
-│   ├─ addon_release.so    ← 实际注入的模块（434 KB，V1.00）
-│   ├─ addon_all.so        ← 全模块（含实验功能）
-│   ├─ addon_core.so       ← 核心版
-│   └─ addon_s1..s5.so     ← 分级探针
+│   ├─ addon_lut.so        ← 一键注入使用的模块（3 页，含 LUT 页）
+│   ├─ addon_release.so    ← V1.00 发布版（2 页，无 LUT）
+│   ├─ addon_all.so / addon_core.so / addon_s1..s5.so
+├─ prebuilt/
+│   ├─ a7r3_fl4_r3a.ko     ← FL4 内核模块（LUT，16,344 B，实机验证版）
+│   ├─ a7r3_fl4_r3a_probe.ko ← 只读探针（核对 5 个站点，不写内存）
+│   └─ a7r3_fl4.ko / a7r3_lut_probe.ko / lut_*.ko  ← 上游与旧探针
 ├─ dist/                   ← 成品 + SHA256SUMS.txt（校验用）
 ├─ docs/                   ← 全部技术文档
-│   ├─ LUT-PROGRESS.md         LUT 内核侧进度与卡点（下次继续从这里读）
-│   ├─ MASK-ANALYSIS.md        画幅遮罩：结论与卡点
-│   ├─ ACCEPTANCE.md           实机验收单
+│   ├─ FL4-R3A.md               FL4 内核模块：站点表、证据、排查（本次新增）
+│   ├─ LUT-PROGRESS.md          LUT 早期进度（历史，结论已被 FL4-R3A.md 取代）
+│   ├─ MASK-ANALYSIS.md         画幅遮罩：结论与卡点
+│   ├─ ACCEPTANCE.md            实机验收单
 │   ├─ DEVICE-SESSION-RESULTS.md 实机测试记录
-│   ├─ FEATURE-MATRIX.md       功能拆散验收矩阵
-│   ├─ PORT-NOTES.md           移植技术说明（重定基方法）
-│   └─ DEVICE-TEST-PLAN.md     早期测试计划
+│   ├─ FEATURE-MATRIX.md        功能拆散验收矩阵
+│   ├─ PORT-NOTES.md            移植技术说明（重定基方法）
+│   └─ DEVICE-TEST-PLAN.md      早期测试计划
 ├─ host/                   ← 注入工具（pyusb + pmca + 自研 injector）
 ├─ tools/                  ← 重定基表、补丁、校验脚本
 ├─ local/                  ← 自有入口与桩
 ├─ vendor/upstream-src/    ← 上游源码（未改动）
 ├─ kmod/                   ← 自编内核模块源码（只读探针/扫描器）
-├─ prebuilt/               ← 预编译 .ko 与 LUT bundle
 ├─ sysroot/                ← A7R3A 的 libc 等（离线校验用）
 ├─ work/                   ← 辅助脚本（音效生成等）
 └─ .toolchain/             ← 随包 Python 依赖（免安装运行）
@@ -146,9 +159,11 @@ A7R3A-拓展菜单-V1.00/
 ## 五、安全边界
 
 - **只写 `/tmp_bt`（RAM）**，从不触碰相机 Flash；
-- 单实例保护：一次开机只能注入一次，重复注入会被模块自身拒绝；
+- 内核模块只改**已载入内存**的 av-cam 代码（5 个站点），逐个站点字节校验，
+  写不进去会自动回滚；`sel=0` 时完全直通；
+- 单实例保护：一次开机只能注入一次，重复注入会被拒绝；
 - 型号校验：非 ILCE-7RM3A 直接拒绝；
-- 任何异常 → 拔电池 10 秒，相机完全恢复（A7R3A 没有官方固件可重刷，所以本项目刻意不做持久化修改）。
+- 任何异常 → 拔电池 10 秒，相机完全恢复。
 
 ---
 
@@ -158,5 +173,3 @@ A7R3A-拓展菜单-V1.00/
 上游 `a7r3-ram-extension-menu`：MIT。
 `prebuilt/default-18.bin`：见 `LICENSE-default-18-MIT.txt`。
 Sony / ILCE / BIONZ 为 Sony 集团商标；本项目为独立非官方作品，与 Sony 无关。
-
-

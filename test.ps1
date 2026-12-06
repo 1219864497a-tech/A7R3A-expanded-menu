@@ -11,6 +11,7 @@
 
 param(
     [string]$So = "build\addon_core.so",
+    [string]$Kmod = "",
     [string]$Gates = "",
     [switch]$Status,
     [switch]$Log,
@@ -31,7 +32,7 @@ Set-Location $root
 # reliable than a .cmd with Chinese paths and escaped quotes).
 if ($OneClick) {
     try { Start-Transcript -Path (Join-Path $root "inject-log.txt") -Append -Force | Out-Null } catch { }
-    Write-Host "=== A7R3A 拓展菜单 V1.00 ===" -ForegroundColor Cyan
+    Write-Host "=== A7R3A 拓展菜单 V1.1（含 LUT） ===" -ForegroundColor Cyan
     Write-Host "    纯 RAM 注入 · 低风险 · 未固化（拔电池即恢复）" -ForegroundColor DarkGray
     Write-Host ""
 
@@ -90,7 +91,10 @@ if ($OneClick) {
     Write-Host "  按任意键开始注入（Ctrl+C 取消）..." -ForegroundColor Cyan
     try { [void][Console]::ReadKey($true) } catch { Start-Sleep -Seconds 2 }
     Write-Host ""
-    $So = Join-Path $root "build\addon_release.so"
+    # V1.1：LUT 版 .so + FL4 内核模块（顺序：先内核模块，再 .so）
+    $So = Join-Path $root "build\addon_lut.so"
+    $Kmod = Join-Path $root "prebuilt\a7r3_fl4_r3a.ko"
+    $Gates = "lut"
 }
 
 $py = "C:\Espressif\tools\python\python.exe"
@@ -188,6 +192,30 @@ if ($probe -match 'addon_live') {
     Write-Host "       -Force: continuing anyway." -ForegroundColor Yellow
 }
 
+# ---------------------------------------------------------------- 3b. kernel module
+# FL4 LUT 内核模块：先于 .so 加载，这样 .so 初始化时就能看到"内核就绪"，
+# LUT 页直接可用。它只改 RAM 里已载入的 av-cam（5 个站点），拔电池即恢复。
+# 模块加载失败不算致命：菜单照常可用，只是 LUT 页无效。
+if ($Kmod -ne "") {
+    if (-not (Test-Path $Kmod)) { throw "kernel module not found: $Kmod" }
+    $kh = (Get-FileHash $Kmod -Algorithm SHA256).Hash.Substring(0, 16)
+    Write-Host "`n[*] kmod   : $Kmod" -ForegroundColor Cyan
+    Write-Host "    sha256 : $kh..."
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $kout = (& $py "$root\host\r3a_inject.py" --kmod $Kmod 2>&1 | Out-String)
+    $ErrorActionPreference = $prev
+    Write-Host $kout
+    if ($kout -match 'RC_0') {
+        Write-Host "[OK] FL4 内核模块已加载（5 个钩子全部安装）" -ForegroundColor Green
+    } elseif ($kout -match 'File exists|already|ALREADY|Busy') {
+        Write-Host "[!] 本次开机已加载过 FL4 内核模块 —— 跳过，继续注入 .so" -ForegroundColor Yellow
+    } else {
+        Write-Host "[!] FL4 内核模块未加载：LUT 页不可用，其它功能不受影响。" -ForegroundColor Yellow
+        Write-Host "    原因看 dmesg 里的 a7r3_fl4: 行（gate FAILED / patch failed / sys_call_table ...）" -ForegroundColor DarkYellow
+    }
+}
+
 $hash = (Get-FileHash $So -Algorithm SHA256).Hash.Substring(0, 16)
 Write-Host "`n[*] module : $So" -ForegroundColor Cyan
 Write-Host "    sha256 : $hash..."
@@ -231,6 +259,7 @@ if ($OneClick) {
     Write-Host ""
     Write-Host "  [OK] Module injected. Press MENU on the camera -> 7th tab." -ForegroundColor Green
     Write-Host "  [OK] 注入成功：相机上按 MENU，第 7 个大类就是拓展菜单。" -ForegroundColor Green
+    Write-Host "  [OK] 第 1/2 页 = 原有功能，第 3 页 = LUT（自定风格 / 强度 / 对比 / 饱和 / 褪色 / 刷新）" -ForegroundColor Green
     Write-Host "  Unload: 卸载.cmd   |   Any trouble: pull the battery for 10 s." -ForegroundColor DarkGray
     try { Stop-Transcript | Out-Null } catch { }
     exit 0
