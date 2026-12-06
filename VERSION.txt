@@ -1,10 +1,22 @@
-﻿A7R3A 拓展菜单
-版本：V1.3
+A7R3A 拓展菜单
+版本：V1.31
 项目名：A7R3A-拓展菜单（A7R3A Expanded Menu）
 性质：纯 RAM 注入 · 低风险 · 未固化（不写 Flash，拔电池即完全恢复）
 适用：ILCE-7RM3A（A7R3A），fw 1.00 / build 37161_01.2021032401
 日期：2026-12-06
 作者：A7R3A port（基于 Kevin2651486613/a7r3-ram-extension-menu，MIT）
+
+V1.31 变更（2026-12-07）
+  - 相机端支持同时导入多个 LUT 包：扫描 LUT\ 与 ZVC\ 下所有 *.bin，合并成一个目录
+    （此前只读第一个文件，一次只能用一个包）
+    · 修 find_info 缓冲 128 -> 2112 字节：否则 fsnext 读完第一个文件就失败
+    · 上限 64 个 look / 8 个包；菜单第 2 页新增「SD 卡 LUT 包」选择器，包名取文件名
+  - 内核：look 目录上限 18 -> 64；网格缓存由"每 look×10 档"改为"每代一份"双缓冲
+    （BSS 400KB -> 291KB）；新增 CATALOG RESET 指令，digest 丢失也能强制重载
+  - 随包附 6 个 LUT 包（lut/，60 个 look，GPL-3.0）：来自 YN-error/a7r3-toolkit，
+    其上游为 dino2048/ZV-E10-Custom-LUT；本项目未在 R3A 上验证颜色正确性
+  - 文档：新增 docs/LUT-PACKS.md；FL4-R3A / LUT-GUIDE / LUT-VERIFICATION 同步
+  - 实机验证（2026-12-07）：6 包合并 60 look，cat=60，四条管线仍在线
 
 V1.3 变更
   - 移除第 7 大类第 1 页的「实时取景画幅遮罩」「遮罩显示样式」两项：

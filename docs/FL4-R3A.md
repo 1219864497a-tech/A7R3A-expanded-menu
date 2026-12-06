@@ -140,3 +140,19 @@ vermagic `3.0.27_nl-rt106+ SMP preempt mod_unload ARMv7 `，`__this_module` 0x13
 4. 取消了 A7R3 版的"9 段轴白名单"：本版只要选了 LUT 就替换（`pseg/cseg` 会打印实际轴值，
    便于以后收紧）。
 5. 一次开机只能 `insmod` 一次；重复注入会 `File exists`，需冷启动。
+
+## 8. V1.31 变更（2026-12-07）
+
+| 项 | V1.1 | V1.31 |
+|---|---|---|
+| 目录容量 | 18 个 look（`VISIBLE_LOOKS`） | **64**（`MAX_DYN_LOOKS` = `VISIBLE_LOOKS` = 64） |
+| 网格缓存 | 每个 look × 10 档强度预缩放（24 look ≈ 388 KB BSS） | 每代一份**双缓冲**（2 × 16.2 KB），发布时现算；BSS 298,000 B |
+| 目录重载 | 只能热重载，且必须报出旧 digest；`/tmp_bt/a7r3_lut.dig` 丢失即永久 `-16` | 新增 **`CATALOG RESET (0x103)`**：丢弃目录与选择，随后可重新冷加载 |
+| 暂存位图 | `1u << count`（count > 31 是 UB） | 字节数组 + 计数，支持到 64 |
+| hot 重载的 vmalloc 网格银行 | 上限 8 次，用尽返回 `-28` | 已移除，重载不再受次数限制 |
+
+实测（同日晚）：相机端扫描 6 个包合并成 60 个 look，`cat=60`、`en=11111`、
+四条管线仍在线；切换「SD 卡 LUT 包」不需要重新上传目录。
+
+源码现在随仓库：`kmod/fl4/`（`build.cmd` 可复现同一个 .ko）；用户态改动在
+`local/modules/`，构建时覆盖 `build/src`。

@@ -1,6 +1,6 @@
-# A7R3A 拓展菜单 V1.3（纯 RAM 注入 · 含 LUT · 二级菜单）
+# A7R3A 拓展菜单 V1.31（纯 RAM 注入 · 含 LUT · 多包选择 · 二级菜单）
 
-> **版本 V1.3** ｜ **纯 RAM 注入 · 低风险 · 未固化**
+> **版本 V1.31** ｜ **纯 RAM 注入 · 低风险 · 未固化**
 > 不写 Flash、不做任何持久化修改；**拔电池即完全恢复**。
 > 适用机型：**ILCE-7RM3A（A7R3A）**，fw 1.00 / build `37161_01.2021032401`。
 > 其它机型（A7R3 / A7M3…）偏移完全不同，程序会**拒绝注入**。
@@ -22,6 +22,12 @@ V1.2 新增：**2 个原生二级菜单**（快门音效设置 / LUT 参数调�
 V1.3 变更：**移除画幅遮罩两项**（只有菜单、没有可用钩子，属死项）；
 「画幅遮罩 / B门 14-bit RAW」列入 **待开发（TOBE）**，等内核补丁方案。
 第 1 页现为 4 项。
+
+V1.31 变更：**支持同时导入多个 LUT 包**。相机端扫描 `LUT\` / `ZVC\` 下所有 `*.bin`
+合并成一个目录（上限 64 个 look / 8 个包），第 2 页新增 **SD 卡 LUT 包** 选择器，
+包名直接取文件名。内核目录上限 18 → 64，并新增强制重载指令（丢 digest 也能刷新）。
+随包附 **6 个 LUT 包**（`lut/`，共 60 个 look，GPL-3.0，来源与状态见
+[docs/LUT-PACKS.md](docs/LUT-PACKS.md)）。
 
 ---
 
@@ -131,7 +137,7 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 | 提示 `ALREADY_LOADED` / `File exists` | 这一开机周期已经注入过。**拔电池 10 秒**后重来（软关机不清 RAM） |
 | 见到 `[!] FL4 内核模块未加载` | 菜单照常可用，只是 LUT 页无效；原因看 dmesg 里的 `a7r3_fl4:` 行 |
 | LUT 页是灰的 | 内核模块没装（同上），或注入顺序反了：冷启动后重跑 `一键注入.cmd` |
-| LUT 列表只有「关闭」 | 卡根目录 `LUT\`（或 `ZVC\`）里没有有效的 `.bin`；把 `prebuilt\default-18.bin` 复制进去，再点「刷新 SD 卡 LUT 包」 |
+| LUT 列表只有「关闭」 | 卡根目录 `LUT\`（或 `ZVC\`）里没有有效的 `.bin`；把 `lut\` 里的包复制进去，再点「刷新 SD 卡 LUT 包」 |
 | 刷新后列表没变 | 确认 `.bin` 放对了目录、内容完整（可离线校验 `ZVLOOK01` 结构）；重新点刷新，必要时冷启动重注入 |
 | 提示 `缺少运行环境：Python 3.8+` | 没装 Python。`winget install Python.Python.3.11`，或去 python.org 装（勾选 Add python.exe to PATH），装完重新双击一键注入 |
 | 相机卡住、按键无反应 | 拔电池 10 秒。**不会损坏相机**（本方案不写 Flash） |
@@ -144,19 +150,21 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 
 ## 三、LUT（第 3 页）
 
-**怎么用**：MENU → 第 7 大类 → 第 3 页 → 选一个 look（如 ClassicChrome）→ 回取景即生效；
-选「关闭」恢复原生色彩。同页还有强度 / 对比度 / 饱和度 / 褪色。
+**怎么用**：MENU → 第 7 大类 → 第 3 页 → **SD 卡 LUT 包** 选包（`全部` 或单个包）→
+**自定义 LUT 风格** 选一个 look → 回取景即生效；选「关闭」恢复原生色彩。
+同页还有强度 / 对比度 / 饱和度 / 褪色。
 
 **素材从哪来**：
 
 | 来源 | 说明 |
 |---|---|
-| **SD 卡（推荐，实测走的就是这条路）** | 卡根目录 `LUT\`（兼容旧名 `ZVC\`），放 `.bin` 捆绑包（`ZVLOOK01`）；第 3 页点「刷新 SD 卡 LUT 包」即扫描加载 |
-| 示例包 | 包内 `prebuilt/default-18.bin`（MIT，版权 dino2048）可直接复制到卡的 `LUT\` |
+| **随包 6 个包（`lut/`，推荐）** | Kodak / Fuji / Leica / Sony / Ricoh / Panasonic S5M2，共 60 个 look，可**同时**复制到卡的 `LUT\`（V1.31 起自动合并）；来源与正确性状态见 [docs/LUT-PACKS.md](docs/LUT-PACKS.md) |
+| **SD 卡（任意自制包）** | 卡根目录 `LUT\`（兼容旧名 `ZVC\`），放 `.bin` 捆绑包（`ZVLOOK01`）；第 3 页点「刷新 SD 卡 LUT 包」即扫描加载 |
+| 旧示例包 | 包内 `prebuilt/default-18.bin`（MIT，版权 dino2048）仍可用，已不推荐 |
 | 自己制作 | 本包**不带**制作工具；设计可参考 [nolan 的仓库](https://github.com/nolan2628/ZVE10-Plugin)（GPL-3.0），打包按 `ZVLOOK01` 规范 |
 
 > **注意：nolan 的 `.zplook`（`ZPLOOK01`，每条 2604 B，最多 64 个）与本包的 `ZVLOOK01`
-> （每条 2156 B，最多 24 个）不是同一种容器，不能直接放进 `LUT\`**；
+> （每条 2156 B，最多 64 个）不是同一种容器，不能直接放进 `LUT\`**；
 > 字段对应关系与转换步骤见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md) §5。
 
 SD 卡位置与文件格式（20 字节头 + 每条 2156 字节 + CRC32）、刷新流程与排查，
@@ -242,6 +250,7 @@ A7R3A-拓展菜单-V1.00/
 ├─ 一键注入.cmd            ← 双击注入（绿色，失败变红）：先内核模块，再菜单模块
 ├─ 卸载.cmd                ← 双击卸载菜单模块
 ├─ 抓取四管线STAT.cmd      ← 四管线取证：选 look → 半按+实拍 → 逐管线判定
+├─ lut/                    ← 随包 LUT 素材（6 个 ZVLOOK01 包，共 60 个 look，GPL-3.0）
 ├─ README.md               ← 本文件
 ├─ VERSION.txt             ← 版本与适用机型
 ├─ LICENSE.md              ← MIT + 上游许可 + 第三方声明
@@ -260,6 +269,7 @@ A7R3A-拓展菜单-V1.00/
 │   ├─ LUT-GUIDE.md             LUT 使用 / SD 卡格式 / 自制参考（本次新增）
 │   ├─ FL4-R3A.md               FL4 内核模块：站点表、证据、排查
 │   ├─ LUT-VERIFICATION.md      四条管线实机认证记录（三次 STAT 快照 + 逐管线判定）
+│   ├─ LUT-PACKS.md             随包 LUT 包的来源、许可、正确性状态与多包机制
 │   ├─ ISSUE-1-LUT-GAMMA-SITE.md  issue #1：社区给的 b.w 照片 gamma 站点核对与回复
 │   ├─ LUT-PROGRESS.md          LUT 早期进度（历史，结论已被 FL4-R3A.md 取代）
 │   ├─ MASK-ANALYSIS.md         画幅遮罩：结论与卡点
@@ -271,8 +281,10 @@ A7R3A-拓展菜单-V1.00/
 ├─ host/                   ← 注入工具（pyusb + pmca + 自研 injector）+ 四管线取证（fl4_stat.py / fl4ctl）
 ├─ tools/                  ← 重定基表、补丁、校验脚本
 ├─ local/                  ← 自有入口与桩
+│   └─ modules/            ← 本项目改写的模块源码（LUT 多包加载 / 包选择菜单），构建时覆盖 build/src
 ├─ vendor/upstream-src/    ← 上游源码（未改动）
 ├─ kmod/                   ← 自编内核模块源码（只读探针/扫描器）
+│   └─ fl4/                ← A7R3A FL4 模块源码（fl4.c / stubs / abi + build.cmd）
 ├─ sysroot/                ← A7R3A 的 libc 等（离线校验用）
 ├─ work/                   ← 辅助脚本（音效生成等）
 └─ .toolchain/             ← 随包 Python 依赖（免安装运行）

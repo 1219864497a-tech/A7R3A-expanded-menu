@@ -1,4 +1,4 @@
-﻿# build.ps1 - A7R3A port of a7r3-ram-extension-menu (from scratch)
+# build.ps1 - A7R3A port of a7r3-ram-extension-menu (from scratch)
 #
 # Pipeline:  vendor (pristine HEAD)  ->  build/src (rebase)  ->  .so  ->  doctor checks
 #
@@ -47,6 +47,14 @@ if (-not $P5) { throw "P5 source not found; pass -P5 <...\A7R3A-Expanded-Menu-P5
     --port $P5 `
     --out $src | Select-Object -First 4
 & $py (Join-Path $root "tools\port_patches.py") $src
+
+# Project overrides: local\modules\* replaces the merged copy.  The V1.31
+# multi-pack LUT loader and the SD pack selector live there.
+$ov = Join-Path $root "local\modules"
+if (Test-Path $ov) {
+    Get-ChildItem $ov -File | ForEach-Object { Copy-Item $_.FullName (Join-Path $src "modules") -Force }
+    Write-Host ("    overrides: " + (Get-ChildItem $ov -File).Count + " file(s) from local\modules")
+}
 if ($RebaseOnly) { return }
 
 # ---------------------------------------------------------------- 2. compile

@@ -124,3 +124,41 @@ cseg=2,2,4,3,4,4,3,3,4
 3. 本次用的 `.ko` 是较早的构建，没有 `calls=` 计数，只能用命中代判断"跑没跑"，
    测不到"每次写入是否真的落到了像素上"；
 4. 没有做端到端色差测量（电脑预览 vs 机内 JPEG）。
+
+## 8. V1.31 多包验证（2026-12-07）
+
+V1.31 把相机端改成"扫描并合并 `LUT\` / `ZVC\` 下所有 `.bin`"，内核目录上限提到 64，
+并新增 `CATALOG RESET` 指令。验证用的是随包的 6 个包（`lut/`，共 60 个 look）。
+
+相机端日志（合并 + 上传）：
+
+```
+SDK_LUT_PACK=0xf0f    ← kodak 15 个，累计 15
+SDK_LUT_PACK=0xc1b    ← fuji 12 个，累计 27
+SDK_LUT_PACK=0xc27    ← leica 12 个，累计 39
+SDK_LUT_PACK=0x52c    ← panasonic 5 个，累计 44
+SDK_LUT_PACK=0x632    ← ricoh 6 个，累计 50
+SDK_LUT_PACK=0xa3c    ← sony 10 个，累计 60
+SDK_LUT_RC_BEGIN=0x3c0000   ← 60 个，返回 0（冷加载成功）
+SDK_LUT_LOADED=0x3ce24b9a   ← 高字节 0x3c = 60
+SDK_LUT_PACKNUM=0x6
+SDK_LUT_READY=0x1003c       ← kmod 就绪 + 60 个 look
+```
+
+内核侧 STAT：
+
+```
+gen=3 sel=0 mask=f str=10 cat=60 en=11111 app=0,0 byp=1832,0
+calls=0,0,1832,1833,0 (coord,photoA,preview,grid,photoB) gen=0,0,3,3,0
+```
+
+结论：
+
+1. 6 个包全部被扫描并合并，`cat=60`，`en=11111`；
+2. 菜单第 2 页出现 **SD 卡 LUT 包**（`全部` + 6 个包名），**自定义 LUT 风格** 按包过滤；
+3. 四条管线在 60 look 目录下仍然在线（本次 `sel=0`，只验证了钩子未失效；
+   单 look 的四管线验证见 §4）；
+4. 旧内核不认 60 个 look（会 `-16`/截断），**新 `.so` 必须配 V1.31 的 `.ko`**。
+
+已知前提：`g_find_info` 必须是 **2112 字节**（与音效扫描一致）。给 128 字节时
+`fsnext` 在第一个文件之后就失败，现象是"只读到卡里第一个包"。
