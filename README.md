@@ -6,6 +6,9 @@
 > 其它机型（A7R3 / A7M3…）偏移完全不同，程序会**拒绝注入**。
 >
 > 仓库地址：<https://github.com/1219864497a-tech/A7R3A-expanded-menu>
+>
+> **下载（推荐）**：<https://github.com/1219864497a-tech/A7R3A-expanded-menu/releases/latest>
+> 解压后双击 `一键注入.cmd` 即可 —— 依赖已随包（`.toolchain/`），无需安装 Python。
 
 把 [a7r3-ram-extension-menu](https://github.com/Kevin2651486613/a7r3-ram-extension-menu)（A7R3 v3.10）
 移植到 A7R3A。菜单、触摸、手势、音效、**LUT** 等全部运行在相机 RAM（`/tmp_bt` tmpfs）里。
