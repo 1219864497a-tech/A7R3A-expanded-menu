@@ -1,6 +1,6 @@
-# A7R3A 拓展菜单 V1.2（纯 RAM 注入 · 含 LUT · 二级菜单）
+# A7R3A 拓展菜单 V1.3（纯 RAM 注入 · 含 LUT · 二级菜单）
 
-> **版本 V1.2** ｜ **纯 RAM 注入 · 低风险 · 未固化**
+> **版本 V1.3** ｜ **纯 RAM 注入 · 低风险 · 未固化**
 > 不写 Flash、不做任何持久化修改；**拔电池即完全恢复**。
 > 适用机型：**ILCE-7RM3A（A7R3A）**，fw 1.00 / build `37161_01.2021032401`。
 > 其它机型（A7R3 / A7M3…）偏移完全不同，程序会**拒绝注入**。
@@ -13,9 +13,15 @@
 把 [a7r3-ram-extension-menu](https://github.com/Kevin2651486613/a7r3-ram-extension-menu)（A7R3 v3.10）
 移植到 A7R3A。菜单、触摸、手势、音效、**LUT** 等全部运行在相机 RAM（`/tmp_bt` tmpfs）里。
 
-V1.1 新增：**FL4 内核模块**（`prebuilt/a7r3_fl4_r3a.ko`）——第 7 大类第 3 页的 LUT
-现在真正作用于画面（内核侧见 [docs/FL4-R3A.md](docs/FL4-R3A.md)，
-使用与制作见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)）。
+V1.1 新增：**FL4 内核模块**（`prebuilt/a7r3_fl4_r3a.ko`）——LUT 真正作用于画面
+（内核侧见 [docs/FL4-R3A.md](docs/FL4-R3A.md)，使用与制作见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)）。
+
+V1.2 新增：**2 个原生二级菜单**（快门音效设置 / LUT 参数调整）+ 触摸点选、
+上下滑动整页翻 6 行、右下角触摸返回，均已实机验证。
+
+V1.3 变更：**移除画幅遮罩两项**（只有菜单、没有可用钩子，属死项）；
+「画幅遮罩 / B门 14-bit RAW」列入 **待开发（TOBE）**，等内核补丁方案。
+第 1 页现为 4 项。
 
 ---
 
@@ -87,7 +93,7 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 
 | 页 | 项目 |
 |---|---|
-| 第 1 页 | EV 拨盘屏蔽 · 水平仪+直方图双显 · 回放对焦框 · 触摸开关 · 画幅遮罩 · 遮罩样式 |
+| 第 1 页 | EV 拨盘屏蔽 · 水平仪+直方图双显 · 回放对焦框 · 触摸开关 |
 | 第 2 页 | **快门音效设置（二级菜单）** · **LUT 参数调整（二级菜单）** · LUT 风格 · 刷新 SD 卡 LUT 包 · 恢复全部默认 |
 
 两个二级菜单是固件原生的 `PAS_MenuListCategorizedItem`，点进去再选：
@@ -209,9 +215,22 @@ winget install Python.Python.3.11
 | **LUT（自定风格 / 强度 / 对比 / 饱和 / 褪色）** | ✅ 预览 + **直出 JPEG** 均已实机验证（2026-12-06） |
 | LUT 自定义包（SD 卡） | ✅ **可用**：`LUT\` 放 `.bin`，第 2 页「刷新 SD 卡 LUT 包」即加载 |
 | LUT 自制工具（.cube / .zplook → ZVLOOK01） | ⏳ 待推进，见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md) §5 |
-| 画幅遮罩 | 🚧 正在从上游重移植（菜单项已就位，挂钩点按 R3A dump 重解） |
+| 画幅遮罩 | ⏳ **已移出菜单**，列入待开发（TOBE），等内核补丁 |
 
 ---
+
+## 待开发（TOBE）
+
+以下功能**需要内核侧补丁**才能实现，暂时不放进菜单（等方案确定后再加回）：
+
+| 功能 | 状态 | 说明 |
+|---|---|---|
+| 实时取景画幅遮罩（4:3 / 1:1 / 2.35:1 + 显示样式） | 待开发 · 等内核补丁 | 单纯在用户态调 `GEN_Lines::setLineNum/drawLine` 会让机身卡死（R3A 实测），需要内核侧配合的合成方式 |
+| B门 14-bit RAW | 待开发 · 等内核补丁 | A7R3 走 `a7r3_fl4.ko` 的 `FD_BULB14` 站点，R3A 的等价值站点尚未定位 |
+| 原生 4:3 画幅（含 4:3 JPEG 尺寸） | 待开发 · 等内核补丁 | 内核 canvas + CautionConfig 用户态节点两段，与 14-bit 同一批 |
+
+> 这三项在 V1.3 里**已从第 7 大类移除**，不再显示死项。
+> 想跟踪进展看 `docs/MASK-ANALYSIS.md`（遮罩的已证事实与卡点）。
 
 ## 六、目录结构
 

@@ -465,10 +465,10 @@ static void *g_vol_ptrs[3] = { &g_vol_nodes[0], &g_vol_nodes[1], &g_vol_nodes[2]
  * page 1: EV shield / dual HUD / playback focus / touch / mask / mask style
  * page 2: SFX sub-menu, LUT sub-menu, LUT style, rescan LUT, reset all
  * ------------------------------------------------------------------------- */
-static struct cmn_setting_node g_p1_nodes[6];
-static void *g_p1_ptrs[6] = {
+static struct cmn_setting_node g_p1_nodes[4];
+static void *g_p1_ptrs[4] = {
     &g_p1_nodes[0], &g_p1_nodes[1], &g_p1_nodes[2],
-    &g_p1_nodes[3], &g_p1_nodes[4], &g_p1_nodes[5]
+    &g_p1_nodes[3]
 };
 
 static struct cmn_setting_node g_p2_nodes[5];
@@ -612,8 +612,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_p1_nodes[1], node_vptr, g_dh_opt_ptrs,     2, &g_p1_dual_props);
     zero_node(&g_p1_nodes[2], node_vptr, g_pb_mode_ptrs,    3, &g_p1_pb_props);
     zero_node(&g_p1_nodes[3], node_vptr, g_tch_opt_ptrs,    2, &g_p1_tch_props);
-    zero_node(&g_p1_nodes[4], node_vptr, g_mask_mode_ptrs,  4, &g_p2_mask_props);
-    zero_node(&g_p1_nodes[5], node_vptr, g_mstyle_ptrs,     3, &g_p2_mstyle_props);
+    /* V1.3: frame mask + mask style are gone until the kernel side exists. */
 
     /* page 2 */
     zero_node(&g_p2_nodes[0], node_vptr, g_sub_sfx_page_ptrs, 1, &g_sub_sfx_root_props);
@@ -636,7 +635,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_lut_nodes[3], node_vptr, g_lut_fade_ptrs, 10, &g_p3_lut_fade_props);
     zero_node(&g_sub_lut_page, node_vptr, g_sub_lut_ptrs, 4, &g_subpage_props);
 
-    zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 6, &g_page1_props);
+    zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 4, &g_page1_props);
     zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 5, &g_page2_props);
 
     zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 2, &g_tab7_props);
