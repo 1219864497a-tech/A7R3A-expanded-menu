@@ -86,7 +86,7 @@ Write-Host ("[*] python : " + $py) -ForegroundColor DarkGray
 # reliable than a .cmd with Chinese paths and escaped quotes).
 if ($OneClick) {
     try { Start-Transcript -Path (Join-Path $root "inject-log.txt") -Append -Force | Out-Null } catch { }
-    Write-Host "=== A7R3A 拓展菜单 V1.1（含 LUT） ===" -ForegroundColor Cyan
+    Write-Host "=== A7R3A 拓展菜单 V1.3（含 LUT · 二级菜单） ===" -ForegroundColor Cyan
     Write-Host "    纯 RAM 注入 · 低风险 · 未固化（拔电池即恢复）" -ForegroundColor DarkGray
     Write-Host ""
 
@@ -314,7 +314,7 @@ if ($OneClick) {
     Write-Host ""
     Write-Host "  [OK] Module injected. Press MENU on the camera -> 7th tab." -ForegroundColor Green
     Write-Host "  [OK] 注入成功：相机上按 MENU，第 7 个大类就是拓展菜单。" -ForegroundColor Green
-    Write-Host "  [OK] 第 1/2 页 = 原有功能，第 3 页 = LUT（自定风格 / 强度 / 对比 / 饱和 / 褪色 / 刷新）" -ForegroundColor Green
+    Write-Host "  [OK] 第 1 页 = 基础开关；第 2 页 = 音效二级菜单 / LUT 参数二级菜单 / LUT 风格 / 刷新 LUT" -ForegroundColor Green
     Write-Host "  Unload: 卸载.cmd   |   Any trouble: pull the battery for 10 s." -ForegroundColor DarkGray
     try { Stop-Transcript | Out-Null } catch { }
     exit 0
