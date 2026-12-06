@@ -103,9 +103,12 @@ vermagic `3.0.27_nl-rt106+ SMP preempt mod_unload ARMv7 `，`__this_module` 0x13
 
 ## 7. 已知限制
 
-1. **直出 JPEG 尚未单独确认**：预览已确认每帧生效；拍照走 `photoa/photob` 两处拷贝，
-   若拍照不变，只影响"照片上的 LUT"，不影响取景/视频。
+1. **直出 JPEG 已实测带 LUT**（2026-12-06 补测：同场景关/开各拍一张，JPEG 明显不同）。
+   早期版本写的"JPEG 待确认"作废。
 2. `photoa/photob` 是按"96×10bit gamma + 9 word 轴"拷贝语义推断的站点，不是逐字节同源证据。
-3. 取消了 A7R3 版的"9 段轴白名单"：本版只要选了 LUT 就替换（`pseg/cseg` 会打印实际轴值，
+3. 社区在 issue #1 报告了**另一个**照片 gamma 站点：`0x63DC41CA` 的 `b.w 0x63BDE354`
+   （提交路径，需要 cave，回调必须 `0x63BDE355`）。本项目没有采用它（我们用两处内联拷贝），
+   两套方案缓冲不同、互不冲突。核对与对比见 [ISSUE-1-LUT-GAMMA-SITE.md](ISSUE-1-LUT-GAMMA-SITE.md)。
+4. 取消了 A7R3 版的"9 段轴白名单"：本版只要选了 LUT 就替换（`pseg/cseg` 会打印实际轴值，
    便于以后收紧）。
-4. 一次开机只能 `insmod` 一次；重复注入会 `File exists`，需冷启动。
+5. 一次开机只能 `insmod` 一次；重复注入会 `File exists`，需冷启动。
