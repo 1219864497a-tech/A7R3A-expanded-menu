@@ -272,6 +272,7 @@ A7R3A-拓展菜单-V1.00/
 │   ├─ FL4-R3A.md               FL4 内核模块：站点表、证据、排查
 │   ├─ LUT-VERIFICATION.md      四条管线实机认证记录（三次 STAT 快照 + 逐管线判定）
 │   ├─ LUT-PACKS.md             随包 LUT 包的来源、许可、正确性状态与多包机制
+│   ├─ DEBUG-LOGS.md             2026-12-07 实机日志摘录（多包合并 / 60 look / 滚动修复）
 │   ├─ ISSUE-1-LUT-GAMMA-SITE.md  issue #1：社区给的 b.w 照片 gamma 站点核对与回复
 │   ├─ LUT-PROGRESS.md          LUT 早期进度（历史，结论已被 FL4-R3A.md 取代）
 │   ├─ MASK-ANALYSIS.md         画幅遮罩：结论与卡点
