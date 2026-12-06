@@ -5,7 +5,7 @@
 > 适用机型：**ILCE-7RM3A（A7R3A）**，fw 1.00 / build `37161_01.2021032401`。
 > 其它机型（A7R3 / A7M3…）偏移完全不同，程序会**拒绝注入**。
 >
-> 仓库地址：<https://github.com/1219864497a-tech/A7R3A---V1.00>
+> 仓库地址：<https://github.com/1219864497a-tech/A7R3A-expanded-menu-V1.00>
 
 把 [a7r3-ram-extension-menu](https://github.com/Kevin2651486613/a7r3-ram-extension-menu)（A7R3 v3.10）
 移植到 A7R3A。菜单、触摸、手势、音效、**LUT** 等全部运行在相机 RAM（`/tmp_bt` tmpfs）里。
