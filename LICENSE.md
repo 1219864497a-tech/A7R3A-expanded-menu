@@ -22,15 +22,33 @@ SOFTWARE.
 
 ---
 
-Third-party notices
+Component inventory
 -------------------
 
-This project is a port of
-  a7r3-ram-extension-menu (https://github.com/Kevin2651486613/a7r3-ram-extension-menu)
-which is distributed under the MIT license. Its LICENSE file is kept next to
-this one; the sources under vendor/upstream-src/ are unmodified copies.
+| Component | License / origin |
+|---|---|
+| Menu modules `build/addon_*.so`, `prebuilt/*.so` | MIT. Port of a7r3-ram-extension-menu (https://github.com/Kevin2651486613/a7r3-ram-extension-menu); `vendor/upstream-src/` holds unmodified copies, its LICENSE sits next to this file. |
+| FL4 kernel module `prebuilt/a7r3_fl4_r3a.ko` and its source | MIT. Ported from the upstream `src/kmod/a7r3_fl4.*` (same MIT project) to ILCE-7RM3A; the patch sites were re-derived from the A7R3A `av-cam.bin`. See `docs/FL4-R3A.md`. |
+| `prebuilt/a7r3_fl4_r3a_probe.ko` | MIT. Read-only site probe built from the same source tree. |
+| `prebuilt/default-18.bin` (the 18 built-in looks) | MIT, copyright (c) 2026 dino2048. Full text: `LICENSE-default-18-MIT.txt`. |
+| Injection tooling under `host/`, `tools/` | MIT, this project. |
+| `.toolchain/` bundled Python dependencies | Their own licenses, kept in each `*.dist-info/licenses/` directory: pyusb (BSD), pycryptodome (BSD-2-Clause AND Unlicense AND MIT), cffi (MIT-0), cryptography (Apache-2.0 OR BSD-3-Clause), keystone-engine, libusb-package (Apache-2.0, bundling LGPL-2.1 libusb binaries). |
+| Firmware images / dumps used for offset research | Not distributed with this project. |
 
-prebuilt/default-18.bin (LUT bundle) is covered by LICENSE-default-18-MIT.txt.
+Suggested reading (no code or assets from these projects are included)
+----------------------------------------------------------------------
+
+LUT authoring on the Sony ASTRA platform is documented by the community, e.g.
+
+- https://github.com/nolan2628/ZVE10-Plugin
+- https://github.com/nolan2628/ZVE10-Astra-Public
+
+This project ships only the LUT loader/consumer side (`docs/LUT-GUIDE.md`
+describes the on-card bundle format). If you build your own LUT pack with a
+third-party tool, that pack and that tool are covered by their own licenses.
+
+Trademarks and scope
+--------------------
 
 Sony, ILCE, BIONZ are trademarks of Sony Group Corporation. This project is an
 independent, unofficial work and is not affiliated with or endorsed by Sony.

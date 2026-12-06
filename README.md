@@ -11,7 +11,8 @@
 移植到 A7R3A。菜单、触摸、手势、音效、**LUT** 等全部运行在相机 RAM（`/tmp_bt` tmpfs）里。
 
 V1.1 新增：**FL4 内核模块**（`prebuilt/a7r3_fl4_r3a.ko`）——第 7 大类第 3 页的 LUT
-现在真正作用于画面（内核侧见 [docs/FL4-R3A.md](docs/FL4-R3A.md)）。
+现在真正作用于画面（内核侧见 [docs/FL4-R3A.md](docs/FL4-R3A.md)，
+使用与制作见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)）。
 
 ---
 
@@ -73,8 +74,8 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 
 - **菜单触摸**：注入后默认可用，直接点屏幕即可；
 - **双指缩放 / 滑动翻页**：回放里双指缩放图片，左右滑动翻页；菜单里左右滑动切页；
-- **LUT**：第 3 页选一个风格（如 ClassicChrome），回取景即生效；选「关闭」恢复原生色彩；
-- **快门音效**：第 1 页把「快门音效模式」设为 ON，第 2 页选音源。
+- **快门音效**：第 1 页把「快门音效模式」设为 ON，第 2 页选音源；
+- **LUT**：见下面第三节。
 
 **5. 结束使用**
 
@@ -94,13 +95,35 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 | 提示 `ALREADY_LOADED` / `File exists` | 这一开机周期已经注入过。**拔电池 10 秒**后重来（软关机不清 RAM） |
 | 见到 `[!] FL4 内核模块未加载` | 菜单照常可用，只是 LUT 页无效；原因看 dmesg 里的 `a7r3_fl4:` 行 |
 | LUT 页是灰的 | 内核模块没装（同上），或注入顺序反了：冷启动后重跑 `一键注入.cmd` |
-| LUT 选了但画面不变 | 看 dmesg：`sel` 是否非 0、`cat` 是否 18、`app` 是否增长（见 [docs/FL4-R3A.md](docs/FL4-R3A.md) §5） |
+| LUT 列表只有「关闭」 | 包里没有有效 look；随包 `.so` 正常应内置 18 个（见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)） |
+| 点了「刷新 SD 卡 LUT 包」卡住 | **已知问题**（R3A 的 SD 扫描路径），别点；拔电池 10 秒，用内置 18 个 |
 | 相机卡住、按键无反应 | 拔电池 10 秒。**不会损坏相机**（本方案不写 Flash） |
 | 音效列表是空的 | 卡根目录建 `SHUTTER_SFX\`，放 `.wav`（PCM 8/16/24-bit，单/双声道，4k–96kHz） |
 
 ---
 
-## 三、功能状态
+## 三、LUT（第 3 页）
+
+**怎么用**：MENU → 第 7 大类 → 第 3 页 → 选一个 look（如 ClassicChrome）→ 回取景即生效；
+选「关闭」恢复原生色彩。同页还有强度 / 对比度 / 饱和度 / 褪色。
+
+**素材从哪来**：
+
+| 来源 | 说明 |
+|---|---|
+| 随包内置 18 个 | `build/addon_lut.so` 内置 `default-18.bin`（MIT，版权 dino2048），开箱即可选 |
+| SD 卡自定义 | 卡根目录 `LUT\`（兼容旧名 `ZVC\`），放 `.bin` 捆绑包（`ZVLOOK01` 格式） |
+| 自己制作 | 本包**不带**制作工具；需要自制，参考 [nolan 的仓库](https://github.com/nolan2628/ZVE10-Plugin) |
+
+SD 卡位置与文件格式（20 字节头 + 每条 2156 字节 + CRC32）、制作思路、校验规则、
+以及"为什么现在别点刷新按钮"，全部写在 **[docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)**。
+
+> **一句话提示**：LUT 素材需要自己准备/制作，随包只带 18 个示例 look；
+> 自制请参考 nolan 仓库，本包未包含其任何代码或素材。
+
+---
+
+## 四、功能状态
 
 | 功能 | 状态 |
 |---|---|
@@ -112,11 +135,12 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 | 回放对焦框 | ✅ |
 | 快门音效（内置 + 卡上自定义） | ✅ |
 | **LUT（自定风格 / 强度 / 对比 / 饱和 / 褪色）** | ✅ 预览已实机验证（2026-12-06）｜直出 JPEG 待单独确认 |
+| LUT 自定义包（SD 卡） | ⚠️ 格式已定义，但 R3A 刷新扫描会卡住，暂用内置 18 个，见 [LUT-GUIDE](docs/LUT-GUIDE.md) |
 | 画幅遮罩 | ⏸ 需重写 Sony 线条对象，见 [docs/MASK-ANALYSIS.md](docs/MASK-ANALYSIS.md) |
 
 ---
 
-## 四、目录结构
+## 五、目录结构
 
 ```
 A7R3A-拓展菜单-V1.00/
@@ -127,16 +151,18 @@ A7R3A-拓展菜单-V1.00/
 ├─ LICENSE.md              ← MIT + 上游许可 + 第三方声明
 ├─ test.ps1 / test.cmd     ← 注入流程（-OneClick / -So / -Kmod / -Gates / -Quit ...）
 ├─ build/
-│   ├─ addon_lut.so        ← 一键注入使用的模块（3 页，含 LUT 页）
+│   ├─ addon_lut.so        ← 一键注入使用的模块（3 页，含 LUT 页，内置 18 个 look）
 │   ├─ addon_release.so    ← V1.00 发布版（2 页，无 LUT）
 │   ├─ addon_all.so / addon_core.so / addon_s1..s5.so
 ├─ prebuilt/
 │   ├─ a7r3_fl4_r3a.ko     ← FL4 内核模块（LUT，16,344 B，实机验证版）
 │   ├─ a7r3_fl4_r3a_probe.ko ← 只读探针（核对 5 个站点，不写内存）
+│   ├─ default-18.bin      ← 内置 LUT 捆绑包（MIT，dino2048）
 │   └─ a7r3_fl4.ko / a7r3_lut_probe.ko / lut_*.ko  ← 上游与旧探针
 ├─ dist/                   ← 成品 + SHA256SUMS.txt（校验用）
 ├─ docs/                   ← 全部技术文档
-│   ├─ FL4-R3A.md               FL4 内核模块：站点表、证据、排查（本次新增）
+│   ├─ LUT-GUIDE.md             LUT 使用 / SD 卡格式 / 自制参考（本次新增）
+│   ├─ FL4-R3A.md               FL4 内核模块：站点表、证据、排查
 │   ├─ LUT-PROGRESS.md          LUT 早期进度（历史，结论已被 FL4-R3A.md 取代）
 │   ├─ MASK-ANALYSIS.md         画幅遮罩：结论与卡点
 │   ├─ ACCEPTANCE.md            实机验收单
@@ -156,7 +182,7 @@ A7R3A-拓展菜单-V1.00/
 
 ---
 
-## 五、安全边界
+## 六、安全边界
 
 - **只写 `/tmp_bt`（RAM）**，从不触碰相机 Flash；
 - 内核模块只改**已载入内存**的 av-cam 代码（5 个站点），逐个站点字节校验，
@@ -167,9 +193,16 @@ A7R3A-拓展菜单-V1.00/
 
 ---
 
-## 六、许可
+## 七、许可
 
-本项目：MIT（见 `LICENSE.md`）。
-上游 `a7r3-ram-extension-menu`：MIT。
-`prebuilt/default-18.bin`：见 `LICENSE-default-18-MIT.txt`。
-Sony / ILCE / BIONZ 为 Sony 集团商标；本项目为独立非官方作品，与 Sony 无关。
+本工程：**MIT**，全文见 [LICENSE.md](LICENSE.md)。
+
+| 组件 | 许可 / 来源 |
+|---|---|
+| 菜单模块 `build/addon_*.so` | MIT，基于 [a7r3-ram-extension-menu](https://github.com/Kevin2651486613/a7r3-ram-extension-menu) |
+| FL4 内核模块 `prebuilt/a7r3_fl4_r3a.ko` | MIT，由上游 `src/kmod/a7r3_fl4.*` 移植到 A7R3A |
+| `prebuilt/default-18.bin`（18 个内置 look） | MIT，版权 dino2048，见 [LICENSE-default-18-MIT.txt](LICENSE-default-18-MIT.txt) |
+| `.toolchain/` 随包 Python 依赖 | 各自许可（pyusb / pycryptodome / cffi / cryptography / keystone-engine / libusb-package），见各包 `*.dist-info/licenses/` |
+| nolan 的两个仓库 | **仅作参考阅读**，本工程未包含其任何代码或素材 |
+
+Sony / ILCE / BIONZ 为 Sony 集团商标；本工程为独立非官方作品，与 Sony 无关。

@@ -12,3 +12,9 @@ V1.1 变更
   - 一键注入改为两步：先内核模块，再菜单模块（build/addon_lut.so）
   - test.ps1 新增 -Kmod；脚本改为 UTF-8 BOM（PowerShell 5.1 解析中文更稳）
   - 实机验证：5/5 挂钩点写入通过；预览 gamma 每帧生效；LUT 页可选择
+  - 文档：新增 docs/LUT-GUIDE.md（LUT 用法 / SD 卡 LUT 格式与位置 / 自制参考）；
+    README 增加 LUT 专章；LICENSE.md 补组件清单与第三方依赖
+  - 提示：随包只带 18 个示例 look（default-18.bin，MIT）；
+    自制 LUT 需参考 nolan 仓库（nolan2628/ZVE10-Plugin、ZVE10-Astra-Public），
+    本包不含其代码或素材；R3A 上「刷新 SD 卡 LUT 包」会卡住，暂勿使用
+
