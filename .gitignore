@@ -70,3 +70,21 @@ kmod/fl4/build/
 
 # --- 固件派生库不入库（见 sysroot/README.md） ---
 sysroot/*.so
+# --- 相机固件与提取物（严禁入库） -------------------------------------------
+# 固件分区镜像 / 提取目录 / 反编译产物：不含 Sony 的任何原始代码或数据。
+sysroot/*.so
+sysroot/ld-*
+*.bin
+!lut/*.bin
+!prebuilt/*.bin
+n3.bin
+n7.bin
+n15.bin
+av-cam.bin
+avcam*.bin
+*_dump.bin
+rootfs*/
+extract/
+firmware/
+dumps*/
+A7R3A-dumps*/
