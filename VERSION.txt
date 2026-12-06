@@ -17,4 +17,6 @@ V1.1 变更
   - 提示：随包只带 18 个示例 look（default-18.bin，MIT）；
     自制 LUT 需参考 nolan 仓库（nolan2628/ZVE10-Plugin、ZVE10-Astra-Public），
     本包不含其代码或素材；R3A 上「刷新 SD 卡 LUT 包」会卡住，暂勿使用
+  - 明确：当前**没有可用的 LUT 自制/导入版本**（无转换工具、卡上刷新扫描会卡住），
+    LUT 训练与自制需要后续推进；V1.1 只能使用内置的 18 个示例 look
 
