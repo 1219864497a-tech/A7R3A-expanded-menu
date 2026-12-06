@@ -241,6 +241,7 @@ winget install Python.Python.3.11
 A7R3A-拓展菜单-V1.00/
 ├─ 一键注入.cmd            ← 双击注入（绿色，失败变红）：先内核模块，再菜单模块
 ├─ 卸载.cmd                ← 双击卸载菜单模块
+├─ 抓取四管线STAT.cmd      ← 四管线取证：选 look → 半按+实拍 → 逐管线判定
 ├─ README.md               ← 本文件
 ├─ VERSION.txt             ← 版本与适用机型
 ├─ LICENSE.md              ← MIT + 上游许可 + 第三方声明
@@ -267,7 +268,7 @@ A7R3A-拓展菜单-V1.00/
 │   ├─ FEATURE-MATRIX.md        功能拆散验收矩阵
 │   ├─ PORT-NOTES.md            移植技术说明（重定基方法）
 │   └─ DEVICE-TEST-PLAN.md      早期测试计划
-├─ host/                   ← 注入工具（pyusb + pmca + 自研 injector）
+├─ host/                   ← 注入工具（pyusb + pmca + 自研 injector）+ 四管线取证（fl4_stat.py / fl4ctl）
 ├─ tools/                  ← 重定基表、补丁、校验脚本
 ├─ local/                  ← 自有入口与桩
 ├─ vendor/upstream-src/    ← 上游源码（未改动）

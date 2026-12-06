@@ -98,13 +98,23 @@ cseg=2,2,4,3,4,4,3,3,4
 
 ## 6. 如何复现
 
-1. 冷启动 → `insmod prebuilt/a7r3_fl4_r3a.ko` → 注入 `addon_lut.so`，确认 `cat=18`；
-2. 抓三次 STAT：**基线** → **选中一个 look 之后** → **半按对焦 + 实拍一张之后**；
-3. 比较 `hooks` 与 `app` 的增量，按 §4 的表逐条对。
+取证工具已经随仓库提供：
 
-触发 STAT 的最小条件就是一次 `write(0x7E59, 0, 0)`（需要 root）。本次用的 `fl4ctl` 与主机侧
-编排脚本放在项目工作区 `fl4port/tools/`，没有并入本仓库；如果要把它作为常备诊断工具收进
-`host/`，可以单独提 PR。
+| 文件 | 作用 |
+|---|---|
+| `抓取四管线STAT.cmd` | 双击即用：确保 `fl4ctl` 已上传 → 基线 STAT → 选 look → 提示半按+实拍 → 逐管线判定 |
+| `host/fl4_stat.py` | 同上，命令行版（`--sel N`、`--wait N`、`--diag`、`--selftest`） |
+| `host/fl4ctl.c` + `host/build_fl4ctl.cmd` | 相机端静态 ARM 小程序（`host/fl4ctl` 已预编译，只有改源码才需重编） |
+
+步骤：
+
+1. 冷启动 → 用「一键注入」把 `.ko` 与 `.so` 都装上，确认 look 目录已加载（`cat=18`）；
+2. 双击 `抓取四管线STAT.cmd`，按提示做：**半按对焦 + 实拍一张 JPEG** → 回车；
+3. 脚本打印逐管线判定，并把三次快照存成 `fl4_stat_<时间>.txt`。
+
+只看原始证据（不选 look、不拍照）：`python host\fl4_stat.py --diag`。
+
+触发 STAT 的最小条件就是一次 `write(0x7E59, 0, 0)`（需要 root）——`fl4ctl stat` 做的就是这件事。
 
 ## 7. 本次仍然未知
 

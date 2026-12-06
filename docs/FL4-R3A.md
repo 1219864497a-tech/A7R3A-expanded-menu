@@ -1,4 +1,4 @@
-﻿# FL4 内核模块（A7R3A）—— LUT 的内核侧实现
+# FL4 内核模块（A7R3A）—— LUT 的内核侧实现
 
 > 版本：V1.1 ｜ 适用：ILCE-7RM3A fw 1.00 / build `37161_01.2021032401`
 > 性质：**纯 RAM**。模块从 `/tmp_bt`（tmpfs）加载，只改内存里已载入的 av-cam 代码；
@@ -103,6 +103,9 @@ python host\r3a_inject.py --cmd "/bin/busybox dmesg | /bin/busybox grep a7r3_fl4
 > 注：`prebuilt/` 里的 `a7r3_fl4_r3a.ko` 是较早的构建，STAT 打的是 `hooks=h0..h4`
 > （各站最后一次命中时的 gen），没有 `calls=` 那一行。两种字段的语义见
 > [LUT-VERIFICATION.md](LUT-VERIFICATION.md) §2。
+>
+> 模块只在安装时自动打一次 STAT。需要**按需**再拉一次时，双击仓库根目录的
+> `抓取四管线STAT.cmd`，或 `python host\fl4_stat.py --diag`。
 
 只读探针（不写任何字节，用于确认运行镜像与离线镜像一致）：
 
