@@ -1,7 +1,7 @@
 @echo off
 color 0A
 cd /d "%~dp0"
-title A7R3A Expanded Menu V1.3 (LUT + sub-menus)
+title A7R3A Expanded Menu V1.31 (LUT multi-pack + sub-menus)
 echo Starting... (log: inject-log.txt)
 echo   [1/2] FL4 kernel module  (RAM only, enables the LUT page)
 echo   [2/2] menu module .so

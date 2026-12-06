@@ -1,7 +1,7 @@
 @echo off
 color 0B
 cd /d "%~dp0"
-title A7R3A Expanded Menu V1.3 - Unload
+title A7R3A Expanded Menu V1.31 - Unload
 echo Unloading the menu module (the .so) ...
 echo   Note: the FL4 kernel module cannot be unloaded by design;
 echo   it lives in RAM only and disappears after a cold boot
