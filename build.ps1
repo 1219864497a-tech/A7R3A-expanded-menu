@@ -27,6 +27,16 @@ if (-not (Test-Path $zig)) { throw "zig not found" }
 
 $src  = Join-Path $root "build\src"
 $sys  = Join-Path $root "sysroot"
+
+# This repository no longer ships the firmware-derived glibc copies that the
+# link step needs.  Using the prebuilt addon_*.so is fine; rebuilding requires
+# extracting libc/libdl/libpthread from your own camera dump (sysroot\README.md).
+foreach ($n in "libc-2.11.2.so", "libdl-2.11.2.so", "libpthread-2.11.2.so") {
+    if (-not (Test-Path (Join-Path $sys $n))) {
+        throw ("sysroot\$n 缺失：本仓库不分发固件派生库。用 prebuilt/dist 里的 .so 即可；" +
+               "要重编就自行从相机 dump 提取 glibc 放到 sysroot\（见 sysroot\README.md）")
+    }
+}
 if (-not $Out) { $Out = Join-Path $root ("build\" + ($(if ($Core) { "addon_core" } else { "addon_all" }) + ".so")) }
 
 # ---------------------------------------------------------------- 1. rebase

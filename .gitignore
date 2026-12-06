@@ -67,3 +67,6 @@ desktop.ini
 *~
 # --- FL4 内核模块构建产物（kmod/fl4/build.cmd 生成） ---
 kmod/fl4/build/
+
+# --- 固件派生库不入库（见 sysroot/README.md） ---
+sysroot/*.so

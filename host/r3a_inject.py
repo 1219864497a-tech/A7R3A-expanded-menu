@@ -80,12 +80,21 @@ def find_svc_gadget(libc: Path, hint: int = 0x00024F78) -> int:
     raise RuntimeError("libc 里找不到 svc #0 gadget")
 
 
+# 说明：本仓库不再分发 sysroot/ 下的固件派生库（它们是相机固件里的 glibc 副本）。
+# 没有这些文件时，下面的偏移使用固件 1.00 上已验证的常量；把你自己从相机 dump 里
+# 提取的 libdl/libc 放进 sysroot/ 可以改为动态解析、做交叉校验。
+
 def resolve() -> dict[str, int]:
     libdl = SYSROOT / "libdl-2.11.2.so"
     libc = SYSROOT / "libc-2.11.2.so"
-    for p in (libdl, libc):
-        if not p.is_file():
-            raise SystemExit(f"缺 {p} —— 先从 n7.bin 提取（tools/ext2_extract.py）")
+    # 固件 1.00 / build 37161_01.2021032401 上实机验证过的偏移。
+    # 本仓库不随包分发固件派生库，所以这里是默认来源。
+    fallback = {"dlopen": 0x00000BB1, "dlerror": 0x00000DED, "svc": 0x00024F78}
+    if not (libdl.is_file() and libc.is_file()):
+        print("[*] sysroot 里没有固件库，改用固件 1.00 的已验证常量 "
+              "(dlopen=%#010x dlerror=%#010x svc=%#010x)"
+              % (fallback["dlopen"], fallback["dlerror"], fallback["svc"]))
+        return fallback
     syms = elf_dynsym(libdl)
     missing = [n for n in TARGET_NAMES if n not in syms]
     if missing:

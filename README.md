@@ -283,7 +283,7 @@ A7R3A-拓展菜单-V1.00/
 ├─ vendor/upstream-src/    ← 上游源码（未改动）
 ├─ kmod/                   ← 自编内核模块源码（只读探针/扫描器）
 │   └─ fl4/                ← A7R3A FL4 模块源码（fl4.c / stubs / abi + build.cmd）
-├─ sysroot/                ← A7R3A 的 libc 等（离线校验用）
+├─ sysroot/                ← 空（不再分发固件派生库，见 sysroot/README.md）
 ├─ work/                   ← 辅助脚本（音效生成等）
 └─ .toolchain/             ← 随包 Python 依赖（免安装运行）
 ```
