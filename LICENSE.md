@@ -56,6 +56,21 @@ If you copy code from those GPL-3.0 projects into this repository, that code
 becomes GPL-3.0. If you build your own LUT pack with a third-party tool, that
 pack and that tool are covered by their own licenses.
 
+License inheritance and scope
+------------------------------
+
+- **Code** (menu `.so`, FL4 kernel module, injection tooling): MIT, as above.
+- **LUT packs `lut/*.bin`**: **GPL-3.0**, inherited from YN-error/a7r3-toolkit, which took them
+  from dino2048/ZV-E10-Custom-LUT. They are redistributed byte-identical, with the full GPL-3.0
+  text in `LICENSE` and the provenance in `docs/LUT-PACKS.md` and `lut/NOTICE.md`.
+  No further restrictions are added: GPL-3.0 section 7 forbids extra terms, so a
+  "personal use only" restriction cannot be attached to those files. If you need that effect,
+  do not redistribute them - let users fetch them from upstream.
+- **Project intent**: released for personal, non-commercial, at-your-own-risk use. That is a
+  statement of intent and a disclaimer, not a license condition; the actual grants remain
+  MIT (code) and GPL-3.0 (LUT data).
+- **Camera firmware**: no firmware is distributed; everything is patched in RAM only.
+
 Trademarks and scope
 --------------------
 

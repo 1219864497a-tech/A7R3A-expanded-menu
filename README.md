@@ -305,10 +305,19 @@ A7R3A-拓展菜单-V1.00/
 
 本工程：**MIT**，全文见 [LICENSE.md](LICENSE.md)。
 
+**随包 LUT 素材（`lut/`）是例外**：6 个 `.bin` 原样来自 YN-error/a7r3-toolkit（其上上游为
+dino2048/ZV-E10-Custom-LUT），两者均为 **GPL-3.0**，因此这 6 个文件按 GPL-3.0 分发，
+本仓库不对它们附加任何额外限制。详见 [lut/NOTICE.md](lut/NOTICE.md)。
+
+**用途**：本项目面向**个人自用**发布 —— 不提供任何担保，不鼓励商业用途或批量分发。
+这句话是立场与免责声明，不是许可条件；实际授权仍以 MIT（代码）+ GPL-3.0（LUT 素材）为准。
+固件只改内存、不写 Flash，也不分发任何固件。
+
 | 组件 | 许可 / 来源 |
 |---|---|
 | 菜单模块 `build/addon_*.so` | MIT，基于 [a7r3-ram-extension-menu](https://github.com/Kevin2651486613/a7r3-ram-extension-menu) |
 | FL4 内核模块 `prebuilt/a7r3_fl4_r3a.ko` | MIT，由上游 `src/kmod/a7r3_fl4.*` 移植到 A7R3A |
+| `lut/*.bin`（6 个 LUT 包，60 look） | **GPL-3.0**，原样来自 YN-error/a7r3-toolkit ← dino2048/ZV-E10-Custom-LUT；见 [lut/NOTICE.md](lut/NOTICE.md) |
 | `.toolchain/` 随包 Python 依赖 | 各自许可（pyusb / pycryptodome / cffi / cryptography / keystone-engine / libusb-package），见各包 `*.dist-info/licenses/` |
 | nolan 的两个仓库 | **仅作参考阅读**，本工程未包含其任何代码或素材 |
 

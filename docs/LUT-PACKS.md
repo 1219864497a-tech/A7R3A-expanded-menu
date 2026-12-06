@@ -17,7 +17,8 @@
 本仓库因此按 GPL-3.0 一并分发（GPL-3.0 全文见仓库根 `LICENSE`）；
 本项目的代码部分仍为 MIT（见 `LICENSE.md`）。
 
-**未做修改**：`lut/` 里的文件与 YN-error 仓库 `prebuilt/lut/` 内容一致，SHA-256 前缀：
+**未做修改**：`lut/` 里的文件与 YN-error 仓库 `prebuilt/lut/` 内容一致；许可与"仅限自用"的边界见
+[../lut/NOTICE.md](../lut/NOTICE.md)。SHA-256 前缀：
 
 | 文件 | 大小 | SHA-256（前 16 位） |
 |---|---:|---|
