@@ -93,7 +93,7 @@ python host\r3a_inject.py --cmd "/bin/busybox dmesg | /bin/busybox grep a7r3_fl4
 | `gen` | 快照代数（每次发布 +1） |
 | `sel` | 当前选中的 look（0 = 未选，全部直通） |
 | `mask` | 启用的管线位（1 矩阵 / 2 系数 / 4 gamma / 8 网格） |
-| `cat` | 内核里的 look 数量（`18` = 已装载 default-18.bin） |
+| `cat` | 内核里的 look 数量（V1.31 起随包 6 个包 = `60`） |
 | `en=11111` | 5 个站点的补丁状态（1 = 已写入） |
 | `app` | 真正替换的次数（预览, 拍照） |
 | `byp` | 旁路（直通）次数（预览, 拍照） |

@@ -30,7 +30,6 @@ Component inventory
 | Menu modules `build/addon_*.so`, `prebuilt/*.so` | MIT. Port of a7r3-ram-extension-menu (https://github.com/Kevin2651486613/a7r3-ram-extension-menu); `vendor/upstream-src/` holds unmodified copies, its LICENSE sits next to this file. |
 | FL4 kernel module `prebuilt/a7r3_fl4_r3a.ko` and its source | MIT. Ported from the upstream `src/kmod/a7r3_fl4.*` (same MIT project) to ILCE-7RM3A; the patch sites were re-derived from the A7R3A `av-cam.bin`. See `docs/FL4-R3A.md`. |
 | `prebuilt/a7r3_fl4_r3a_probe.ko` | MIT. Read-only site probe built from the same source tree. |
-| `prebuilt/default-18.bin` (the 18 built-in looks) | MIT, copyright (c) 2026 dino2048. Full text: `LICENSE-default-18-MIT.txt`. |
 | `lut/*.bin` (6 packs, 60 looks) | **GPL-3.0**. Taken unmodified from [YN-error/a7r3-toolkit](https://github.com/YN-error/a7r3-toolkit) `prebuilt/lut/`, which ported and re-mapped them for the A7R3 from [dino2048/ZV-E10-Custom-LUT](https://github.com/dino2048/ZV-E10-Custom-LUT). Full GPL-3.0 text: `LICENSE`. Provenance and correctness status: `docs/LUT-PACKS.md`. |
 | Injection tooling under `host/`, `tools/` | MIT, this project. |
 | `.toolchain/` bundled Python dependencies | Their own licenses, kept in each `*.dist-info/licenses/` directory: pyusb (BSD), pycryptodome (BSD-2-Clause AND Unlicense AND MIT), cffi (MIT-0), cryptography (Apache-2.0 OR BSD-3-Clause), keystone-engine, libusb-package (Apache-2.0, bundling LGPL-2.1 libusb binaries). |

@@ -30,11 +30,9 @@
 |---|---|
 | **SD 卡（推荐，实机测试走的就是这条路）** | 放到卡根目录 `LUT\`（兼容旧名 `ZVC\`），第 3 页点「刷新 SD 卡 LUT 包」即扫描加载，格式见 §4 |
 | **随包 6 个包（`lut/`，推荐）** | Kodak / Fuji / Leica / Sony / Ricoh / Panasonic S5M2，共 60 个 look；来源、许可与正确性状态见 [LUT-PACKS.md](LUT-PACKS.md)。**可以同时放进卡里**，V1.31 起会自动合并 |
-| **旧示例包** | 包内 `prebuilt/default-18.bin`（18 组 look）仍可复制到卡的 `LUT\` 使用，但已不推荐 |
 | **自己制作** | 本包**不自带** LUT 制作/转换工具，需要自制，参考 nolan 的仓库（见 §5） |
 
-`default-18.bin` 采用 MIT 许可（版权 dino2048），全文见
-[LICENSE-default-18-MIT.txt](../LICENSE-default-18-MIT.txt)。
+
 `lut/` 下的 6 个包采用 **GPL-3.0**（来自 YN-error/a7r3-toolkit → dino2048/ZV-E10-Custom-LUT）。
 
 ## 4. SD 卡位置与文件格式

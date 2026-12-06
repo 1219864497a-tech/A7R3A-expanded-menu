@@ -160,7 +160,6 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 |---|---|
 | **随包 6 个包（`lut/`，推荐）** | Kodak / Fuji / Leica / Sony / Ricoh / Panasonic S5M2，共 60 个 look，可**同时**复制到卡的 `LUT\`（V1.31 起自动合并）；来源与正确性状态见 [docs/LUT-PACKS.md](docs/LUT-PACKS.md) |
 | **SD 卡（任意自制包）** | 卡根目录 `LUT\`（兼容旧名 `ZVC\`），放 `.bin` 捆绑包（`ZVLOOK01`）；第 3 页点「刷新 SD 卡 LUT 包」即扫描加载 |
-| 旧示例包 | 包内 `prebuilt/default-18.bin`（MIT，版权 dino2048）仍可用，已不推荐 |
 | 自己制作 | 本包**不带**制作工具；设计可参考 [nolan 的仓库](https://github.com/nolan2628/ZVE10-Plugin)（GPL-3.0），打包按 `ZVLOOK01` 规范 |
 
 > **注意：nolan 的 `.zplook`（`ZPLOOK01`，每条 2604 B，最多 64 个）与本包的 `ZVLOOK01`
@@ -172,7 +171,7 @@ SD 卡位置与文件格式（20 字节头 + 每条 2156 字节 + CRC32）、刷
 
 > **LUT 素材不在 `.so` 里，全部从 SD 卡读取。** 放好 `.bin` 后，在第 3 页点
 > 「刷新 SD 卡 LUT 包」即可列出并选择；`.cube` / `.zplook` → `ZVLOOK01` 的**自制工具**
-> 仍待后续推进，目前请直接使用现成的 `.bin`（例如包内的 `default-18.bin`）。
+> 仍待后续推进，目前请直接使用现成的 `.bin`（例如 `lut/` 里的包）。
 
 ---
 
@@ -260,9 +259,8 @@ A7R3A-拓展菜单-V1.00/
 │   ├─ addon_release.so    ← V1.00 发布版（2 页，无 LUT）
 │   ├─ addon_all.so / addon_core.so / addon_s1..s5.so
 ├─ prebuilt/
-│   ├─ a7r3_fl4_r3a.ko     ← FL4 内核模块（LUT，16,344 B，实机验证版）
+│   ├─ a7r3_fl4_r3a.ko     ← FL4 内核模块（LUT，15,992 B，64 look，实机验证版）
 │   ├─ a7r3_fl4_r3a_probe.ko ← 只读探针（核对 5 个站点，不写内存）
-│   ├─ default-18.bin      ← 内置 LUT 捆绑包（MIT，dino2048）
 │   └─ a7r3_fl4.ko / a7r3_lut_probe.ko / lut_*.ko  ← 上游与旧探针
 ├─ dist/                   ← 成品 + SHA256SUMS.txt（校验用）
 ├─ docs/                   ← 全部技术文档
@@ -311,7 +309,6 @@ A7R3A-拓展菜单-V1.00/
 |---|---|
 | 菜单模块 `build/addon_*.so` | MIT，基于 [a7r3-ram-extension-menu](https://github.com/Kevin2651486613/a7r3-ram-extension-menu) |
 | FL4 内核模块 `prebuilt/a7r3_fl4_r3a.ko` | MIT，由上游 `src/kmod/a7r3_fl4.*` 移植到 A7R3A |
-| `prebuilt/default-18.bin`（18 个内置 look） | MIT，版权 dino2048，见 [LICENSE-default-18-MIT.txt](LICENSE-default-18-MIT.txt) |
 | `.toolchain/` 随包 Python 依赖 | 各自许可（pyusb / pycryptodome / cffi / cryptography / keystone-engine / libusb-package），见各包 `*.dist-info/licenses/` |
 | nolan 的两个仓库 | **仅作参考阅读**，本工程未包含其任何代码或素材 |
 
