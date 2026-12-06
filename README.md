@@ -135,6 +135,9 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 | 刷新后列表没变 | 确认 `.bin` 放对了目录、内容完整（可离线校验 `ZVLOOK01` 结构）；重新点刷新，必要时冷启动重注入 |
 | 提示 `缺少运行环境：Python 3.8+` | 没装 Python。`winget install Python.Python.3.11`，或去 python.org 装（勾选 Add python.exe to PATH），装完重新双击一键注入 |
 | 相机卡住、按键无反应 | 拔电池 10 秒。**不会损坏相机**（本方案不写 Flash） |
+| 双击 一键注入.cmd 一闪而过 / 提示找不到文件 | 不要在压缩包里直接双击运行，先**完整解压**到本地目录 |
+| 提示"Windows 已保护你的电脑" / 装驱动被拦截 | 右键下载的 zip → 属性 → 勾选**解除锁定**后再解压（或解压后对文件夹执行 Unblock-File） |
+| 换一个保存路径还能用吗 | 能。脚本全部相对自身目录（%~dp0 / $PSScriptRoot），只要解压完整、目录**可写**、路径不太长（>260 字符会失败）即可 |
 | 音效列表是空的 | 卡根目录建 `SHUTTER_SFX\`，放 `.wav`（PCM 8/16/24-bit，单/双声道，4k–96kHz） |
 
 ---
