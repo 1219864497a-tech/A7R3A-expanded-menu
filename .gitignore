@@ -14,7 +14,7 @@ build/*.bin
 build/*.elf
 build/*.map
 build/*.log
-build/*.bak
+build/*.bak*
 build/last.log
 build/tmp/
 

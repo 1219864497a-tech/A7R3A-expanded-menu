@@ -1,4 +1,4 @@
-﻿/* a7r3a_entry.c - A7R3A port entry point (owned by this port, not upstream).
+/* a7r3a_entry.c - A7R3A port entry point (owned by this port, not upstream).
  *
  * Why we own the entry instead of using upstream's entries/demo_native_tab7.c:
  *   1. preflight: before a single hook is written, verify every hard-coded
@@ -35,6 +35,7 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #define GATE_QUIT "/tmp_bt/addon_quit"
 #define GATE_NEW  "/tmp_bt/addon_new"
 #define GATE_GRID "/tmp_bt/addon_grid"
+#define GATE_NOSFX "/tmp_bt/addon_nosfx"   /* A7R3A: UI-only bisect (no sfx) */
 
 extern int pthread_create(unsigned long *tid, const void *attr,
                           void *(*fn)(void *), void *arg)
@@ -168,9 +169,12 @@ static void preflight(void)
 
     maps_diag();
     a7r3_log_hex("SDK_BASE_OBJ=", a7r3_mod_base("libObj.so"));
-    a7r3_log_hex("SDK_BASE_VU2=", a7r3_mod_base("viewUnified2.so"));
-    a7r3_log_hex("SDK_BASE_VU7=", a7r3_mod_base("viewUnified7.so"));
+    a7r3_log_hex("SDK_BASE_VU2=", a7r3_mod_base("viewUnified2.so"));    a7r3_log_hex("SDK_BASE_VU7=", a7r3_mod_base("viewUnified7.so"));
     a7r3_log_hex("SDK_BASE_MPR=", a7r3_mod_base("libmpr.so"));
+    a7r3_log_hex("SDK_BASE_SELF=", a7r3_mod_base("addon_ram"));
+    a7r3_log_hex("SDK_BASE_BIZ=", a7r3_mod_base("libBizFw.so"));
+    a7r3_log_hex("SDK_BASE_FSYS=", a7r3_mod_base("libInfraFsys.so"));
+    a7r3_log_hex("SDK_BASE_BKP=", a7r3_mod_base("libbackup.so"));
 
     for (i = 0; i < sizeof(PF) / sizeof(PF[0]); i++) {
         unsigned long base = a7r3_mod_base(PF[i].lib);
@@ -269,14 +273,81 @@ static unsigned install_mask(void)
 /* ---------------------------------------------------------------- worker */
 /* A fault inside a module install would otherwise kill the worker with no
  * trace on tmpfs; log it, then retire only this thread so the body survives. */
-static void a7r3_fault_handler(int sig)
+volatile unsigned long g_a7r3a_mark;   /* last hook entered (crash breadcrumb) */
+volatile unsigned long g_a7r3a_res;    /* last resource id handed to SetString */
+
+static void a7r3_fault_simple(int sig)
 {
     a7r3_log_hex("SDK_FAULT=", (unsigned long)sig);
-    a7r3_log_str("SDK_FAULT_AT\n");
+    a7r3_log_hex("SDK_FAULT_MARK=", (unsigned long)g_a7r3a_mark);
+    a7r3_log_hex("SDK_FAULT_RES=", (unsigned long)g_a7r3a_res);
     if (pthread_exit)
         pthread_exit((void *)0);
     for (;;)
         ;
+}
+
+/* SA_SIGINFO handler: the kernel hands us siginfo and the faulting ucontext,
+ * so the log carries the fault address and the ARM register frame instead of
+ * a bare signal number.  We never return from it (no restorer needed). */
+static void a7r3_fault_handler(int sig, void *si, void *uc)
+{
+    a7r3_log_hex("SDK_FAULT=", (unsigned long)sig);
+    a7r3_log_hex("SDK_FAULT_MARK=", (unsigned long)g_a7r3a_mark);
+    a7r3_log_hex("SDK_FAULT_RES=", (unsigned long)g_a7r3a_res);
+    if (si)
+        a7r3_log_hex("SDK_FAULT_ADDR=", *(const unsigned long *)((const char *)si + 12));
+    if (uc) {
+        const char *u = (const char *)uc;
+        /* ARM sigcontext lives at uc_mcontext; log a small window so a wrong
+         * struct offset still leaves one plausible code address behind. */
+        a7r3_log_hex("SDK_FAULT_U84=", *(const unsigned long *)(u + 84));
+        a7r3_log_hex("SDK_FAULT_U88=", *(const unsigned long *)(u + 88));
+        a7r3_log_hex("SDK_FAULT_U92=", *(const unsigned long *)(u + 92));
+        a7r3_log_hex("SDK_FAULT_U96=", *(const unsigned long *)(u + 96));
+        a7r3_log_hex("SDK_FAULT_U100=", *(const unsigned long *)(u + 100));
+    }
+    if (pthread_exit)
+        pthread_exit((void *)0);
+    for (;;)
+        ;
+}
+
+/* rt_sigaction (ARM nr 174).  Kernel-side struct:
+ *   handler, flags, restorer, mask[2];  sigsetsize = 8. */
+struct a7r3_ksigaction {
+    void *handler;
+    unsigned long flags;
+    void *restorer;
+    unsigned long mask[2];
+};
+
+static long a7r3_rt_sigaction(int sig, const struct a7r3_ksigaction *act)
+{
+    register long r7 __asm__("r7") = 174;
+    register long r0 __asm__("r0") = sig;
+    register long r1 __asm__("r1") = (long)act;
+    register long r2 __asm__("r2") = 0;
+    register long r3 __asm__("r3") = 8;
+    __asm__ volatile("svc #0" : "+r"(r0) : "r"(r7), "r"(r1), "r"(r2), "r"(r3) : "memory");
+    return r0;
+}
+
+static void install_fault_handlers(void)
+{
+    static const int sigs[3] = { 11, 7, 4 };   /* SEGV, BUS, ILL */
+    int i;
+    for (i = 0; i < 3; i++) {
+        struct a7r3_ksigaction sa;
+        unsigned char *p = (unsigned char *)&sa;
+        unsigned j;
+        for (j = 0; j < sizeof(sa); j++)
+            p[j] = 0;
+        sa.handler = (void *)&a7r3_fault_handler;
+        sa.flags = 0x4u;                       /* SA_SIGINFO */
+        if (a7r3_rt_sigaction(sigs[i], &sa) < 0 && signal)
+            signal(sigs[i], a7r3_fault_simple);
+    }
 }
 
 static void *port_worker(void *arg)
@@ -294,14 +365,9 @@ static void *port_worker(void *arg)
     a7r3_log_str("SDK_A7R3A_PORT_ALIVE\n");
 
     /* Catch a fault inside a module install and log it before the thread dies:
-     * a crashed worker otherwise leaves no trace on tmpfs. */
-    {
-        if (signal) {
-            signal(11, a7r3_fault_handler);   /* SIGSEGV */
-            signal(7, a7r3_fault_handler);    /* SIGBUS  */
-            signal(4, a7r3_fault_handler);    /* SIGILL  */
-        }
-    }
+     * a crashed worker otherwise leaves no trace on tmpfs.  SA_SIGINFO wins
+     * when the kernel accepts it, so the log also carries the fault address. */
+    install_fault_handlers();
     a7r3_maps_reload();
 
     /* One instance per boot. Every dlopen leaves the previous copy resident
@@ -351,8 +417,15 @@ static void *port_worker(void *arg)
     if (mask == 0u || (mask & 8u))
         a7r3_pb_focus_install();
     if (mask == 0u || (mask & 16u)) {
-        a7r3_shutter_sfx_install();
-        a7r3_shutter_sfx_refresh_state();
+        /* A7R3A: /tmp_bt/addon_nosfx keeps the whole menu but never installs
+         * the shutter-sound module, so "menu/touch broken" and "sfx broken"
+         * can be told apart in one boot. */
+        if (a7r3_file_exists(GATE_NOSFX)) {
+            a7r3_log_str("SDK_SFX_SKIPPED\n");
+        } else {
+            a7r3_shutter_sfx_install();
+            a7r3_shutter_sfx_refresh_state();
+        }
     }
     if (mask == 0u || (mask & 32u))
         a7r3_menu_touch_install();

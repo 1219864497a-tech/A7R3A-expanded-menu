@@ -11,7 +11,8 @@ param(
     [switch]$Core,
     [switch]$Minimal,
     [switch]$Release,
-    [string]$Out = ""
+    [string]$Out = "",
+    [string]$P5 = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,9 +31,20 @@ if (-not $Out) { $Out = Join-Path $root ("build\" + ($(if ($Core) { "addon_core"
 
 # ---------------------------------------------------------------- 1. rebase
 Write-Host "[1/4] rebase: vendor -> build/src" -ForegroundColor Cyan
+# The P5 tree only supplies CARRIED offsets; look for it in the usual places.
+if (-not $P5) {
+    foreach ($c in @(
+        (Join-Path $root "..\_x_p1\A7R3A-Expanded-Menu-P5-main\src"),
+        (Join-Path $root "..\port\_x_p1\A7R3A-Expanded-Menu-P5-main\src"),
+        (Join-Path $root "..\..\_x_p1\A7R3A-Expanded-Menu-P5-main\src")
+    )) {
+        if (Test-Path $c) { $P5 = (Resolve-Path $c).Path; break }
+    }
+}
+if (-not $P5) { throw "P5 source not found; pass -P5 <...\A7R3A-Expanded-Menu-P5-main\src>" }
 & $py (Join-Path $root "tools\merge_port.py") `
     --base (Join-Path $root "vendor\upstream-src") `
-    --port "..\_x_p1\A7R3A-Expanded-Menu-P5-main\src" `
+    --port $P5 `
     --out $src | Select-Object -First 4
 & $py (Join-Path $root "tools\port_patches.py") $src
 if ($RebaseOnly) { return }
@@ -78,8 +90,7 @@ if ((-not $Core) -and (-not $Release)) {
     $sources += @(
         (Join-Path $src "modules\a7r3_gesture.c"),
         (Join-Path $src "modules\a7r3_frame_mask.c"),
-        (Join-Path $src "modules\a7r3_lut.c"),
-        (Join-Path $src "kmod\a7r3_fl4_stub.c")
+        (Join-Path $src "modules\a7r3_lut.c")
     )
 }
 }

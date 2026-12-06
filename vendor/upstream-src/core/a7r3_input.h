@@ -76,6 +76,10 @@ int  a7r3_input_send_key_click(unsigned key_code, unsigned hold_ms);
 void a7r3_input_set_touch_tap_watch(int enable);
 int  a7r3_input_poll_touch_tap(int *out_x, int *out_y);
 
+/* Same tap stream plus the first press point, so a caller can tell a tap from
+ * a one-finger swipe (menu popup paging).  out_x0/out_y0 may be NULL. */
+int  a7r3_input_poll_touch_tap_ex(int *out_x, int *out_y, int *out_x0, int *out_y0);
+
 /* Full touch stream (down/move/up) with timestamps for gesture recognition. */
 struct a7r3_gesture_raw {
     int x, y;          /* calibrated 0..639, 0..479 */

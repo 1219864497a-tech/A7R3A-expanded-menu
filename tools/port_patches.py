@@ -1,4 +1,4 @@
-﻿"""Apply the A7R3A-specific source patches to the generated build tree.
+"""Apply the A7R3A-specific source patches to the generated build tree.
 
 `vendor/` stays pristine; everything here is a documented, reviewable edit that
 runs after merge_port.py. Each patch prints what it changed.
@@ -53,18 +53,10 @@ static void fm_set_color(void *spr, unsigned idx, const void *col)
 '''
 
 PATCHES = [
-    # --- 7th tab: hide the feature groups that do not work on this body yet ----
-    # The frame mask needs Sony's line objects and LUT needs a kernel-side gamma
-    # patch that has no equivalent site on R3A, so both pages stay out of the
-    # menu until they are finished.
-    ("modules/a7r3_native_tab7.c",
-     "static void *g_tab7_page_ptrs[3] = {\n"
-     "    &g_page_nodes[0], &g_page_nodes[1], &g_page_nodes[2]\n};",
-     "static void *g_tab7_page_ptrs[2] = {\n"
-     "    &g_page_nodes[0], &g_page_nodes[1]\n};"),
-    ("modules/a7r3_native_tab7.c",
-     "zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 3, &g_tab7_props);",
-     "zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 2, &g_tab7_props);"),
+    # --- 7th tab: the A7R3A layout now lives in the patched tab7 --------------
+    # (page 1 = proven switches, page 2 = two native sub-menus + LUT + reset).
+    # The old "hide page 3 / drop mask rows" patches were dropped together with
+    # that layout; keeping them would fight the new node tree.
     # fsys_GetDriveInfoFromPath returns an int and writes the drive object through
     # its second argument - exactly how the shutter-sound scan calls it (and that
     # scan works on this body). The old prototype made it look like a function
@@ -148,19 +140,9 @@ PATCHES = [
      "            a7r3_log_hex(\"SDK_SFX_PREVIEW_NOADF=\", 1UL);\n"
      "    }\n"
      "    if (!g_adf_ready || !g_adf_set_vol || !g_adf_set_path || !g_adf_request)\n        return;"),
-    # --- 7th tab: drop the two non-working feature groups ---------------------
-    # LUT and the frame mask cannot be supported on this body yet, so their rows
-    # are removed from the menu instead of showing dead entries.
-    ("modules/a7r3_native_tab7.c",
-     "static void *g_p2_ptrs[6] = {\n"
-     "    &g_p2_nodes[0], &g_p2_nodes[1], &g_p2_nodes[2],\n"
-     "    &g_p2_nodes[3], &g_p2_nodes[4], &g_p2_nodes[5]\n};",
-     "static void *g_p2_ptrs[4] = {\n"
-     "    &g_p2_nodes[0], &g_p2_nodes[1], &g_p2_nodes[2],\n"
-     "    &g_p2_nodes[5]\n};"),
-    ("modules/a7r3_native_tab7.c",
-     "zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 6, &g_page2_props);",
-     "zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 4, &g_page2_props);"),
+    # --- 7th tab: LUT and the frame mask stay reachable ----------------------
+    # Both are wired in the A7R3A layout above; the frame mask still fails
+    # closed (SDK_MASK_MISMATCH) until its Pas_Grid member offsets are known.
     ("modules/a7r3_frame_mask.c",
      "    g_get_event_id = (get_event_id_fn)(obj_base + OBJ_GET_EVENT_ID);",
      "    g_fm_obj_base = (unsigned)obj_base;\n"

@@ -8,6 +8,11 @@
 #include "a7r3_lut.h"
 #include "a7r3_sys.h"
 
+/* crash breadcrumb: the last hook entered is logged by the SIGSEGV handler */
+extern volatile unsigned long g_a7r3a_mark;
+extern volatile unsigned long g_a7r3a_res;
+#define T7_MARK(v) do { g_a7r3a_mark = (v); a7r3_dsb(); } while (0)
+
 /* Verified A7R3 v3.10 viewUnified2.so & libObj.so offsets */
 #define VU2_MENU_ROOT_OFF         0x00a51c60UL
 #define VU2_MLT_UPDATE_SLOT       0x008bcb7cUL /* PAS_MenuListTab vtable +0x1ac */
@@ -28,7 +33,6 @@
 #define VU2_POPUP_OPEN_GOT        0x008cc46cUL
 #define VU2_POPUP_OPEN_REAL       0x0053c8c5UL /* Thumb */
 #define VU2_POPUP_OPEN_PLT0       0x00152c38UL /* viewUnified2.so .plt[0] lazy stub */
-#define VU2_POPUP_OPEN_FLAG_OFF   0x15ad6u
 
 #define LIBOBJ_TEXT_SETSTR_ID_GOT    0x0121aa9cUL
 #define LIBOBJ_TEXT_SETSTR_ID_REAL   0x005dbe09UL /* Thumb */
@@ -68,7 +72,9 @@
 #define PROC_ID_EXT_LUT_SAT          0x7f10
 #define PROC_ID_EXT_LUT_FADE         0x7f11
 #define PROC_ID_EXT_LUT_RESCAN       0x7f12
-#define PROC_ID_EXT_MAX              0x7f12
+#define PROC_ID_EXT_SFX_SUBMENU      0x7f13  /* A7R3A: style-3 sub-menu roots */
+#define PROC_ID_EXT_LUT_SUBMENU      0x7f14
+#define PROC_ID_EXT_MAX              0x7f14
 
 /* Custom synthetic string resource IDs */
 #define STR_SYN_BASE              0x7f010000u
@@ -128,6 +134,10 @@
 #define STR_SYN_LUT_SCAN_G        0x7f010036u
 #define STR_SYN_LUT_SCAN_DONE     0x7f010037u
 #define STR_SYN_LUT_SCAN_OK       0x7f010038u
+#define STR_SYN_SFX_SUB_T         0x7f010039u /* A7R3A: sub-menu titles */
+#define STR_SYN_SFX_SUB_G         0x7f01003au
+#define STR_SYN_LUT_SUB_T         0x7f01003bu
+#define STR_SYN_LUT_SUB_G         0x7f01003cu
 #define STR_SYN_LUT_STR_BASE      0x7f010040u /* 10 items: 10%..100% */
 #define STR_SYN_LUT_LVL_BASE      0x7f010050u /* 7 items: -6,-4,-2,0,+2,+4,+6 */
 #define STR_SYN_LUT_FADE_BASE     0x7f010060u /* 10 items: 0..9 */
@@ -214,7 +224,6 @@ static text_setstr_cstr_fn g_real_text_setstr_cstr;
 static volatile unsigned long *g_popup_open_got;
 static unsigned long g_orig_popup_open_got;
 static popup_open_fn g_real_popup_open;
-static void *volatile g_last_mlt;
 static volatile int g_scan_popup_opening;
 static char g_scan_popup_msg[64];
 static char g_scan_row_msg[32];
@@ -264,6 +273,13 @@ static const struct cmn_setting_prop_rec g_page3_recs[] = {
 };
 static const struct cmn_setting_props g_page3_props = { g_page3_recs, 3 };
 
+/* A7R3A: sub-menu page. The firmware renders a style-3 item as a native
+ * PAS_MenuListCategorizedItem and lists this page's children. */
+static const struct cmn_setting_prop_rec g_subpage_recs[] = {
+    { 0x0b, 1, 2u },
+};
+static const struct cmn_setting_props g_subpage_props = { g_subpage_recs, 1 };
+
 #define DECL_TOGGLE_ITEM(TAG, STR_T, STR_G, PROC_ID) \
     static const struct cmn_setting_prop_rec TAG##_recs[] = { \
         { 0x00, 0, (STR_T) }, \
@@ -286,6 +302,18 @@ static const struct cmn_setting_props g_page3_props = { g_page3_recs, 3 };
     }; \
     static const struct cmn_setting_props TAG##_props = { TAG##_recs, 6 };
 
+/* A7R3A: style 3 = native PAS_MenuListCategorizedItem. The child list is the
+ * single page node whose children are the sub-menu rows. */
+#define DECL_SUBMENU_ITEM(TAG, STR_T, STR_G, PROC_ID) \
+    static const struct cmn_setting_prop_rec TAG##_recs[] = { \
+        { 0x00, 0, (STR_T) }, \
+        { 0x06, 0, (STR_G) }, \
+        { 0x0b, 1, 0u }, \
+        { 0x0c, 1, 3u }, /* style 3: categorized sub-menu */ \
+        { 0x0e, 1, (uint32_t)(PROC_ID) }, \
+    }; \
+    static const struct cmn_setting_props TAG##_props = { TAG##_recs, 5 };
+
 DECL_TOGGLE_ITEM(g_p1_ev,   STR_SYN_EV_SHIELD_T, STR_SYN_EV_SHIELD_G, PROC_ID_EXT_EV_SHIELD)
 DECL_TOGGLE_ITEM(g_p1_dual, STR_SYN_DUAL_HUD_T,  STR_SYN_DUAL_HUD_G,  PROC_ID_EXT_DUAL_HUD)
 DECL_TOGGLE_ITEM(g_p1_pb,   STR_SYN_PB_FOCUS_T,  STR_SYN_PB_FOCUS_G,  PROC_ID_EXT_PB_FOCUS)
@@ -299,6 +327,10 @@ DECL_TOGGLE_ITEM(g_p2_scan,   STR_SYN_SFX_SCAN_T,   STR_SYN_SFX_SCAN_G,   PROC_I
 DECL_TOGGLE_ITEM(g_p2_mask,   STR_SYN_MASK_T,       STR_SYN_MASK_G,       PROC_ID_EXT_FRAME_MASK)
 DECL_TOGGLE_ITEM(g_p2_mstyle, STR_SYN_MASK_STYLE_T, STR_SYN_MASK_STYLE_G, PROC_ID_EXT_FRAME_MASK_STYLE)
 DECL_EXEC_ITEM  (g_p2_rst,    STR_SYN_RESET_T,      STR_SYN_RESET_G,      PROC_ID_EXT_RESET_ALL)
+
+/* A7R3A: style-3 sub-menu roots (native PAS_MenuListCategorizedItem). */
+DECL_SUBMENU_ITEM(g_sub_sfx_root, STR_SYN_SFX_SUB_T, STR_SYN_SFX_SUB_G, PROC_ID_EXT_SFX_SUBMENU)
+DECL_SUBMENU_ITEM(g_sub_lut_root, STR_SYN_LUT_SUB_T, STR_SYN_LUT_SUB_G, PROC_ID_EXT_LUT_SUBMENU)
 
 DECL_TOGGLE_ITEM(g_p3_lut_sel,  STR_SYN_LUT_SEL_T,  STR_SYN_LUT_SEL_G,  PROC_ID_EXT_LUT_SELECT)
 DECL_TOGGLE_ITEM(g_p3_lut_str,  STR_SYN_LUT_STR_T,  STR_SYN_LUT_STR_G,  PROC_ID_EXT_LUT_STRENGTH)
@@ -429,27 +461,48 @@ static void *g_lut_scan_opt_ptrs[2] = { &g_lut_scan_opt_nodes[0], &g_lut_scan_op
 static struct cmn_setting_node g_vol_nodes[3];
 static void *g_vol_ptrs[3] = { &g_vol_nodes[0], &g_vol_nodes[1], &g_vol_nodes[2] };
 
+/* ---- A7R3A page layout ---------------------------------------------------
+ * page 1: EV shield / dual HUD / playback focus / touch / mask / mask style
+ * page 2: SFX sub-menu, LUT sub-menu, LUT style, rescan LUT, reset all
+ * ------------------------------------------------------------------------- */
 static struct cmn_setting_node g_p1_nodes[6];
 static void *g_p1_ptrs[6] = {
     &g_p1_nodes[0], &g_p1_nodes[1], &g_p1_nodes[2],
     &g_p1_nodes[3], &g_p1_nodes[4], &g_p1_nodes[5]
 };
 
-static struct cmn_setting_node g_p2_nodes[6];
-static void *g_p2_ptrs[6] = {
+static struct cmn_setting_node g_p2_nodes[5];
+static void *g_p2_ptrs[5] = {
     &g_p2_nodes[0], &g_p2_nodes[1], &g_p2_nodes[2],
-    &g_p2_nodes[3], &g_p2_nodes[4], &g_p2_nodes[5]
+    &g_p2_nodes[3], &g_p2_nodes[4]
 };
 
-static struct cmn_setting_node g_p3_nodes[6];
-static void *g_p3_ptrs[6] = {
-    &g_p3_nodes[0], &g_p3_nodes[1], &g_p3_nodes[2],
-    &g_p3_nodes[3], &g_p3_nodes[4], &g_p3_nodes[5]
+/* sub-menu rows: SFX (5) and LUT parameters (4) */
+static struct cmn_setting_node g_sub_sfx_nodes[5];
+static void *g_sub_sfx_ptrs[5] = {
+    &g_sub_sfx_nodes[0], &g_sub_sfx_nodes[1], &g_sub_sfx_nodes[2],
+    &g_sub_sfx_nodes[3], &g_sub_sfx_nodes[4]
 };
+static struct cmn_setting_node g_sub_sfx_page;
+static void *g_sub_sfx_page_ptrs[1] = { &g_sub_sfx_page };
 
-static struct cmn_setting_node g_page_nodes[3];
-static void *g_tab7_page_ptrs[3] = {
-    &g_page_nodes[0], &g_page_nodes[1], &g_page_nodes[2]
+static struct cmn_setting_node g_sub_lut_nodes[4];
+static void *g_sub_lut_ptrs[4] = {
+    &g_sub_lut_nodes[0], &g_sub_lut_nodes[1], &g_sub_lut_nodes[2],
+    &g_sub_lut_nodes[3]
+};
+static struct cmn_setting_node g_sub_lut_page;
+static void *g_sub_lut_page_ptrs[1] = { &g_sub_lut_page };
+
+/* stable names used by the popup hook */
+#define NODE_SFX_SEL   (&g_sub_sfx_nodes[1])
+#define NODE_SFX_SCAN  (&g_sub_sfx_nodes[4])
+#define NODE_LUT_SEL   (&g_p2_nodes[2])
+#define NODE_LUT_SCAN  (&g_p2_nodes[3])
+
+static struct cmn_setting_node g_page_nodes[2];
+static void *g_tab7_page_ptrs[2] = {
+    &g_page_nodes[0], &g_page_nodes[1]
 };
 
 static struct cmn_setting_node g_tab7_node;
@@ -554,32 +607,39 @@ static void build_native_tree_nodes(unsigned node_vptr)
                        g_lut_fade_nodes, g_lut_fade_ptrs,
                        10u, STR_SYN_LUT_FADE_BASE, STR_SYN_LUT_FADE_G);
 
-    zero_node(&g_p1_nodes[0], node_vptr, g_ev_opt_ptrs,   2, &g_p1_ev_props);
-    zero_node(&g_p1_nodes[1], node_vptr, g_dh_opt_ptrs,   2, &g_p1_dual_props);
-    zero_node(&g_p1_nodes[2], node_vptr, g_pb_mode_ptrs,  3, &g_p1_pb_props);
-    zero_node(&g_p1_nodes[3], node_vptr, g_tch_opt_ptrs,  2, &g_p1_tch_props);
-    zero_node(&g_p1_nodes[4], node_vptr, g_sfx_mode_ptrs, 4, &g_p1_sfx_props);
-    zero_node(&g_p1_nodes[5], node_vptr, g_vol_ptrs,      3, &g_p1_vol_props);
+    /* page 1 */
+    zero_node(&g_p1_nodes[0], node_vptr, g_ev_opt_ptrs,     2, &g_p1_ev_props);
+    zero_node(&g_p1_nodes[1], node_vptr, g_dh_opt_ptrs,     2, &g_p1_dual_props);
+    zero_node(&g_p1_nodes[2], node_vptr, g_pb_mode_ptrs,    3, &g_p1_pb_props);
+    zero_node(&g_p1_nodes[3], node_vptr, g_tch_opt_ptrs,    2, &g_p1_tch_props);
+    zero_node(&g_p1_nodes[4], node_vptr, g_mask_mode_ptrs,  4, &g_p2_mask_props);
+    zero_node(&g_p1_nodes[5], node_vptr, g_mstyle_ptrs,     3, &g_p2_mstyle_props);
 
-    zero_node(&g_p2_nodes[0], node_vptr, g_sfx_opt_ptrs,  A7R3_SFX_MAX_TOTAL, &g_p2_sel_props);
-    zero_node(&g_p2_nodes[1], node_vptr, NULL,            0,                  &g_p2_prv_props);
-    zero_node(&g_p2_nodes[2], node_vptr, g_scan_opt_ptrs, 2,                  &g_p2_scan_props);
-    zero_node(&g_p2_nodes[3], node_vptr, g_mask_mode_ptrs, 4,                 &g_p2_mask_props);
-    zero_node(&g_p2_nodes[4], node_vptr, g_mstyle_ptrs,   3,                  &g_p2_mstyle_props);
-    zero_node(&g_p2_nodes[5], node_vptr, NULL,            0,                  &g_p2_rst_props);
+    /* page 2 */
+    zero_node(&g_p2_nodes[0], node_vptr, g_sub_sfx_page_ptrs, 1, &g_sub_sfx_root_props);
+    zero_node(&g_p2_nodes[1], node_vptr, g_sub_lut_page_ptrs, 1, &g_sub_lut_root_props);
+    zero_node(&g_p2_nodes[2], node_vptr, g_lut_opt_ptrs, A7R3_LUT_MAX_TOTAL, &g_p3_lut_sel_props);
+    zero_node(&g_p2_nodes[3], node_vptr, g_lut_scan_opt_ptrs, 2, &g_p3_lut_scan_props);
+    zero_node(&g_p2_nodes[4], node_vptr, NULL,            0, &g_p2_rst_props);
 
-    zero_node(&g_p3_nodes[0], node_vptr, g_lut_opt_ptrs,      A7R3_LUT_MAX_TOTAL, &g_p3_lut_sel_props);
-    zero_node(&g_p3_nodes[1], node_vptr, g_lut_str_ptrs,      10,                 &g_p3_lut_str_props);
-    zero_node(&g_p3_nodes[2], node_vptr, g_lut_con_ptrs,      7,                  &g_p3_lut_con_props);
-    zero_node(&g_p3_nodes[3], node_vptr, g_lut_sat_ptrs,      7,                  &g_p3_lut_sat_props);
-    zero_node(&g_p3_nodes[4], node_vptr, g_lut_fade_ptrs,     10,                 &g_p3_lut_fade_props);
-    zero_node(&g_p3_nodes[5], node_vptr, g_lut_scan_opt_ptrs, 2,                  &g_p3_lut_scan_props);
+    /* sub-menu rows */
+    zero_node(&g_sub_sfx_nodes[0], node_vptr, g_sfx_mode_ptrs, 4, &g_p1_sfx_props);
+    zero_node(&g_sub_sfx_nodes[1], node_vptr, g_sfx_opt_ptrs, A7R3_SFX_MAX_TOTAL, &g_p2_sel_props);
+    zero_node(&g_sub_sfx_nodes[2], node_vptr, g_vol_ptrs,      3, &g_p1_vol_props);
+    zero_node(&g_sub_sfx_nodes[3], node_vptr, NULL,            0, &g_p2_prv_props);
+    zero_node(&g_sub_sfx_nodes[4], node_vptr, g_scan_opt_ptrs, 2, &g_p2_scan_props);
+    zero_node(&g_sub_sfx_page, node_vptr, g_sub_sfx_ptrs, 5, &g_subpage_props);
+
+    zero_node(&g_sub_lut_nodes[0], node_vptr, g_lut_str_ptrs,  10, &g_p3_lut_str_props);
+    zero_node(&g_sub_lut_nodes[1], node_vptr, g_lut_con_ptrs,   7, &g_p3_lut_con_props);
+    zero_node(&g_sub_lut_nodes[2], node_vptr, g_lut_sat_ptrs,   7, &g_p3_lut_sat_props);
+    zero_node(&g_sub_lut_nodes[3], node_vptr, g_lut_fade_ptrs, 10, &g_p3_lut_fade_props);
+    zero_node(&g_sub_lut_page, node_vptr, g_sub_lut_ptrs, 4, &g_subpage_props);
 
     zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 6, &g_page1_props);
-    zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 6, &g_page2_props);
-    zero_node(&g_page_nodes[2], node_vptr, g_p3_ptrs, 6, &g_page3_props);
+    zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 5, &g_page2_props);
 
-    zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 3, &g_tab7_props);
+    zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 2, &g_tab7_props);
 }
 
 /* =========================================================================
@@ -720,11 +780,10 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_SFX_SCAN_T:  return "刷新SD卡音效列表";
     case STR_SYN_SFX_SCAN_G:  return "重新扫描卡1/卡2 /SHUTTER_SFX/ 下的 PCM WAV 文件";
     case STR_SYN_SFX_SCAN_DONE: {
-        int in_popup = g_scan_popup_opening ||
-            (g_last_mlt &&
-             a7r3_pm_readable(g_last_mlt, VU2_POPUP_OPEN_FLAG_OFF + 4u) &&
-             *((const uint8_t *)g_last_mlt + VU2_POPUP_OPEN_FLAG_OFF) == 1u);
-        if (in_popup) {
+        /* A7R3A: do not probe g_last_mlt here.  Inside a categorized sub-menu
+         * that pointer goes stale, and mlt+0x15ad6 then lands in unmapped
+         * memory -- that was the SIGSEGV at 0x10652ade (mlt was 0x104FD008). */
+        if (g_scan_popup_opening) {
             if (g_scan_popup_msg[0] == '\0')
                 format_scan_strings(a7r3_shutter_sfx_sd_count());
             return g_scan_popup_msg;
@@ -735,12 +794,8 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_SFX_SCAN_OK: return "确定";
     case STR_SYN_LUT_SCAN_DONE: {
         int cnt = a7r3_lut_count() - 1;
-        int in_popup = g_scan_popup_opening ||
-            (g_last_mlt &&
-             a7r3_pm_readable(g_last_mlt, VU2_POPUP_OPEN_FLAG_OFF + 4u) &&
-             *((const uint8_t *)g_last_mlt + VU2_POPUP_OPEN_FLAG_OFF) == 1u);
         format_lut_scan_strings(cnt);
-        return in_popup ? g_lut_scan_popup_msg : g_lut_scan_row_msg;
+        return g_scan_popup_opening ? g_lut_scan_popup_msg : g_lut_scan_row_msg;
     }
     case STR_SYN_LUT_SCAN_OK: return "确定";
     case STR_SYN_LUT_SEL_T:   return "自定义 LUT 风格";
@@ -775,6 +830,10 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_MASK_STYLE_LINE:   return "仅框线";
     case STR_SYN_RESET_T:     return "恢复全部默认设置";
     case STR_SYN_RESET_G:     return "将拓展菜单所有增强开关与音效选项恢复为默认关闭";
+    case STR_SYN_SFX_SUB_T:   return "快门音效设置";
+    case STR_SYN_SFX_SUB_G:   return "进入二级菜单设置自定义快门音开关、音效选择、音量、试听与扫描";
+    case STR_SYN_LUT_SUB_T:   return "LUT 参数调整";
+    case STR_SYN_LUT_SUB_G:   return "进入二级菜单调节 LUT 强度、对比度、饱和度与褪色";
     case STR_SYN_VOL_LOW:     return "低";
     case STR_SYN_VOL_MID:     return "中";
     case STR_SYN_VOL_HIGH:    return "高";
@@ -785,11 +844,12 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
 __attribute__((noinline))
 static int tab7_popup_open_hook(void *popup, void *open_info, void *node)
 {
+    T7_MARK(0x35);
     a7r3_log_hex("SDK_TAB7_POPUP_HIT=",
-                 (unsigned long)(node == &g_p2_nodes[2] ? 2u : (node == &g_p2_nodes[0] ? 1u : 0u)));
-    if (node == &g_p2_nodes[2] || node == &g_p3_nodes[5]) {
+                 (unsigned long)(node == NODE_SFX_SCAN ? 2u : (node == NODE_SFX_SEL ? 1u : 0u)));
+    if (node == NODE_SFX_SCAN || node == NODE_LUT_SCAN) {
         int rc;
-        if (node == &g_p2_nodes[2]) {
+        if (node == NODE_SFX_SCAN) {
             int cnt = a7r3_shutter_sfx_rescan_sd_sync();
             format_scan_strings(cnt);
         } else {
@@ -803,11 +863,11 @@ static int tab7_popup_open_hook(void *popup, void *open_info, void *node)
         a7r3_dsb();
         return rc;
     }
-    if (node == &g_p2_nodes[0] && a7r3_shutter_sfx_sd_count() == 0) {
+    if (node == NODE_SFX_SEL && a7r3_shutter_sfx_sd_count() == 0) {
         int cnt = a7r3_shutter_sfx_rescan_sd_sync();
         format_scan_strings(cnt);
     }
-    if (node == &g_p3_nodes[0] && a7r3_lut_count() <= 1) {
+    if (node == NODE_LUT_SEL && a7r3_lut_count() <= 1) {
         int cnt = a7r3_lut_rescan_sd_sync();
         format_lut_scan_strings(cnt);
     }
@@ -817,14 +877,22 @@ static int tab7_popup_open_hook(void *popup, void *open_info, void *node)
 __attribute__((noinline))
 static void tab7_text_setstr_hook(void *sprite, unsigned res_id)
 {
+    T7_MARK(0x36);
     if (res_id >= STR_SYN_BASE && res_id <= 0x7f0101ffu && g_real_text_setstr_cstr) {
         const char *utf8 = lookup_synthetic_utf8(res_id);
-        if (utf8) {
-            g_text_hits++;
-            g_real_text_setstr_cstr(sprite, utf8);
-            return;
-        }
+        /* A synthetic id must never reach the firmware as an id: its resource
+         * table has no such entry, and indexing it with 0x7f01xxxx jumps into
+         * unmapped memory.  An unknown synthetic id degrades to "?". */
+        if (!utf8)
+            utf8 = "?";
+        g_a7r3a_res = res_id;
+        T7_MARK(0x361);
+        g_text_hits++;
+        g_real_text_setstr_cstr(sprite, utf8);
+        return;
     }
+    g_a7r3a_res = res_id;
+    T7_MARK(0x362);
     g_real_text_setstr_id(sprite, res_id);
 }
 
@@ -835,9 +903,10 @@ static void tab7_text_setstr_hook(void *sprite, unsigned res_id)
 __attribute__((noinline))
 static int tab7_mlt_update_hook(void *self)
 {
-    int rc = g_real_mlt_update(self);
+    int rc;
+    T7_MARK(0x37);
+    rc = g_real_mlt_update(self);
     if (self)
-        g_last_mlt = self;
     if (self && g_mlt_place_wgt) {
         int tab_cnt = *(const int *)((const uint8_t *)self + VU2_MLT_TAB_COUNT_OFF);
         if (g_mlt_get_row_cnt) {
@@ -901,6 +970,7 @@ static int is_lut_proc(int proc_id)
 __attribute__((noinline))
 static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
 {
+    T7_MARK(0x31);
     if (is_ext_proc(proc_id)) {
         g_mgr_hits++;
         if (!out_val)
@@ -965,6 +1035,7 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
 __attribute__((noinline))
 static int mgr_set_value_hook(void *mgr, int proc_id, int val)
 {
+    T7_MARK(0x32);
     if (is_ext_proc(proc_id)) {
         g_mgr_hits++;
         a7r3_log_hex("SDK_TAB7_SET=", ((unsigned long)(unsigned)proc_id << 16) | ((unsigned)val & 0xffffu));
@@ -1037,6 +1108,7 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
 __attribute__((noinline))
 static int mgr_is_grayout_hook(void *mgr, int proc_id)
 {
+    T7_MARK(0x33);
     if (proc_id == PROC_ID_EXT_DUAL_HUD && !a7r3_dual_hud_has_payload())
         return 1;
     if (is_lut_proc(proc_id) && !a7r3_lut_is_ready())
@@ -1087,6 +1159,7 @@ static int mgr_is_disable_val_hook(void *mgr, int proc_id, int val)
 __attribute__((noinline))
 static int mgr_exec_hook(void *mgr, int proc_id)
 {
+    T7_MARK(0x34);
     if (is_ext_proc(proc_id)) {
         g_mgr_hits++;
         a7r3_log_hex("SDK_TAB7_EXEC=", (unsigned long)(unsigned)proc_id);
@@ -1305,7 +1378,6 @@ void a7r3_native_tab7_remove(void)
         *g_popup_open_got = g_orig_popup_open_got;
         g_popup_open_got = NULL;
     }
-    g_last_mlt = NULL;
     g_scan_popup_opening = 0;
 
     if (g_mlt_update_slot) {

@@ -31,7 +31,9 @@ struct raw_ev {
 };
 
 struct tap_ev {
-    int x, y;
+    int x, y;      /* release (or last) point   */
+    int x0, y0;    /* first press point of the touch: lets the menu tell a
+                    * tap from a swipe without a second consumer ring */
 };
 
 static struct raw_ev g_key_ring[EVQ_SZ];
@@ -43,6 +45,7 @@ static volatile unsigned g_tap_head, g_tap_tail;
 static volatile int g_tp_tap_watch;
 static int g_tap_down;
 static unsigned g_tap_last_w1;
+static unsigned g_tap_start_w1;   /* first press of the current touch */
 
 #define GES_RING_SZ  64u
 #define GES_MAX_FIDS 16u
@@ -279,6 +282,8 @@ static int nm_osal_rcv_hook(unsigned qid, void **msg_out, int timeout)
             }
             if (g_tp_tap_watch && (w[0] == 0x01000000u || w[0] == 0x06000001u)) {
                 if ((w[2] == 1u || w[2] == 2u) && w[1] != 0xffffffffu) {
+                    if (!g_tap_down)
+                        g_tap_start_w1 = w[1];
                     g_tap_last_w1 = w[1];
                     g_tap_down = 1;
                 } else if (w[2] == 0u || w[2] == 3u || w[1] == 0xffffffffu) {
@@ -286,17 +291,22 @@ static int nm_osal_rcv_hook(unsigned qid, void **msg_out, int timeout)
                         unsigned raw = (w[2] == 0u && w[1] != 0xffffffffu && w[1] != 0u)
                                            ? w[1]
                                            : g_tap_last_w1;
-                        int tx = 0, ty = 0;
+                        unsigned raw0 = g_tap_start_w1 ? g_tap_start_w1 : raw;
+                        int tx = 0, ty = 0, tx0 = 0, ty0 = 0;
                         unsigned h = g_tap_head;
                         calibrate_touch(raw, &tx, &ty);
+                        calibrate_touch(raw0, &tx0, &ty0);
                         if ((h - g_tap_tail) < EVQ_SZ) {
                             struct tap_ev *e = &g_tap_ring[h & (EVQ_SZ - 1u)];
                             e->x = tx;
                             e->y = ty;
+                            e->x0 = tx0;
+                            e->y0 = ty0;
                             a7r3_dsb();
                             g_tap_head = h + 1u;
                         }
                         g_tap_down = 0;
+                        g_tap_start_w1 = 0u;
                     }
                 }
             }
@@ -845,12 +855,13 @@ void a7r3_input_set_touch_tap_watch(int enable)
     g_tap_tail = g_tap_head;
     g_tap_down = 0;
     g_tap_last_w1 = 0u;
+    g_tap_start_w1 = 0u;
     a7r3_dsb();
     g_tp_tap_watch = on;
     a7r3_dsb();
 }
 
-int a7r3_input_poll_touch_tap(int *out_x, int *out_y)
+int a7r3_input_poll_touch_tap_ex(int *out_x, int *out_y, int *out_x0, int *out_y0)
 {
     struct tap_ev e;
     if (g_tap_tail == g_tap_head)
@@ -862,7 +873,16 @@ int a7r3_input_poll_touch_tap(int *out_x, int *out_y)
         *out_x = e.x;
     if (out_y)
         *out_y = e.y;
+    if (out_x0)
+        *out_x0 = e.x0;
+    if (out_y0)
+        *out_y0 = e.y0;
     return 1;
+}
+
+int a7r3_input_poll_touch_tap(int *out_x, int *out_y)
+{
+    return a7r3_input_poll_touch_tap_ex(out_x, out_y, 0, 0);
 }
 
 void a7r3_input_set_gesture_watch(int enable)
