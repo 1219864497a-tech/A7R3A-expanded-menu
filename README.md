@@ -29,6 +29,7 @@ V1.1 新增：**FL4 内核模块**（`prebuilt/a7r3_fl4_r3a.ko`）——第 7 �
 | 电脑 | Windows 10/11，已装好本工具（免安装，绿色） |
 | USB 线 | **数据线**（能传照片的那种），直连电脑，**不要用 Hub** |
 | 内存卡 | 放自定义 LUT / 快门音效时需要 |
+| Python | **3.8+**。脚本会自己找（`py` 启动器 / PATH / 常见安装位置）；**找不到会提示自动下载官方嵌入式版**（约 10 MB，只解压到本目录 `.runtime\python`，不装进系统） |
 
 ### 步骤
 
@@ -100,6 +101,7 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 | LUT 页是灰的 | 内核模块没装（同上），或注入顺序反了：冷启动后重跑 `一键注入.cmd` |
 | LUT 列表只有「关闭」 | 卡根目录 `LUT\`（或 `ZVC\`）里没有有效的 `.bin`；把 `prebuilt\default-18.bin` 复制进去，再点「刷新 SD 卡 LUT 包」 |
 | 刷新后列表没变 | 确认 `.bin` 放对了目录、内容完整（可离线校验 `ZVLOOK01` 结构）；重新点刷新，必要时冷启动重注入 |
+| 提示 `没有找到可用的 Python` | 脚本会问要不要自动下载嵌入式版（约 10 MB），回车即装到 `.runtime\python`；也可以自己 `winget install Python.Python.3.11` |
 | 相机卡住、按键无反应 | 拔电池 10 秒。**不会损坏相机**（本方案不写 Flash） |
 | 音效列表是空的 | 卡根目录建 `SHUTTER_SFX\`，放 `.wav`（PCM 8/16/24-bit，单/双声道，4k–96kHz） |
 
