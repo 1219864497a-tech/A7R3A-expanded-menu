@@ -1,4 +1,4 @@
-MIT License
+﻿MIT License
 
 Copyright (c) 2026 A7R3A port contributors
 
@@ -40,12 +40,17 @@ Suggested reading (no code or assets from these projects are included)
 
 LUT authoring on the Sony ASTRA platform is documented by the community, e.g.
 
-- https://github.com/nolan2628/ZVE10-Plugin
+- https://github.com/nolan2628/ZVE10-Plugin  (GPL-3.0: look training/packing tools)
 - https://github.com/nolan2628/ZVE10-Astra-Public
 
 This project ships only the LUT loader/consumer side (`docs/LUT-GUIDE.md`
-describes the on-card bundle format). If you build your own LUT pack with a
-third-party tool, that pack and that tool are covered by their own licenses.
+describes the on-card `ZVLOOK01` bundle format). Note that nolan's `.zplook`
+container (`ZPLOOK01`, 2604-byte entries) is a different format from this
+project's `ZVLOOK01` (2156-byte entries); conversion is required.
+
+If you copy code from those GPL-3.0 projects into this repository, that code
+becomes GPL-3.0. If you build your own LUT pack with a third-party tool, that
+pack and that tool are covered by their own licenses.
 
 Trademarks and scope
 --------------------

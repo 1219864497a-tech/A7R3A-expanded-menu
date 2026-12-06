@@ -113,7 +113,11 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 |---|---|
 | 随包内置 18 个 | `build/addon_lut.so` 内置 `default-18.bin`（MIT，版权 dino2048），开箱即可选 |
 | SD 卡自定义 | 卡根目录 `LUT\`（兼容旧名 `ZVC\`），放 `.bin` 捆绑包（`ZVLOOK01` 格式） |
-| 自己制作 | 本包**不带**制作工具；需要自制，参考 [nolan 的仓库](https://github.com/nolan2628/ZVE10-Plugin) |
+| 自己制作 | 本包**不带**制作工具；设计可参考 [nolan 的仓库](https://github.com/nolan2628/ZVE10-Plugin)（GPL-3.0），打包按下面的格式规范 |
+
+> **注意：nolan 的 `.zplook`（`ZPLOOK01`，每条 2604 B，最多 64 个）与本包的 `ZVLOOK01`
+> （每条 2156 B，最多 24 个）不是同一种容器，不能直接放进 `LUT\`**；
+> 字段对应关系与转换步骤见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md) §5。
 
 SD 卡位置与文件格式（20 字节头 + 每条 2156 字节 + CRC32）、制作思路、校验规则、
 以及"为什么现在别点刷新按钮"，全部写在 **[docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)**。

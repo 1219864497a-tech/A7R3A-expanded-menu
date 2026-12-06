@@ -85,22 +85,57 @@
 - `grid_enabled = 0` 时，405 个网格值必须全 0；
 - 每个条目、以及整个文件，CRC32 必须对。
 
-## 5. 自己制作 LUT
+## 5. 自己制作 LUT（参考 nolan 仓库）
 
-本包只带「读取 + 下发」的一侧，**不带** `.cube`/`.zplook` 生成工具。要自己做，参考：
+本包只带「读取 + 下发」的一侧，**不带** look 设计/打包工具。设计与打包可以参考
+[nolan2628/ZVE10-Plugin](https://github.com/nolan2628/ZVE10-Plugin)（GPL-3.0）。
 
-- [nolan2628/ZVE10-Plugin](https://github.com/nolan2628/ZVE10-Plugin)
-- [nolan2628/ZVE10-Astra-Public](https://github.com/nolan2628/ZVE10-Astra-Public)
+### 5.1 nolan 仓库里有什么（实测核对）
 
-这两个仓库同属 Sony ASTRA 平台（ZV-E10），LUT 打包/机内 look 的思路与格式可以对照参考。
-**本包没有包含它们的任何代码或素材**，只是推荐阅读。
+| 内容 | 说明 |
+|---|---|
+| `tools/train_zve10_look.py` | 输入 `.cube`（sRGB / S-Log3 / Linear 域），训练出 look 配方 JSON（`zvp-color-look-v1`） |
+| `tools/pack_zplook.py` | 把配方打包：`bank`（单个 2640 B `.bank`）/ `bundle`（清单 → `.zplook`） |
+| `assets/lut/*.zplook` | 现成包：`zvp_default`（56 款）、`zvp_fuji12`（12 款）、`zvp_arri10`（10 款） |
+| 在线滤镜市场 | <https://nolan2628.github.io/ZVE10-Looks/> |
 
-自制流程（思路）：
+### 5.2 关键：两种包**不是同一种格式**
+
+| | nolan / ZV-E10 | 本包 / A7R3A |
+|---|---|---|
+| magic | `ZPLOOK01`（24 B 头） | `ZVLOOK01`（20 B 头） |
+| 每条长度 | 2604 B | 2156 B |
+| 最多 look | 64 | 24 |
+| 每条内容 | ch_mask / flags / photo+live 两组矩阵与系数 / 16-bit EC gamma / 3D LUT | 1 组矩阵 + 系数 / 10-bit gamma96 / 3D LUT |
+| 载入 | 插件「滤镜」页 SD 导入 | 本包第 3 页（读 `LUT\` / `ZVC\`） |
+
+**所以 `.zplook` 不能直接丢进 A7R3A 的 `LUT\`**：本包固件只认 `ZVLOOK01`。
+要复用 nolan 的 look，需要在中间做一次格式转换（字段映射：矩阵/系数一一对应；
+gamma 由 16-bit 归一到 10-bit；405 个 3D LUT 字是同一种 7-bit×3 打包）。
+
+### 5.3 现在的可行做法
+
+1. **用 nolan 的工具做设计**：`.cube` → `train_zve10_look.py` → 配方 JSON（这一步产出的是"调子"）；
+2. **按 §4.2 的 `ZVLOOK01` 规范打包**：把配方里的矩阵、系数、gamma、405 个网格字写进
+   20 + N×2156 + 4 的容器（注意 gamma 单调、grid 掩码 `0x007F7F7F`、两处 CRC32）；
+3. 放进卡根目录 `LUT\`，进第 3 页选择。
+
+> 本包**没有**附带这个转换器，也没有包含 nolan 的任何代码/素材。
+> 需要的话可以按上面的映射自己写（几十行 Python），或等本包后续版本补上。
+
+### 5.4 许可提醒
+
+nolan 的仓库是 **GPL-3.0**，本工程是 MIT。两者互不影响（只是"参考阅读"），
+但**如果你把它的代码复制进本工程**，那份代码就要按 GPL-3.0 处理。
+现成 `.zplook` 素材的使用请遵守其来源页面的说明。
+
+### 5.5 自己从零做（不依赖 nolan）
 
 1. 用调色软件（DaVinci / LUTCalc 等）做一条 10-bit gamma 曲线和 5×9×9 的 3D 网格；
 2. 按 §4.2 的结构打包成 `ZVLOOK01` 捆绑包（注意 CRC32 和单调性）；
 3. 放到卡根目录 `LUT\`；
 4. 在相机第 3 页选择。
+
 
 ## 6. 已知限制（重要）
 
