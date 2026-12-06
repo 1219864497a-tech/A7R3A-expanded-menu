@@ -209,7 +209,7 @@ A7R3A-拓展菜单-V1.00/
 ├─ VERSION.txt             ← 版本与适用机型
 ├─ LICENSE.md              ← MIT + 上游许可 + 第三方声明
 ├─ test.ps1 / test.cmd     ← 注入流程（-OneClick / -So / -Kmod / -Gates / -Quit ...）
-├─ build/
+├─ build/                  ← 构建产物（.\build.ps1 生成，不入库）；一键注入缺省用它
 │   ├─ addon_lut.so        ← 一键注入使用的模块（3 页，第 3 页 LUT；素材读 SD 卡）
 │   ├─ addon_release.so    ← V1.00 发布版（2 页，无 LUT）
 │   ├─ addon_all.so / addon_core.so / addon_s1..s5.so

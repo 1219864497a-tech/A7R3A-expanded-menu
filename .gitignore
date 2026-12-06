@@ -1,16 +1,67 @@
-# keeps them out and lists them here instead.
-__pycache__/
-*.pyc
+# ---------------------------------------------------------------------------
+# A7R3A 拓展菜单 —— 不上传到仓库的文件
+#
+# 原则：仓库里只放源码 + 随包成品（.toolchain/、prebuilt/、sysroot/、dist/）；
+#       凡是能由脚本重新生成、或只属于本机的（构建中间产物 / 日志 / 缓存 /
+#       编辑器文件 / 临时包）全部忽略，不随仓库上传。
+# ---------------------------------------------------------------------------
+
+# --- 构建产物（build.ps1 生成，勿入库）------------------------------------
 build/src/
+build/*.so
+build/*.o
+build/*.bin
+build/*.elf
+build/*.map
 build/*.log
 build/*.bak
-build/*.log
-build/src/
-build/addon_arm*.so
-build/*_2.so
-build/*_3.so
-inject-log.txt
 build/last.log
+build/tmp/
 
-# auto-extracted embedded Python (first run, not shipped)
+# --- 内核模块编译中间产物（.ko 成品在 prebuilt/，照常入库）----------------
+kmod/*.o
+kmod/*.mod
+kmod/*.mod.c
+kmod/*.order
+kmod/.*.cmd
+kmod/Module.symvers
+kmod/modules.order
+
+# --- 自动生成的报告 / 表 ---------------------------------------------------
+tools/merge_report.json
+
+# --- 运行日志、注入记录 ----------------------------------------------------
+inject-log.txt
+*.log
+
+# --- Python ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
 .runtime/
+.toolchain/ziglang/
+
+# --- 本机下载的原始素材 / 上游副本（不参与发布）---------------------------
+/_x_p1/
+/build/_x_p1/
+
+# --- 临时文件与本地备份 ---------------------------------------------------
+*.tmp
+*.bak
+*.orig
+*.rej
+*.stackdump
+/*.zip
+
+# --- Windows / macOS / 编辑器 ---------------------------------------------
+Thumbs.db
+ehthumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

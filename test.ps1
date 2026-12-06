@@ -146,7 +146,9 @@ if ($OneClick) {
     try { [void][Console]::ReadKey($true) } catch { Start-Sleep -Seconds 2 }
     Write-Host ""
     # V1.1：LUT 版 .so + FL4 内核模块（顺序：先内核模块，再 .so）
+    # build\ 是构建产物（不入库）；没构建过时退回 dist\ 里的发布副本。
     $So = Join-Path $root "build\addon_lut.so"
+    if (-not (Test-Path $So)) { $So = Join-Path $root "dist\addon_lut.so" }
     $Kmod = Join-Path $root "prebuilt\a7r3_fl4_r3a.ko"
     $Gates = "lut"
 }
