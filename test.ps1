@@ -27,9 +27,9 @@ try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $root = $PSScriptRoot
 Set-Location $root
 
-# ---------------------------------------------------------------- python
-# 找一个可用的 Python 3.8+：随包嵌入式版 → 环境变量 → py 启动器 → PATH → 常见路径。
-# 都没有时提示并自动下载官方嵌入式版（约 10 MB）到 .runtime\python，不碰系统环境。
+# ---------------------------------------------------------------- 环境检查
+# 需要 Python 3.8+（依赖库已随包在 .toolchain\，不需要 pip 安装）。
+# 这里只检测并提示，不自动安装任何东西。
 function Test-PyExe([string]$exe) {
     if (-not $exe) { return $false }
     if ($exe -notin @("python", "python3") -and -not (Test-Path $exe)) { return $false }
@@ -43,7 +43,7 @@ function Test-PyExe([string]$exe) {
 function Resolve-Py {
     $cands = @()
     if ($env:A7R3A_PYTHON) { $cands += $env:A7R3A_PYTHON }
-    $cands += (Join-Path $root ".runtime\python\python.exe")
+    $cands += (Join-Path $root ".runtime\python\python.exe")   # 便携版放这里也能自动识别
     $cands += "C:\Espressif\tools\python\python.exe"
     foreach ($c in $cands) { if (Test-PyExe $c) { return $c } }
     if (Get-Command py -ErrorAction SilentlyContinue) {
@@ -63,57 +63,21 @@ function Resolve-Py {
     return $null
 }
 
-function Install-Py {
-    $dst = Join-Path $root ".runtime\python"
-    $url = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip"
-    $zip = Join-Path $env:TEMP "a7r3a_py_embed.zip"
-    Write-Host "[*] 下载 Python 3.11 嵌入式版（约 10 MB）..." -ForegroundColor Cyan
-    try {
-        if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-            & curl.exe -L --max-time 600 -o $zip $url | Out-Null
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $zip)) {
-                # 有些环境（代理/证书）需要放宽校验；只对这一次下载生效
-                & curl.exe -k -L --max-time 600 -o $zip $url | Out-Null
-            }
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $zip)) { throw "download failed" }
-        } else {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
-        }
-        if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
-        New-Item -ItemType Directory -Force -Path $dst | Out-Null
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        # .NET Framework 的 ZipFile 只有两参数版本（没有 overwrite 开关）
-        [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $dst)
-        # 嵌入式版靠 ._pth 决定 sys.path；用相对路径，避开中文目录名的编码问题
-        $pth = Get-ChildItem $dst -Filter "python*._pth" -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($pth) {
-            $pl = @(Get-Content $pth.FullName) + @("..\..\.toolchain", "..\..\host", "..\..\host\vendor") + @("import site")
-            Set-Content -Path $pth.FullName -Value $pl -Encoding ascii
-        }
-        Remove-Item $zip -Force -ErrorAction SilentlyContinue
-        return (Join-Path $dst "python.exe")
-    } catch {
-        Write-Host ("[X] 自动下载/解压失败：" + $_.Exception.Message) -ForegroundColor Red
-        return $null
-    }
-}
-
 $py = Resolve-Py
 if (-not $py) {
-    Write-Host "[!] 没有找到可用的 Python 3.8+。" -ForegroundColor Yellow
-    Write-Host "    本工具用 Python 与相机通信（依赖已随包在 .toolchain\，只缺解释器）。" -ForegroundColor DarkGray
-    $ans = "y"
-    try { $ans = Read-Host "    自动下载官方嵌入式版 Python 3.11（约 10 MB，只解压到本目录 .runtime\python）？[Y/n]" } catch { }
-    if ("$ans".Trim() -eq "" -or "$ans" -match '^[Yy]') { $py = Install-Py }
-    if (-not $py) {
-        Write-Host ""
-        Write-Host "    请安装 Python 3.8+ 后重试：" -ForegroundColor Yellow
-        Write-Host "      winget install Python.Python.3.11" -ForegroundColor Gray
-        Write-Host "      或 https://www.python.org/downloads/windows/" -ForegroundColor Gray
-        try { Read-Host "按回车退出" | Out-Null } catch { }
-        exit 5
-    }
+    Write-Host ""
+    Write-Host "[X] 缺少运行环境：Python 3.8+（64 位）" -ForegroundColor Red
+    Write-Host "    本工具用 Python 与相机通信；依赖库已随包放在 .toolchain\，只缺解释器。" -ForegroundColor Yellow
+    Write-Host ""
+    Write-Host "    安装方式（任选其一）：" -ForegroundColor Cyan
+    Write-Host "      winget install Python.Python.3.11" -ForegroundColor Gray
+    Write-Host "      或 https://www.python.org/downloads/windows/" -ForegroundColor Gray
+    Write-Host "         （安装时勾选 “Add python.exe to PATH”）" -ForegroundColor Gray
+    Write-Host ""
+    Write-Host "    装好后重新双击 一键注入.cmd。" -ForegroundColor Cyan
+    Write-Host "    详细环境要求见 README.md「注入环境要求」一节。" -ForegroundColor DarkGray
+    try { Read-Host "按回车退出" | Out-Null } catch { }
+    exit 5
 }
 Write-Host ("[*] python : " + $py) -ForegroundColor DarkGray
 

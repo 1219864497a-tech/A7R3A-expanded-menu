@@ -26,10 +26,14 @@ V1.1 新增：**FL4 内核模块**（`prebuilt/a7r3_fl4_r3a.ko`）——第 7 �
 | 项 | 要求 |
 |---|---|
 | 相机 | ILCE-7RM3A，电量 50% 以上或假电池供电 |
-| 电脑 | Windows 10/11，已装好本工具（免安装，绿色） |
+| 电脑 | Windows 10/11（64 位），PowerShell 5.1 或更高 |
 | USB 线 | **数据线**（能传照片的那种），直连电脑，**不要用 Hub** |
 | 内存卡 | 放自定义 LUT / 快门音效时需要 |
-| Python | **3.8+**。脚本会自己找（`py` 启动器 / PATH / 常见安装位置）；**找不到会提示自动下载官方嵌入式版**（约 10 MB，只解压到本目录 `.runtime\python`，不装进系统） |
+| **Python** | **3.8+（64 位）必需**。依赖库已随包在 `.toolchain\`，但**解释器要自己装**；没装时一键脚本会直接报错并告诉你装哪一个 |
+
+> **环境要求、以及没有 PowerShell/Python 的情况，见下面第四节「注入环境要求」。**
+> 你也可以把这份 README 交给 **DSH（DeepSeek Harness）** 之类的 AI 代理，让它照着文档
+> 帮你检查环境、装依赖、执行注入（第四节末尾有说明）。
 
 ### 步骤
 
@@ -42,6 +46,17 @@ MENU → 设置（黄箱子）→ **USB连接** → **大容量存储**
 **2. 连接电脑**
 
 插上 USB 线。Windows 会看到相机（可能弹出"打开设备以查看文件"，关掉即可）。
+
+**2.5 首次使用：绑定一次 USB 驱动**
+
+本工具走 libusb，需要先把相机的两个接口从 Windows 驱动切到 libusb-win32：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -Arm
+```
+
+会弹一次 UAC，同意即可（**只做一次**；换 USB 口或重装系统后可能要重做）。
+之后每次只要双击 `一键注入.cmd`。
 
 **3. 双击 `一键注入.cmd`**
 
@@ -101,7 +116,7 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 | LUT 页是灰的 | 内核模块没装（同上），或注入顺序反了：冷启动后重跑 `一键注入.cmd` |
 | LUT 列表只有「关闭」 | 卡根目录 `LUT\`（或 `ZVC\`）里没有有效的 `.bin`；把 `prebuilt\default-18.bin` 复制进去，再点「刷新 SD 卡 LUT 包」 |
 | 刷新后列表没变 | 确认 `.bin` 放对了目录、内容完整（可离线校验 `ZVLOOK01` 结构）；重新点刷新，必要时冷启动重注入 |
-| 提示 `没有找到可用的 Python` | 脚本会问要不要自动下载嵌入式版（约 10 MB），回车即装到 `.runtime\python`；也可以自己 `winget install Python.Python.3.11` |
+| 提示 `缺少运行环境：Python 3.8+` | 没装 Python。`winget install Python.Python.3.11`，或去 python.org 装（勾选 Add python.exe to PATH），装完重新双击一键注入 |
 | 相机卡住、按键无反应 | 拔电池 10 秒。**不会损坏相机**（本方案不写 Flash） |
 | 音效列表是空的 | 卡根目录建 `SHUTTER_SFX\`，放 `.wav`（PCM 8/16/24-bit，单/双声道，4k–96kHz） |
 
@@ -133,7 +148,40 @@ SD 卡位置与文件格式（20 字节头 + 每条 2156 字节 + CRC32）、刷
 
 ---
 
-## 四、功能状态
+## 四、注入环境要求
+
+| 依赖 | 要求 | 缺了会怎样 |
+|---|---|---|
+| 系统 | Windows 10 / 11，**64 位** | 不支持 |
+| PowerShell | 5.1（系统自带）或 7+ | `一键注入.cmd` 跑不起来 |
+| **Python** | **3.8+ 64 位**（解释器要自己装） | 脚本会报 `缺少运行环境：Python 3.8+` 并给出安装命令，退出码 5 |
+| Python 依赖 | 已随包在 `.toolchain\`（pyusb / pycryptodome / cryptography / cffi / keystone / libusb），**不需要 pip** | — |
+| USB 驱动 | 首次使用要跑一次 `test.ps1 -Arm`：把相机的 MSC / service 接口绑到 libusb-win32（会要一次管理员确认） | 提示 `没有检测到相机` |
+| 相机设置 | USB连接 = **大容量存储** | 提示 `相机不在「大容量存储」模式` |
+| 数据线 | 直连电脑，**不要经过 Hub** | 连接不稳定 / 检测不到 |
+
+**装 Python（任选其一）**
+
+```powershell
+winget install Python.Python.3.11
+# 或 https://www.python.org/downloads/windows/  （安装时勾选 “Add python.exe to PATH”）
+```
+
+装完重新双击 `一键注入.cmd`：脚本依次尝试 `.runtime\python`（放便携版可识别）、
+`A7R3A_PYTHON` 环境变量、`py` 启动器、`PATH` 里的 `python`/`python3`。
+
+**用 DSH 代劳（不想敲命令的话）**
+
+把这份 `README.md` 整个交给 **DSH（DeepSeek Harness）** 或其它 AI 编码代理，说一句：
+
+> 按这份 README 帮我检查环境、装好 Python，然后完成一键注入。
+
+代理会读本节 → 检查 PowerShell / Python → 缺什么装什么 → 再执行 `一键注入.cmd`
+（或 `python host\r3a_inject.py --kmod ... --so ...`）。
+
+---
+
+## 五、功能状态
 
 | 功能 | 状态 |
 |---|---|
@@ -151,7 +199,7 @@ SD 卡位置与文件格式（20 字节头 + 每条 2156 字节 + CRC32）、刷
 
 ---
 
-## 五、目录结构
+## 六、目录结构
 
 ```
 A7R3A-拓展菜单-V1.00/
@@ -194,7 +242,7 @@ A7R3A-拓展菜单-V1.00/
 
 ---
 
-## 六、安全边界
+## 七、安全边界
 
 - **只写 `/tmp_bt`（RAM）**，从不触碰相机 Flash；
 - 内核模块只改**已载入内存**的 av-cam 代码（5 个站点），逐个站点字节校验，
@@ -205,7 +253,7 @@ A7R3A-拓展菜单-V1.00/
 
 ---
 
-## 七、许可
+## 八、许可
 
 本工程：**MIT**，全文见 [LICENSE.md](LICENSE.md)。
 

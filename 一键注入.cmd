@@ -15,7 +15,7 @@ if "%RC%"=="1" echo   FAILED (1) - injection error, see messages above
 if "%RC%"=="2" echo   FAILED (2) - camera not detected
 if "%RC%"=="3" echo   FAILED (3) - camera USB mode is not Mass Storage
 if "%RC%"=="4" echo   FAILED (4) - camera model is not ILCE-7RM3A
-if "%RC%"=="5" echo   FAILED (5) - Python 3.8+ not found (install it, or let the script download it)
+if "%RC%"=="5" echo   FAILED (5) - Python 3.8+ not found. Install it first: winget install Python.Python.3.11
 echo   log file: %~dp0inject-log.txt
 echo ----------------------------------------------------------
 echo.
