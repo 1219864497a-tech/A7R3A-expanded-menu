@@ -98,8 +98,8 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 | 提示 `ALREADY_LOADED` / `File exists` | 这一开机周期已经注入过。**拔电池 10 秒**后重来（软关机不清 RAM） |
 | 见到 `[!] FL4 内核模块未加载` | 菜单照常可用，只是 LUT 页无效；原因看 dmesg 里的 `a7r3_fl4:` 行 |
 | LUT 页是灰的 | 内核模块没装（同上），或注入顺序反了：冷启动后重跑 `一键注入.cmd` |
-| LUT 列表只有「关闭」 | 包里没有有效 look；随包 `.so` 正常应内置 18 个（见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)） |
-| 点了「刷新 SD 卡 LUT 包」卡住 | **已知问题**（R3A 的 SD 扫描路径），别点；拔电池 10 秒，用内置 18 个 |
+| LUT 列表只有「关闭」 | 卡根目录 `LUT\`（或 `ZVC\`）里没有有效的 `.bin`；把 `prebuilt\default-18.bin` 复制进去，再点「刷新 SD 卡 LUT 包」 |
+| 刷新后列表没变 | 确认 `.bin` 放对了目录、内容完整（可离线校验 `ZVLOOK01` 结构）；重新点刷新，必要时冷启动重注入 |
 | 相机卡住、按键无反应 | 拔电池 10 秒。**不会损坏相机**（本方案不写 Flash） |
 | 音效列表是空的 | 卡根目录建 `SHUTTER_SFX\`，放 `.wav`（PCM 8/16/24-bit，单/双声道，4k–96kHz） |
 
@@ -114,21 +114,20 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 
 | 来源 | 说明 |
 |---|---|
-| 随包内置 18 个 | `build/addon_lut.so` 内置 `default-18.bin`（MIT，版权 dino2048），开箱即可选 |
-| SD 卡自定义 | 卡根目录 `LUT\`（兼容旧名 `ZVC\`），放 `.bin` 捆绑包（`ZVLOOK01` 格式） |
-| 自己制作 | 本包**不带**制作工具；设计可参考 [nolan 的仓库](https://github.com/nolan2628/ZVE10-Plugin)（GPL-3.0），打包按下面的格式规范 |
+| **SD 卡（推荐，实测走的就是这条路）** | 卡根目录 `LUT\`（兼容旧名 `ZVC\`），放 `.bin` 捆绑包（`ZVLOOK01`）；第 3 页点「刷新 SD 卡 LUT 包」即扫描加载 |
+| 示例包 | 包内 `prebuilt/default-18.bin`（MIT，版权 dino2048）可直接复制到卡的 `LUT\` |
+| 自己制作 | 本包**不带**制作工具；设计可参考 [nolan 的仓库](https://github.com/nolan2628/ZVE10-Plugin)（GPL-3.0），打包按 `ZVLOOK01` 规范 |
 
 > **注意：nolan 的 `.zplook`（`ZPLOOK01`，每条 2604 B，最多 64 个）与本包的 `ZVLOOK01`
 > （每条 2156 B，最多 24 个）不是同一种容器，不能直接放进 `LUT\`**；
 > 字段对应关系与转换步骤见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md) §5。
 
-SD 卡位置与文件格式（20 字节头 + 每条 2156 字节 + CRC32）、制作思路、校验规则、
-以及"为什么现在别点刷新按钮"，全部写在 **[docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)**。
+SD 卡位置与文件格式（20 字节头 + 每条 2156 字节 + CRC32）、刷新流程与排查，
+全部写在 **[docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)**。
 
-> **当前没有可用的 LUT 自制/导入版本。** 随包只带 18 个示例 look；
-> SD 卡自定义包的读取（刷新扫描）在 A7R3A 上会卡住，转换工具也尚未提供
-> （`.cube` / nolan 的 `.zplook` → 机内 `ZVLOOK01`）。
-> 这些**都待后续推进**；本包未包含 nolan 的任何代码或素材。
+> **LUT 素材不在 `.so` 里，全部从 SD 卡读取。** 放好 `.bin` 后，在第 3 页点
+> 「刷新 SD 卡 LUT 包」即可列出并选择；`.cube` / `.zplook` → `ZVLOOK01` 的**自制工具**
+> 仍待后续推进，目前请直接使用现成的 `.bin`（例如包内的 `default-18.bin`）。
 
 ---
 
@@ -144,7 +143,8 @@ SD 卡位置与文件格式（20 字节头 + 每条 2156 字节 + CRC32）、制
 | 回放对焦框 | ✅ |
 | 快门音效（内置 + 卡上自定义） | ✅ |
 | **LUT（自定风格 / 强度 / 对比 / 饱和 / 褪色）** | ✅ 预览 + **直出 JPEG** 均已实机验证（2026-12-06） |
-| LUT 自定义包（SD 卡 / 自制） | ❌ **当前没有可用版本**：卡上刷新扫描会卡住，也没有转换工具；待后续推进，暂用内置 18 个 |
+| LUT 自定义包（SD 卡） | ✅ **可用**：`LUT\` 放 `.bin`，第 3 页「刷新 SD 卡 LUT 包」即加载（实机测试走的就是这条路） |
+| LUT 自制工具（.cube / .zplook → ZVLOOK01） | ⏳ 待推进，见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md) §5 |
 | 画幅遮罩 | ⏸ 需重写 Sony 线条对象，见 [docs/MASK-ANALYSIS.md](docs/MASK-ANALYSIS.md) |
 
 ---
@@ -160,7 +160,7 @@ A7R3A-拓展菜单-V1.00/
 ├─ LICENSE.md              ← MIT + 上游许可 + 第三方声明
 ├─ test.ps1 / test.cmd     ← 注入流程（-OneClick / -So / -Kmod / -Gates / -Quit ...）
 ├─ build/
-│   ├─ addon_lut.so        ← 一键注入使用的模块（3 页，含 LUT 页，内置 18 个 look）
+│   ├─ addon_lut.so        ← 一键注入使用的模块（3 页，第 3 页 LUT；素材读 SD 卡）
 │   ├─ addon_release.so    ← V1.00 发布版（2 页，无 LUT）
 │   ├─ addon_all.so / addon_core.so / addon_s1..s5.so
 ├─ prebuilt/

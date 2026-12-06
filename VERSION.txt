@@ -16,9 +16,10 @@ V1.1 变更
     README 增加 LUT 专章；LICENSE.md 补组件清单与第三方依赖
   - 提示：随包只带 18 个示例 look（default-18.bin，MIT）；
     自制 LUT 需参考 nolan 仓库（nolan2628/ZVE10-Plugin、ZVE10-Astra-Public），
-    本包不含其代码或素材；R3A 上「刷新 SD 卡 LUT 包」会卡住，暂勿使用
-  - 明确：当前**没有可用的 LUT 自制/导入版本**（无转换工具、卡上刷新扫描会卡住），
-    LUT 训练与自制需要后续推进；V1.1 只能使用内置的 18 个示例 look
+    本包不含其代码或素材；LUT 素材从 SD 卡 `LUT\` 读取，第 3 页「刷新 SD 卡 LUT 包」可用
+  - 更正：LUT **素材不在 .so 里**，全部从 SD 卡读取（此前实机测试走的就是这条路）；
+    包内 `prebuilt/default-18.bin` 是可复制到卡的示例包。自制/转换工具
+    （.cube / .zplook → ZVLOOK01）仍待推进
   - 实机补测（2026-12-06）：**直出 JPEG 也带 LUT**（关/开各拍一张，JPEG 明显不同）；
     功能表与 FL4-R3A.md 的“JPEG 待确认”已更新
   - 新增 docs/ISSUE-1-LUT-GAMMA-SITE.md：社区 issue #1 给的 b.w 照片 gamma 站点
