@@ -44,11 +44,13 @@
 
 1. **必成**：6 个包合并成一个 `ZVLOOK01` bundle，上传 `/tmp_bt/a7r3_looks.bin`
    （相机侧菜单模块安装时优先读它，本次开机立即生效，不依赖卡）；
-2. **尽力**：用相机 shell 找**带 `DCIM` 的挂载点**，`cp` 进 `<卡>/LUT/`。
-   机身把 `/etc /setting /cert /lens /system /log` 也挂成 vfat，所以不能按 fstype
-   盲拷——早期版本把 LUT 拷进了这些系统分区，已修。
+2. **拷卡：做不到**（实测结论）。相机 shell 的 `/proc/mounts` 里**没有 SD 挂载点**，
+   只有 `nflasha*`（内部 flash 分区，`/etc /setting /cert /lens /write /log` 这些 vfat）
+   和 `/tmp_bt`；卡只有相机自己的文件 API（prfile）看得见。所以 `cp` 没有目标可写，
+   App 会打印 `[!] 没找到带 DCIM 的卡挂载点，跳过拷卡`。
 
-卡里那份是给**重启后**用的（`/tmp_bt` 是 tmpfs）。没拷进卡也不影响当次使用。
+**要让 LUT 重启后还在，只能用电脑把 `lut\*.bin` 拷到卡里 `LUT\`。** 手机端负责的是
+"本次开机 6 包 60 条全可用"（RAM 多包，不依赖卡）。
 
 ## 四、已知限制
 
