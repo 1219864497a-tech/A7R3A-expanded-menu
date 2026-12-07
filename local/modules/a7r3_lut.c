@@ -803,18 +803,11 @@ static int try_load_bundle_internal(int prefer_sd)
 
     /* A7R3A: scan without the kmod so the list is usable. */
 
-    if (!prefer_sd && try_load_ram_packs(&len, &new_digest) > 0) {
-        found = 1;
-        src = 1;
-    } else if (!prefer_sd && read_tmp_bundle(&len) == 0) {
-        if (parse_and_validate_bundle(g_bundle_buf, len, &new_cnt, &new_digest, tmp_names) == 0) {
-            src = 3;
-            g_merge_count = (unsigned)new_cnt;
-            for (i = 0u; i <= (unsigned)new_cnt; i++)
-                str_copy_cap(g_merge_names[i], tmp_names[i], 32u);
-            found = 1;
-        }
-    }
+    /* 统一顺序：SD 卡 -> RAM 多包 -> RAM 单包。
+     * 卡里那份是用户自己放的权威集合；RAM 只是本次开机的临时副本，
+     * 所以两条调用路径（安装 / 刷新）不再区分优先方向。
+     * prefer_sd 仅为兼容旧调用点保留。 */
+    (void)prefer_sd;
 
     /* Every .bin in LUT\ and ZVC\ is merged into one catalog: the menu then
      * lists all packs at once and the existing selector picks among them.
@@ -848,10 +841,10 @@ static int try_load_bundle_internal(int prefer_sd)
         }
     }
 
-    if (!found && prefer_sd && try_load_ram_packs(&len, &new_digest) > 0) {
+    if (!found && try_load_ram_packs(&len, &new_digest) > 0) {
         found = 1;
         src = 1;
-    } else if (!found && prefer_sd && read_tmp_bundle(&len) == 0) {
+    } else if (!found && read_tmp_bundle(&len) == 0) {
         if (parse_and_validate_bundle(g_bundle_buf, len, &new_cnt, &new_digest, tmp_names) == 0) {
             src = 3;
             g_merge_count = (unsigned)new_cnt;
