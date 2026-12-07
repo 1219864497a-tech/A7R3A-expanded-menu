@@ -792,6 +792,8 @@ static int try_read_sd_dir(char drive, const char *subdir, unsigned *out_len)
 static int try_load_bundle_internal(int prefer_sd)
 {
     static const char *const dirs[2] = { "LUT", "ZVC" };
+    /* 0=无 1=RAM 多包 2=SD 卡 3=RAM 单包（旧版合并包） */
+    int src = 0;
     static char tmp_names[A7R3_LUT_MAX_TOTAL][32];
     unsigned len = 0u;
     int new_cnt = 0;
@@ -803,8 +805,10 @@ static int try_load_bundle_internal(int prefer_sd)
 
     if (!prefer_sd && try_load_ram_packs(&len, &new_digest) > 0) {
         found = 1;
+        src = 1;
     } else if (!prefer_sd && read_tmp_bundle(&len) == 0) {
         if (parse_and_validate_bundle(g_bundle_buf, len, &new_cnt, &new_digest, tmp_names) == 0) {
+            src = 3;
             g_merge_count = (unsigned)new_cnt;
             for (i = 0u; i <= (unsigned)new_cnt; i++)
                 str_copy_cap(g_merge_names[i], tmp_names[i], 32u);
@@ -837,6 +841,8 @@ static int try_load_bundle_internal(int prefer_sd)
             }
             if (got > 0u) {
                 found = (finalize_merged(&len, &new_digest) > 0);
+                if (found)
+                    src = 2;
                 break;
             }
         }
@@ -844,8 +850,10 @@ static int try_load_bundle_internal(int prefer_sd)
 
     if (!found && prefer_sd && try_load_ram_packs(&len, &new_digest) > 0) {
         found = 1;
+        src = 1;
     } else if (!found && prefer_sd && read_tmp_bundle(&len) == 0) {
         if (parse_and_validate_bundle(g_bundle_buf, len, &new_cnt, &new_digest, tmp_names) == 0) {
+            src = 3;
             g_merge_count = (unsigned)new_cnt;
             for (i = 0u; i <= (unsigned)new_cnt; i++)
                 str_copy_cap(g_merge_names[i], tmp_names[i], 32u);
@@ -870,6 +878,8 @@ static int try_load_bundle_internal(int prefer_sd)
     a7r3_log_hex("SDK_LUT_LOADED=",
                  ((unsigned long)(unsigned)new_cnt << 24) | (new_digest & 0xffffffUL));
     a7r3_log_hex("SDK_LUT_PACKNUM=", (unsigned long)(unsigned)g_pack_num);
+    a7r3_log_hex("SDK_LUT_SRC=",
+                 ((unsigned long)(unsigned)src << 16) | (unsigned long)(unsigned)g_pack_num);
     return new_cnt;
 }
 
