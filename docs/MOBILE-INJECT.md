@@ -32,7 +32,7 @@
 
 ## 二、APK 用法
 
-1. 安装 `A7R3Probe-v1.4.0.apk`（debug 签名，覆盖安装即可，不用卸载旧版）；
+1. 安装 `A7R3Probe-v1.5.0.apk`（debug 签名，覆盖安装即可，不用卸载旧版）；
 2. 相机 `MENU → 设置 → USB连接 → 大容量存储`，OTG 接到手机；
 3. 注入页「机型」选 **A7R3A**，按需勾选「启用 LUT」；
 4. 点「一键注入」，**两次授权弹窗都点允许**（MSC 一次、切换后的 `0336` 一次）；
@@ -79,7 +79,7 @@
 
 `powershell
 python android/A7R3Probe/sync_r3a.py                      # 同步 dist/prebuilt/lut 到 prebuilt/r3a
-python android/A7R3Probe/release_a7r3a.py --version 1.4.1 --publish   # 提版本 + 构建 + 发 release
+python android/A7R3Probe/release_a7r3a.py --version 1.5.1 --publish   # 提版本 + 构建 + 发 release
 `
 
 sync_r3a.py --dry 可以先看差异；elease_a7r3a.py 会自动把 versionCode +1、

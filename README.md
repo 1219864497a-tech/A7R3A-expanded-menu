@@ -193,7 +193,7 @@ SD 卡位置与文件格式（20 字节头 + 每条 2156 字节 + CRC32）、刷
 | **单 APK**（推荐） | `A7R3Probe`，内置 Python 运行时，不装 Termux；注入页把「机型」选 **A7R3A** |
 | Termux 脚本 | `inject --with-lut --model A7R3A` |
 
-- 下载：<https://github.com/1219864497a-tech/a7r3-toolkit/releases>
+- 下载：<https://github.com/1219864497a-tech/a7r3-toolkit/releases/tag/v1.5.0>
 - A7R3A 的 USB：大容量存储 `0x0D99`、服务模式 `0x0336`；libdl 偏移 `0xBB1/0xDED`
 - LUT 会合并成单一 bundle 走 `/tmp_bt/a7r3_looks.bin`，并尝试复制到卡里带 `DCIM` 的卷的 `LUT/`
 
