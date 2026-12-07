@@ -30,6 +30,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry", action="store_true", help="不注入，只看机型/合并/挂载点")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--model", choices=("A7R3", "A7R3A"), default=None)
     a = ap.parse_args()
 
     print(f"[*] 使用的部署模块: {D.__file__}")
@@ -51,7 +52,12 @@ def main() -> int:
         sh = lambda cmd, timeout=240: D.shell_command(dev, cmd, timeout=timeout)
 
         print("\n=== 1) 机型识别（APK 用的是同一段 check_camera_model） ===")
-        model = D.check_camera_model(dev, force=a.force)
+        if a.model:
+            D.apply_model_profile(a.model)
+            model = a.model
+            print(f"    手动指定: {model}")
+        else:
+            model = D.check_camera_model(dev, force=a.force)
         print(f"    -> {model}, 生效偏移 dlopen={D.LIBDL_DLOPEN_OFF:#x} "
               f"dlerror={D.LIBDL_DLERROR_OFF:#x} svc={D.LIBC_SVC_OFF:#x}")
 

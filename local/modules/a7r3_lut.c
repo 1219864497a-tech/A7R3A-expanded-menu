@@ -567,7 +567,7 @@ static int read_file_all(const char *path, uint8_t *buf, unsigned cap, unsigned 
 static int try_load_ram_packs(unsigned *out_len, uint32_t *out_digest)
 {
     static char idx[512];
-    static char names[A7R3_LUT_MAX_PACKS][32];
+    static char names[A7R3_LUT_MAX_PACKS][64];
     unsigned idx_len = 0u;
     unsigned i = 0u, n = 0u, start = 0u;
     int cnt;
@@ -581,7 +581,7 @@ static int try_load_ram_packs(unsigned *out_len, uint32_t *out_digest)
             unsigned len = i - start;
             if (len > 0u && idx[start + len - 1u] == '\r')
                 len--;
-            if (len > 0u && len < 32u) {
+            if (len > 0u && len < 63u) {
                 mem_copy_u8(names[n], (void *)(idx + start), len);
                 names[n][len] = '\0';
                 n++;
