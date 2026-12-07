@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-YN = Path(r"C:\dsh workspace\yn-toolkit")
+YN = Path(r"C:\Users\12198\Desktop\a7r3-toolkit")
 
 # APK code first: the phone bundles exactly these modules.
 for p in (YN / "tools" / "vendor", YN / "tools",
