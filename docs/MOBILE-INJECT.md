@@ -69,3 +69,15 @@
 - 手机端 fork 整体按上游 **GPL-3.0** 分发，与桌面的 MIT 代码分开计数；
 - `prebuilt/r3a/lut/*.bin` 为 GPL-3.0 素材，原样分发、不加额外限制；
 - 非官方修改，不提供担保，**仅面向个人自用**。
+## 六、桌面发新版后，手机端怎么跟进
+
+在手机仓库（fork）里两条命令：
+
+`powershell
+python android/A7R3Probe/sync_r3a.py                      # 同步 dist/prebuilt/lut 到 prebuilt/r3a
+python android/A7R3Probe/release_a7r3a.py --version 1.4.1 --publish   # 提版本 + 构建 + 发 release
+`
+
+sync_r3a.py --dry 可以先看差异；elease_a7r3a.py 会自动把 versionCode +1、
+改 APK 里显示的版本号、构建 out/A7R3Probe.apk、建 release 并上传。
+详细说明见 fork 的 ndroid/A7R3Probe/README.md。
