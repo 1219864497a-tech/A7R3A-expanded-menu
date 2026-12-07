@@ -3,6 +3,7 @@
 #include "../kmod/a7r3_fl4_abi.h"
 
 #define RAM_LOOK_PATH   "/tmp_bt/a7r3_looks.bin"
+#define RAM_INDEX_PATH  "/tmp_bt/a7r3_packs.txt"
 #define RAM_DIGEST_PATH "/tmp_bt/a7r3_lut.dig"
 #define BUNDLE_HEADER   20u
 #define BUNDLE_ENTRY    2156u
@@ -543,6 +544,75 @@ static int read_tmp_bundle(unsigned *out_len)
     return (total >= BUNDLE_HEADER + 4u) ? 0 : -1;
 }
 
+static int read_file_all(const char *path, uint8_t *buf, unsigned cap, unsigned *out_len)
+{
+    int fd = a7r3_open(path, A7R3_O_RDONLY, 0);
+    unsigned total = 0u;
+
+    if (fd < 0)
+        return -1;
+    while (total < cap) {
+        long got = a7r3_read(fd, buf + total, cap - total);
+        if (got <= 0)
+            break;
+        total += (unsigned)got;
+    }
+    a7r3_close(fd);
+    *out_len = total;
+    return (total >= BUNDLE_HEADER + 4u && total < cap) ? (int)total : -1;
+}
+
+/* 手机端逐个上传包，并写一行一个文件名的索引；按索引逐包合并，
+ * 菜单的「SD 卡 LUT 包」就能显示包名（单一合并包只能显示「全部」）。 */
+static int try_load_ram_packs(unsigned *out_len, uint32_t *out_digest)
+{
+    static char idx[512];
+    static char names[A7R3_LUT_MAX_PACKS][32];
+    unsigned idx_len = 0u;
+    unsigned i = 0u, n = 0u, start = 0u;
+    int cnt;
+
+    if (read_file_all(RAM_INDEX_PATH, (uint8_t *)idx, sizeof(idx) - 1u, &idx_len) < 0)
+        return -1;
+    idx[idx_len] = '\0';
+
+    while (i <= idx_len && n < A7R3_LUT_MAX_PACKS) {
+        if (i == idx_len || idx[i] == '\n') {
+            unsigned len = i - start;
+            if (len > 0u && idx[start + len - 1u] == '\r')
+                len--;
+            if (len > 0u && len < 32u) {
+                mem_copy_u8(names[n], (void *)(idx + start), len);
+                names[n][len] = '\0';
+                n++;
+            }
+            start = i + 1u;
+        }
+        i++;
+    }
+
+    g_merge_count = 0u;
+    g_pack_num = 0;
+    for (i = 0u; i < n; i++) {
+        char path[80];
+        unsigned k = 0u, len = 0u, j = 0u;
+        const char *p = "/tmp_bt/";
+
+        while (*p && k < sizeof(path) - 1u)
+            path[k++] = *p++;
+        while (names[i][j] && k < sizeof(path) - 1u)
+            path[k++] = names[i][j++];
+        path[k] = '\0';
+        if (read_file_all(path, g_file_buf, BUNDLE_MAX, &len) < 0)
+            continue;
+        (void)merge_file(g_file_buf, len, names[i]);
+    }
+    cnt = finalize_merged(out_len, out_digest);
+    a7r3_log_hex("SDK_LUT_RAMPACK=",
+                 ((unsigned long)n << 16) | (unsigned long)(unsigned)g_pack_num);
+    return cnt;
+}
+
 static int acquire_drive(char drive, void **out_drv, int *out_mutex, uint8_t *out_fs_type)
 {
     char root_path[8];
@@ -731,7 +801,9 @@ static int try_load_bundle_internal(int prefer_sd)
 
     /* A7R3A: scan without the kmod so the list is usable. */
 
-    if (!prefer_sd && read_tmp_bundle(&len) == 0) {
+    if (!prefer_sd && try_load_ram_packs(&len, &new_digest) > 0) {
+        found = 1;
+    } else if (!prefer_sd && read_tmp_bundle(&len) == 0) {
         if (parse_and_validate_bundle(g_bundle_buf, len, &new_cnt, &new_digest, tmp_names) == 0) {
             g_merge_count = (unsigned)new_cnt;
             for (i = 0u; i <= (unsigned)new_cnt; i++)
@@ -770,7 +842,9 @@ static int try_load_bundle_internal(int prefer_sd)
         }
     }
 
-    if (!found && prefer_sd && read_tmp_bundle(&len) == 0) {
+    if (!found && prefer_sd && try_load_ram_packs(&len, &new_digest) > 0) {
+        found = 1;
+    } else if (!found && prefer_sd && read_tmp_bundle(&len) == 0) {
         if (parse_and_validate_bundle(g_bundle_buf, len, &new_cnt, &new_digest, tmp_names) == 0) {
             g_merge_count = (unsigned)new_cnt;
             for (i = 0u; i <= (unsigned)new_cnt; i++)
