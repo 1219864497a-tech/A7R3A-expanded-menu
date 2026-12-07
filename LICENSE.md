@@ -35,6 +35,7 @@ Component inventory
 | `.toolchain/` bundled Python dependencies | Their own licenses, kept in each `*.dist-info/licenses/` directory: pyusb (BSD), pycryptodome (BSD-2-Clause AND Unlicense AND MIT), cffi (MIT-0), cryptography (Apache-2.0 OR BSD-3-Clause), keystone-engine, libusb-package (Apache-2.0, bundling LGPL-2.1 libusb binaries). |
 | Firmware images / dumps used for offset research | Not distributed with this project. |
 | `sysroot/*.so` (camera-firmware glibc copies) | **Not distributed.** They were removed from the tree and the git history; `sysroot/README.md` explains how to extract them from your own dump for rebuilding. |
+| `docs/MOBILE-INJECT.md` + phone fork of YN-error/a7r3-toolkit | **GPL-3.0** (upstream license). Only the doc lives here; the fork and its binaries come from that repository's GPL-3.0 tree. |
 
 Suggested reading (no code or assets from these projects are included)
 ----------------------------------------------------------------------

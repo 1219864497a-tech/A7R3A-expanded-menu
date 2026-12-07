@@ -1,0 +1,71 @@
+# 手机注入（A7R3A，无电脑方案）
+
+相机没电脑在边上时，可以用安卓手机 + OTG 线完成同样的纯内存注入。两条路都基于
+[YN-error/a7r3-toolkit](https://github.com/YN-error/a7r3-toolkit)，本项目只补 A7R3A 的
+机型档与随包资产。
+
+| 方式 | 形态 | 适用 |
+|---|---|---|
+| **单 APK**（推荐） | `A7R3Probe`，内置 CPython 运行时，不装 Termux | 普通用户 |
+| Termux 脚本 | `mobile/termux/*.py`，`inject --with-lut --model A7R3A` | 想改脚本/看日志 |
+
+- 单 APK 下载：<https://github.com/1219864497a-tech/a7r3-toolkit/releases>
+- 源码分支：`feat/a7r3a`（上游 PR：<https://github.com/YN-error/a7r3-toolkit/pull/1>）
+
+---
+
+## 一、机型参数（实测）
+
+| 项 | ILCE-7RM3 | **ILCE-7RM3A** |
+|---|---|---|
+| 大容量存储 PID | `0x0BFF` | **`0x0D99`** |
+| 服务模式 PID | `0x0336` | `0x0336` |
+| libdl `dlopen` / `dlerror` | `0xBC9` / `0xE05` | **`0xBB1` / `0xDED`** |
+| libc `svc` | `0x24F78` | `0x24F78` |
+| 随包菜单 SO | `demo_native_tab7_ram.so` | **`addon_lut.so`（本项目 V1.32 构建）** |
+| 随包内核模块 | `a7r3_fl4.ko` | **`a7r3_fl4_r3a.ko`** |
+| RAM 里 LUT 上限 | 18 | **64**（随包 6 包 60 look） |
+
+> **A7R3A 必须手选机型**：机身的 USB 型号串不区分 R3A，自动识别会落到 A7R3 档，
+> 于是装上 A7R3 的内核模块，`insmod` 直接 `patch or rollback failed: -22`。
+> APK 里在注入页选「A7R3A」；Termux 用 `--model A7R3A`。
+
+## 二、APK 用法
+
+1. 安装 `A7R3Probe-v1.4.0.apk`（debug 签名，覆盖安装即可，不用卸载旧版）；
+2. 相机 `MENU → 设置 → USB连接 → 大容量存储`，OTG 接到手机；
+3. 注入页「机型」选 **A7R3A**，按需勾选「启用 LUT」；
+4. 点「一键注入」，**两次授权弹窗都点允许**（MSC 一次、切换后的 `0336` 一次）；
+5. 看到 `DEPLOY_RC 0` 后拔线，相机按 MENU → 第 7 大类。
+
+## 三、LUT 在手机上怎么落地
+
+手机在服务模式下拿不到块设备，写不了卡的 FAT，所以分两步：
+
+1. **必成**：6 个包合并成一个 `ZVLOOK01` bundle，上传 `/tmp_bt/a7r3_looks.bin`
+   （相机侧菜单模块安装时优先读它，本次开机立即生效，不依赖卡）；
+2. **尽力**：用相机 shell 找**带 `DCIM` 的挂载点**，`cp` 进 `<卡>/LUT/`。
+   机身把 `/etc /setting /cert /lens /system /log` 也挂成 vfat，所以不能按 fstype
+   盲拷——早期版本把 LUT 拷进了这些系统分区，已修。
+
+卡里那份是给**重启后**用的（`/tmp_bt` 是 tmpfs）。没拷进卡也不影响当次使用。
+
+## 四、已知限制
+
+- 切换服务模式后**必须再授权一次**（Android 机制）；超时会失败，APP 已自动重试 3 次；
+- 勾选 LUT 会 `insmod` 内核模块，**进程内无法卸载**，恢复原厂要拔电池；
+- 手机方案依赖机型允许 `detachKernelDriver`（部分 ROM 会 `BUSY`，只能换机或 root）；
+- 与桌面一样**每次开机都要重新注入**，不写 Flash。
+
+## 五、来源与许可
+
+| 上游 | 用途 | 许可 |
+|---|---|---|
+| [YN-error/a7r3-toolkit](https://github.com/YN-error/a7r3-toolkit) | 单 APK 框架（CPython 运行时、UsbBridge、Termux 脚本、pmca 驱动） | **GPL-3.0** |
+| 本项目 `A7R3A-expanded-menu` | A7R3A 的菜单 `.so`、FL4 内核模块、站点探针 | 代码 MIT |
+| [dino2048/ZV-E10-Custom-LUT](https://github.com/dino2048/ZV-E10-Custom-LUT) | LUT 素材（经 YN-error `prebuilt/lut/` 移植到 R3 系列） | **GPL-3.0** |
+| [Kevin2651486613/a7r3-ram-extension-menu](https://github.com/Kevin2651486613/a7r3-ram-extension-menu) | 菜单与注入链的原始实现 | 见其仓库 |
+
+- 手机端 fork 整体按上游 **GPL-3.0** 分发，与桌面的 MIT 代码分开计数；
+- `prebuilt/r3a/lut/*.bin` 为 GPL-3.0 素材，原样分发、不加额外限制；
+- 非官方修改，不提供担保，**仅面向个人自用**。

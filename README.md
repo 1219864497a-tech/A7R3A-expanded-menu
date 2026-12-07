@@ -182,6 +182,23 @@ SD 卡位置与文件格式（20 字节头 + 每条 2156 字节 + CRC32）、刷
 
 ---
 
+## 三·五、手机注入（没有电脑时，可选）
+
+用安卓手机 + OTG 线也能完成同样的纯内存注入，基于
+[YN-error/a7r3-toolkit](https://github.com/YN-error/a7r3-toolkit)（GPL-3.0）改出 A7R3A 机型档：
+
+| 方式 | 说明 |
+|---|---|
+| **单 APK**（推荐） | `A7R3Probe`，内置 Python 运行时，不装 Termux；注入页把「机型」选 **A7R3A** |
+| Termux 脚本 | `inject --with-lut --model A7R3A` |
+
+- 下载：<https://github.com/1219864497a-tech/a7r3-toolkit/releases>
+- A7R3A 的 USB：大容量存储 `0x0D99`、服务模式 `0x0336`；libdl 偏移 `0xBB1/0xDED`
+- LUT 会合并成单一 bundle 走 `/tmp_bt/a7r3_looks.bin`，并尝试复制到卡里带 `DCIM` 的卷的 `LUT/`
+
+> **A7R3A 必须手选机型**：机身 USB 型号串不区分 R3A，自动识别会装错内核模块（`-22`）。
+> 细节见 [docs/MOBILE-INJECT.md](docs/MOBILE-INJECT.md)。
+
 ## 四、注入环境要求
 
 | 依赖 | 要求 | 缺了会怎样 |
@@ -276,6 +293,7 @@ A7R3A-拓展菜单-V1.00/
 │   ├─ LUT-VERIFICATION.md      四条管线实机认证记录（三次 STAT 快照 + 逐管线判定）
 │   ├─ LUT-PACKS.md             随包 LUT 包的来源、许可、正确性状态与多包机制
 │   ├─ DEBUG-LOGS.md             2026-12-07 实机日志摘录（多包合并 / 60 look / 滚动修复）
+│   ├─ MOBILE-INJECT.md          手机注入（单 APK / Termux）：机型参数、LUT 落点、来源
 │   ├─ ISSUE-1-LUT-GAMMA-SITE.md  issue #1：社区给的 b.w 照片 gamma 站点核对与回复
 │   ├─ LUT-PROGRESS.md          LUT 早期进度（历史，结论已被 FL4-R3A.md 取代）
 │   ├─ MASK-ANALYSIS.md         画幅遮罩：结论与卡点

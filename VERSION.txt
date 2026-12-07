@@ -6,6 +6,13 @@ A7R3A 拓展菜单
 日期：2026-12-07（V1.32）
 作者：A7R3A port（基于 Kevin2651486613/a7r3-ram-extension-menu，MIT）
 
+V1.32 文档增补（2026-12-07）
+  - 新增手机注入方案：单 APK（A7R3Probe v1.4.0，基于 YN-error/a7r3-toolkit，GPL-3.0）
+    与 Termux 脚本两条路，A7R3A 机型档已实机通过
+  - 实测事实：MSC PID 0x0D99、服务模式 0x0336、libdl 0xBB1/0xDED、60 look；
+    A7R3A 需手选机型（USB 型号串不区分 R3A）
+  - 文档见 docs/MOBILE-INJECT.md
+
 V1.32 变更（2026-12-07）
   - 修二级菜单下滑在列表末尾回绕：以前盲发 6 次 DOWN，最后不足 6 条时多按的
     那几下会把高亮跳回第一条，导致末尾几条选不到。现在先读列表条数（popup_get_cnt），
