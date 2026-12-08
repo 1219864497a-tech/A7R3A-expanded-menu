@@ -47,6 +47,7 @@
 | VU2_MLT_CAT_SLOT | vu2 | vslot | `0x008BCB84` | `0x008BCCCC` | `0x008BCCCC` | **STRUCT_OK** | slot=0x008bcccc -> 0x0056e783; relative-reloc=True; in-rx=True; vtable-run=15 |
 | VU2_VIEW_SETTING_D1_SLOT | vu2 | vslot | `0x008638B0` | `0x008639F8` | `0x008639F8` | **STRUCT_OK** | slot=0x008639f8 -> 0x00207585; relative-reloc=True; in-rx=True; vtable-run=4 |
 | VU2_VIEW_SETTING_D0_SLOT | vu2 | vslot | `0x008638B4` | `0x008639FC` | `0x008639FC` | **STRUCT_OK** | slot=0x008639fc -> 0x002075f1; relative-reloc=True; in-rx=True; vtable-run=4 |
+| VU2_VIEW_SETTING_EV_SLOT | vu2 | vslot | `0x0086397C` | `0x00863ABC` | `0x00863ABC` | **STRUCT_OK** | slot=0x00863abc -> 0x00216055; relative-reloc=True; in-rx=True; vtable-run=14 |
 | VU2_CAT_UPD_SLOT | vu2 | vslot | `0x008BF234` | `0x008BF37C` | `0x008BF37C` | **STRUCT_OK** | slot=0x008bf37c -> 0x0057ddf9; relative-reloc=True; in-rx=True; vtable-run=14 |
 | VU2_CAT_NAV_SLOT | vu2 | vslot | `0x008BF238` | `0x008BF380` | `0x008BF380` | **STRUCT_OK** | slot=0x008bf380 -> 0x0057d6fd; relative-reloc=True; in-rx=True; vtable-run=14 |
 | VU2_GRP_UPD_SLOT | vu2 | vslot | `0x008B438C` | `0x008B44D4` | `0x008B44D4` | **STRUCT_OK** | slot=0x008b44d4 -> 0x0053884d; relative-reloc=True; in-rx=True; vtable-run=14 |
@@ -79,20 +80,23 @@
 | VU2_VSPB_SLOT_ACT | vu2 | const | `0x00861A68` | `0x00861A68` | `0x00861BB0` | **STRUCT_OK** | vslot; target 0x001F7F69 (R3 0x001F7EF9 +0x70) |
 | VU2_VSPB_EV_REAL | vu2 | const | `0x001F5FED` | `0x001F5FED` | `0x001F605D` | **STRUCT_OK** | from slot 0x00861BA4 |
 | VU2_VSPB_ACT_REAL | vu2 | const | `0x001F7EF9` | `0x001F7EF9` | `0x001F7F69` | **STRUCT_OK** | from slot 0x00861BB0 |
+| LIBOBJ_WS_GET_INST | libObj.so | func | `0x005CC8B9` | `0x005CC939` | `0x005CC939` | **PASS** | dynsym _ZN2ux6wgtsys12WidgetSystem15sys_getInstanceEv (thumb bit set) |
+| LIBOBJ_SET_KEY_REPEAT | libObj.so | func | `0x003C0E01` | `0x003C0E81` | `0x003C0E81` | **PASS** | dynsym _ZN12InputService12SetKeyRepeatEibii (thumb bit set) |
+| LIBOBJ_ANIM_START | libObj.so | func | `0x003D6081` | `0x003D6101` | `0x003D6101` | **PASS** | dynsym _ZN16WidgetCmnAnimate12startAnimateEb (thumb bit set) |
+| LIBOBJ_ANIM_INIT | libObj.so | func | `0x003D63B3` | `0x003D6433` | `0x003D6433` | **PASS** | dynsym _ZN16WidgetCmnAnimate11initAnimateEbjj (thumb bit set) |
+| LIBOBJ_FLEX_REQ_ANIM | libObj.so | func | `0x004085F9` | `0x00408679` | `0x00408679` | **PASS** | dynsym _ZN16GEN_FlexItemMove16requestAnimationENS_13StandardPointEffff (thumb bit set) |
+| LIBOBJ_GRID_SCROLL_DIR | libObj.so | func | `0x003D6AE7` | `0x003D6B67` | `0x003D6B67` | **PASS** | dynsym _ZN12GEN_GridList11reqScrollToE17WGT_MoveDirection14WGT_ScrollModejbf (thumb bit set) |
+| LIBOBJ_GRID_SET_AREA | libObj.so | func | `0x003D756D` | `0x003D75ED` | `0x003D75ED` | **PASS** | dynsym _ZN12GEN_GridList16setScrollAreaPosEifb (thumb bit set) |
+| LIBOBJ_GRID_SCROLL_IIB | libObj.so | func | `0x003D8DCB` | `0x003D8E4B` | `0x003D8E4B` | **PASS** | dynsym _ZN12GEN_GridList11reqScrollToEiib (thumb bit set) |
+| VU2_GOT_SET_KEY_REPEAT | vu2 | got | `0x008CB014` | `0x008CB164` | `0x008CB164` | **PASS** | JUMP_SLOT sym=_ZN12InputService12SetKeyRepeatEibii |
+| VU2_GOT_ANIM_START | vu2 | got | `0x008CB654` | `0x008CB7A4` | `0x008CB7A4` | **PASS** | JUMP_SLOT sym=_ZN16WidgetCmnAnimate12startAnimateEb |
+| VU2_GOT_ANIM_INIT | vu2 | got | `0x008CBAE8` | `0x008CBC38` | `0x008CBC38` | **PASS** | JUMP_SLOT sym=_ZN16WidgetCmnAnimate11initAnimateEbjj |
+| VU2_GOT_FLEX_REQ_ANIM | vu2 | got | `0x008CCF14` | `0x008CD064` | `0x008CD064` | **PASS** | JUMP_SLOT sym=_ZN16GEN_FlexItemMove16requestAnimationENS_13StandardPointEffff |
+| VU2_GOT_GRID_SCROLL_DIR | vu2 | got | `0x008CCB28` | `0x008CCC78` | `0x008CCC78` | **PASS** | JUMP_SLOT sym=_ZN12GEN_GridList11reqScrollToE17WGT_MoveDirection14WGT_ScrollModejbf |
+| VU2_GOT_GRID_SET_AREA | vu2 | got | `0x008CBA2C` | `0x008CBB7C` | `0x008CBB7C` | **PASS** | JUMP_SLOT sym=_ZN12GEN_GridList16setScrollAreaPosEifb |
+| VU2_GOT_GRID_SCROLL_IIB | vu2 | got | `0x008CC2C4` | `0x008CC414` | `0x008CC414` | **PASS** | JUMP_SLOT sym=_ZN12GEN_GridList11reqScrollToEiib |
+| LIBOBJ_GOT_ANIM_INIT | libObj.so | got | `0x0121AFF8` | `0x0121B110` | `0x0121B110` | **PASS** | JUMP_SLOT sym=_ZN16WidgetCmnAnimate11initAnimateEbjj |
+| LIBOBJ_GOT_GRID_SET_AREA | libObj.so | got | `0x0121AF24` | `0x0121B03C` | `0x0121B03C` | **PASS** | JUMP_SLOT sym=_ZN12GEN_GridList16setScrollAreaPosEifb |
+| LIBOBJ_PLT0_OFF | libObj.so | const | `0x000FC3DC` | `0x000FC3DC` | `0x000FC450` | **STRUCT_OK** | libObj .plt[0]; every unresolved JUMP_SLOT holds this value |
+| VU2_PLT0_OFF | vu2 | const | `0x00152C38` | `0x00152C38` | `0x00152C84` | **STRUCT_OK** | vu2 .plt[0]; same value as VU2_POPUP_OPEN_PLT0 |
 | VU2_PAS_GRID_SET_SIZE | vu2 | const | `0x00544C85` | `0x00544C85` | `0x005447DC` | **STRUCT_OK** | stores w/h to +0x1c8/+0x1cc then clamps; sits in PAS_Grid TU next to cast 0x544739 |
-| VU2_VIEW_SETTING_EV_SLOT | vu2 | const | `0x0086397C` | `0x00863ABC` | `0x00863AC4` | **STRUCT_OK** | R3 vtable +0xEC; R3A target 0x210BA1 = R3 onEvent 0x210B31 +0x70 |
-| VU2_VIEW_SETTING_EV_REAL | vu2 | const | `0x00210B31` | `0x00216055` | `0x00210BA1` | **STRUCT_OK** | onEvent of the slot at +0xEC; R3 0x210B31 +0x70 (vu2 family delta) |
-| LIBOBJ_SYSSND_STOP_SLOT | obj | const | `0x011E0BA0` | `0x011E0BA0` | `0x011E0CB8` | **STRUCT_OK** | vtable slot +0x20/+0x24 run; R3 slot has NO relocation on R3A |
-| LIBOBJ_SYSSND_STOP_REAL | obj | const | `0x0029283D` | `0x0029283D` | `0x002928BD` | **STRUCT_OK** | onStopping, +0x80 |
-| LIBOBJ_SYSSND_RESUME_SLOT | obj | const | `0x011E0BC0` | `0x011E0BC0` | `0x011E0CD8` | **STRUCT_OK** | STOP_SLOT + 0x20 |
-| LIBOBJ_SYSSND_RESUME_REAL | obj | const | `0x00292721` | `0x00292721` | `0x002927A1` | **STRUCT_OK** | onResuming, +0x80 |
-| LIBOBJ_SYSSND_SUSPEND_SLOT | obj | const | `0x011E0BC4` | `0x011E0BC4` | `0x011E0CDC` | **STRUCT_OK** | STOP_SLOT + 0x24 |
-| LIBOBJ_SYSSND_SUSPEND_REAL | obj | const | `0x00292571` | `0x00292571` | `0x002925F1` | **STRUCT_OK** | onSuspending, +0x80 |
-| VU2_GRID_VT_DTOR1 | vu2 | const | `0x0089BA30` | `0x0089BA30` | `0x0089BB78` | **STRUCT_OK** | R3 slot has no relocation on R3A; run found at +0x148 |
-| VU2_GRID_VT_DTOR0 | vu2 | const | `0x0089BA34` | `0x0089BA34` | `0x0089BB7C` | **STRUCT_OK** | DTOR1 + 4 |
-| VU2_GRID_VT_UPDATE | vu2 | const | `0x0089BB70` | `0x0089BB70` | `0x0089BCB8` | **STRUCT_OK** | DTOR1 + 0x140 -> 0x0052DC69 |
-| VU2_GRID_DTOR1_REAL | vu2 | const | `0x0048C3D1` | `0x0048C3D1` | `0x0048C501` | **STRUCT_OK** | +0x130 |
-| VU2_GRID_DTOR0_REAL | vu2 | const | `0x0048C41D` | `0x0048C41D` | `0x0048C54D` | **STRUCT_OK** | +0x130, 0x4C after DTOR1 |
-| VU2_GRID_UPDATE_REAL | vu2 | const | `0x0052DB39` | `0x0052DB39` | `0x0052DC69` | **STRUCT_OK** | +0x130 |
-| VU2_GRID_UPDATE_IMPL | vu2 | const | `0x0052D8C1` | `0x0052D8C1` | `0x0052D9F1` | **STRUCT_OK** | +0x130, same TU as UPDATE |
-| VU2_GRID_HAS_DIRTY | vu2 | const | `0x0052DAE1` | `0x0052DAE1` | `0x0052DC11` | **STRUCT_OK** | +0x130, same TU as UPDATE |

@@ -156,3 +156,21 @@ vermagic `3.0.27_nl-rt106+ SMP preempt mod_unload ARMv7 `，`__this_module` 0x13
 
 源码现在随仓库：`kmod/fl4/`（`build.cmd` 可复现同一个 .ko）；用户态改动在
 `local/modules/`，构建时覆盖 `build/src`。
+
+## 9. 构建一致性（V1.40）
+
+这一版把"两份 ABI 头"合一，原因是 `CATALOG RESET (0x103)` 只在 `kmod/fl4/fl4_abi.h`
+里，而用户态 `local/modules/a7r3_lut.c` 原来包含的是 `vendor/upstream-src/kmod/a7r3_fl4_abi.h`
+（旧 A7R3 版，`MAX_DYN_LOOKS 24`、无 CATALOG RESET）。干净构建会直接报
+`use of undeclared identifier 'A7R3_LUT_CATALOG_RESET'`。
+
+现在 `build.ps1` 在 rebase 之后把 `kmod\fl4\fl4_abi.h` 覆盖到 `build\src\kmod\a7r3_fl4_abi.h`，
+两侧（`.ko` 与 `.so`）编译同一份定义：
+
+- `kmod\fl4\fl4_abi.h` 是唯一源：内核 `kmod\fl4\fl4.c` 直接包含它；
+- 用户态经 `build\src\kmod\a7r3_fl4_abi.h` 得到同一份；
+- 结构体布局仍有 `_Static_assert` 兜底（slot 偏移、adjust 6 字节）。
+
+同一轮补了 `local/a7r3a_stubs.c` 里缺的 LUT 弱桩（`pack_count` / `pack_name` /
+`get_pack` / `set_pack` 以及新高光/阴影接口），修好 `-Release` 构建的强未定义
+（`addon_release.so` 从"链接失败"回到 0 强未定义）。

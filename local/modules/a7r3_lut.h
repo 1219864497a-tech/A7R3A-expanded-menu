@@ -30,11 +30,20 @@ void a7r3_lut_select(int idx);
 int  a7r3_lut_get_strength(void);   /* 0..9 -> 10%..100% */
 void a7r3_lut_set_strength(int idx);
 
-int  a7r3_lut_get_contrast(void);   /* 0..6 -> -6,-4,-2,0,+2,+4,+6 */
+int  a7r3_lut_get_contrast(void);   /* 0..12 -> -6..+6 */
 void a7r3_lut_set_contrast(int idx);
 
-int  a7r3_lut_get_sat(void);        /* 0..6 -> -6,-4,-2,0,+2,+4,+6 */
+int  a7r3_lut_get_sat(void);        /* 0..12 -> -6..+6 */
 void a7r3_lut_set_sat(int idx);
+
+int  a7r3_lut_get_highlights(void); /* 0..12 -> -6..+6 */
+void a7r3_lut_set_highlights(int idx);
+
+int  a7r3_lut_get_shadows(void);    /* 0..12 -> -6..+6 */
+void a7r3_lut_set_shadows(int idx);
+
+/* 1 when the selected/merged look is monochrome (saturation is forced to 0). */
+int  a7r3_lut_is_mono(int idx);
 
 int  a7r3_lut_get_fade(void);       /* 0..9 -> 0..9 */
 void a7r3_lut_set_fade(int idx);

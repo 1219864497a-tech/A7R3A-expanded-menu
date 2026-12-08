@@ -14,6 +14,7 @@ Outputs: offsets_r3a.json, a7r3a_offsets.h, verify_matrix.md
 from __future__ import annotations
 
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -21,7 +22,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from rebase import Lib  # noqa: E402
 
-LIB_DIR = Path(__file__).resolve().parent.parent / "r3a" / "lib"
+# The firmware-derived libraries are not shipped with the repo.  Point
+# A7R3A_LIB_DIR at an extracted rootfs (…/lib) when working outside the
+# machine that produced r3a/lib.
+LIB_DIR = Path(os.environ.get("A7R3A_LIB_DIR")
+               or (Path(__file__).resolve().parent.parent / "r3a" / "lib"))
 LIBS = {
     "libObj.so": "libObj.so",
     "vu2": "viewUnified2.so",
@@ -226,6 +231,65 @@ SPEC = [
          r3=0x001F5FED, port=0x001F5FED, note="from slot 0x00861BA4"),
     dict(k="VU2_VSPB_ACT_REAL", lib="vu2", kind="const", value=0x001F7F69,
          r3=0x001F7EF9, port=0x001F7EF9, note="from slot 0x00861BB0"),
+
+    # ---- V1.40: UI 60 fps (a7r3_perf_fix) --------------------------------
+    dict(k="LIBOBJ_WS_GET_INST", lib="libObj.so", kind="func",
+         sym="_ZN2ux6wgtsys12WidgetSystem15sys_getInstanceEv",
+         r3=0x005CC8B9, port=0x005CC939),
+    dict(k="LIBOBJ_SET_KEY_REPEAT", lib="libObj.so", kind="func",
+         sym="_ZN12InputService12SetKeyRepeatEibii",
+         r3=0x003C0E01, port=0x003C0E81),
+    dict(k="LIBOBJ_ANIM_START", lib="libObj.so", kind="func",
+         sym="_ZN16WidgetCmnAnimate12startAnimateEb",
+         r3=0x003D6081, port=0x003D6101),
+    dict(k="LIBOBJ_ANIM_INIT", lib="libObj.so", kind="func",
+         sym="_ZN16WidgetCmnAnimate11initAnimateEbjj",
+         r3=0x003D63B3, port=0x003D6433),
+    dict(k="LIBOBJ_FLEX_REQ_ANIM", lib="libObj.so", kind="func",
+         sym="_ZN16GEN_FlexItemMove16requestAnimationENS_13StandardPointEffff",
+         r3=0x004085F9, port=0x00408679),
+    dict(k="LIBOBJ_GRID_SCROLL_DIR", lib="libObj.so", kind="func",
+         sym="_ZN12GEN_GridList11reqScrollToE17WGT_MoveDirection14WGT_ScrollModejbf",
+         r3=0x003D6AE7, port=0x003D6B67),
+    dict(k="LIBOBJ_GRID_SET_AREA", lib="libObj.so", kind="func",
+         sym="_ZN12GEN_GridList16setScrollAreaPosEifb",
+         r3=0x003D756D, port=0x003D75ED),
+    dict(k="LIBOBJ_GRID_SCROLL_IIB", lib="libObj.so", kind="func",
+         sym="_ZN12GEN_GridList11reqScrollToEiib",
+         r3=0x003D8DCB, port=0x003D8E4B),
+    dict(k="VU2_GOT_SET_KEY_REPEAT", lib="vu2", kind="got",
+         sym="_ZN12InputService12SetKeyRepeatEibii",
+         r3=0x008CB014, port=0x008CB164),
+    dict(k="VU2_GOT_ANIM_START", lib="vu2", kind="got",
+         sym="_ZN16WidgetCmnAnimate12startAnimateEb",
+         r3=0x008CB654, port=0x008CB7A4),
+    dict(k="VU2_GOT_ANIM_INIT", lib="vu2", kind="got",
+         sym="_ZN16WidgetCmnAnimate11initAnimateEbjj",
+         r3=0x008CBAE8, port=0x008CBC38),
+    dict(k="VU2_GOT_FLEX_REQ_ANIM", lib="vu2", kind="got",
+         sym="_ZN16GEN_FlexItemMove16requestAnimationENS_13StandardPointEffff",
+         r3=0x008CCF14, port=0x008CD064),
+    dict(k="VU2_GOT_GRID_SCROLL_DIR", lib="vu2", kind="got",
+         sym="_ZN12GEN_GridList11reqScrollToE17WGT_MoveDirection14WGT_ScrollModejbf",
+         r3=0x008CCB28, port=0x008CCC78),
+    dict(k="VU2_GOT_GRID_SET_AREA", lib="vu2", kind="got",
+         sym="_ZN12GEN_GridList16setScrollAreaPosEifb",
+         r3=0x008CBA2C, port=0x008CBB7C),
+    dict(k="VU2_GOT_GRID_SCROLL_IIB", lib="vu2", kind="got",
+         sym="_ZN12GEN_GridList11reqScrollToEiib",
+         r3=0x008CC2C4, port=0x008CC414),
+    dict(k="LIBOBJ_GOT_ANIM_INIT", lib="libObj.so", kind="got",
+         sym="_ZN16WidgetCmnAnimate11initAnimateEbjj",
+         r3=0x0121AFF8, port=0x0121B110),
+    dict(k="LIBOBJ_GOT_GRID_SET_AREA", lib="libObj.so", kind="got",
+         sym="_ZN12GEN_GridList16setScrollAreaPosEifb",
+         r3=0x0121AF24, port=0x0121B03C),
+    dict(k="LIBOBJ_PLT0_OFF", lib="libObj.so", kind="const", value=0x000FC450,
+         r3=0x000FC3DC, port=0x000FC3DC,
+         note="libObj .plt[0]; every unresolved JUMP_SLOT holds this value"),
+    dict(k="VU2_PLT0_OFF", lib="vu2", kind="const", value=0x00152C84,
+         r3=0x00152C38, port=0x00152C38,
+         note="vu2 .plt[0]; same value as VU2_POPUP_OPEN_PLT0"),
 
     # ---- frame mask: PAS_Grid::setSize (semantic match, see DEVICE-TEST-PLAN) --
     dict(k="VU2_PAS_GRID_SET_SIZE", lib="vu2", kind="const", value=0x005447DC,

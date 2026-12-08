@@ -72,7 +72,7 @@ def main() -> int:
 
     if a.audit:
         known = set(TABLE) | set(ALIASES) | set(EXTRA_REJECT)
-        skip = ("F32_", "MASK", "ID_", "_ID", "SIZE", "COUNT", "LEN", "MAGIC")
+        skip = ("F32_", "MASK", "ID_", "_ID", "SIZE", "COUNT", "LEN", "MAGIC", "SANITY")
         unknown = {}
         for f in sorted(list(Path(a.src).rglob("*.c")) + list(Path(a.src).rglob("*.h"))):
             for ln, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):

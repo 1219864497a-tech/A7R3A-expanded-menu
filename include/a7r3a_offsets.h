@@ -42,6 +42,17 @@
 #define OBJ_LINES_DRAW                 0x0040921Du  /* was 0x0040919D - wrong */
 #define OBJ_LINES_SET_NUM              0x004093A5u  /* was 0x00409325 - wrong */
 #define OBJ_SPRITE_SET_COLOR           0x005E1BE5u  /* was 0x005E1B65 - wrong */
+#define LIBOBJ_WS_GET_INST             0x005CC939u
+#define LIBOBJ_SET_KEY_REPEAT          0x003C0E81u
+#define LIBOBJ_ANIM_START              0x003D6101u
+#define LIBOBJ_ANIM_INIT               0x003D6433u
+#define LIBOBJ_FLEX_REQ_ANIM           0x00408679u
+#define LIBOBJ_GRID_SCROLL_DIR         0x003D6B67u
+#define LIBOBJ_GRID_SET_AREA           0x003D75EDu
+#define LIBOBJ_GRID_SCROLL_IIB         0x003D8E4Bu
+#define LIBOBJ_GOT_ANIM_INIT           0x0121B110u
+#define LIBOBJ_GOT_GRID_SET_AREA       0x0121B03Cu
+#define LIBOBJ_PLT0_OFF                0x000FC450u
 
 /* ===== viewUnified2.so  -> /lib/viewUnified2.so  (n15) ===== */
 
@@ -53,6 +64,7 @@
 #define VU2_MLT_CAT_SLOT               0x008BCCCCu
 #define VU2_VIEW_SETTING_D1_SLOT       0x008639F8u
 #define VU2_VIEW_SETTING_D0_SLOT       0x008639FCu
+#define VU2_VIEW_SETTING_EV_SLOT       0x00863ABCu
 #define VU2_CAT_UPD_SLOT               0x008BF37Cu
 #define VU2_CAT_NAV_SLOT               0x008BF380u
 #define VU2_GRP_UPD_SLOT               0x008B44D4u
@@ -71,17 +83,15 @@
 #define VU2_VSPB_SLOT_ACT              0x00861BB0u
 #define VU2_VSPB_EV_REAL               0x001F605Du
 #define VU2_VSPB_ACT_REAL              0x001F7F69u
+#define VU2_GOT_SET_KEY_REPEAT         0x008CB164u
+#define VU2_GOT_ANIM_START             0x008CB7A4u
+#define VU2_GOT_ANIM_INIT              0x008CBC38u
+#define VU2_GOT_FLEX_REQ_ANIM          0x008CD064u
+#define VU2_GOT_GRID_SCROLL_DIR        0x008CCC78u
+#define VU2_GOT_GRID_SET_AREA          0x008CBB7Cu
+#define VU2_GOT_GRID_SCROLL_IIB        0x008CC414u
+#define VU2_PLT0_OFF                   0x00152C84u
 #define VU2_PAS_GRID_SET_SIZE          0x005447DCu
-#define VU2_VIEW_SETTING_EV_SLOT       0x00863AC4u
-#define VU2_VIEW_SETTING_EV_REAL       0x00210BA1u
-#define VU2_GRID_VT_DTOR1              0x0089BB78u
-#define VU2_GRID_VT_DTOR0              0x0089BB7Cu
-#define VU2_GRID_VT_UPDATE             0x0089BCB8u
-#define VU2_GRID_DTOR1_REAL            0x0048C501u
-#define VU2_GRID_DTOR0_REAL            0x0048C54Du
-#define VU2_GRID_UPDATE_REAL           0x0052DC69u
-#define VU2_GRID_UPDATE_IMPL           0x0052D9F1u
-#define VU2_GRID_HAS_DIRTY             0x0052DC11u
 
 /* ===== libmpr.so        -> /lib/libmpr.so        (n15) ===== */
 
@@ -117,14 +127,5 @@
 #define MC_TNTFS_FOPEN                 0x0001AA89u
 #define MC_TNTFS_FCLOSE                0x0001ABB1u
 #define MC_TNTFS_FREAD                 0x0001AC6Du
-
-/* ===== obj ===== */
-
-#define LIBOBJ_SYSSND_STOP_SLOT        0x011E0CB8u
-#define LIBOBJ_SYSSND_STOP_REAL        0x002928BDu
-#define LIBOBJ_SYSSND_RESUME_SLOT      0x011E0CD8u
-#define LIBOBJ_SYSSND_RESUME_REAL      0x002927A1u
-#define LIBOBJ_SYSSND_SUSPEND_SLOT     0x011E0CDCu
-#define LIBOBJ_SYSSND_SUSPEND_REAL     0x002925F1u
 
 #endif /* A7R3A_OFFSETS_H */

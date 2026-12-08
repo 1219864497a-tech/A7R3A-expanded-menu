@@ -27,6 +27,7 @@
 #include "a7r3_frame_mask.h"
 extern unsigned long a7r3_frame_mask_stat(int idx);
 #include "a7r3_lut.h"
+#include "a7r3_perf_fix.h"
 #include "a7r3_native_tab7.h"
 #include "a7r3a_offsets.h"
 
@@ -87,6 +88,9 @@ static const struct pf_row PF[] = {
     { "viewUnified2.so", "vspb_ev",    VU2_VSPB_SLOT_EV },
     { "viewUnified2.so", "vspb_act",   VU2_VSPB_SLOT_ACT },
     { "viewUnified2.so", "layout",     VU2_GET_LAYOUT_MODE_GOT },
+    /* V1.40 perf_fix: one hookable slot per library */
+    { "libObj.so", "pf_anim_init",   LIBOBJ_GOT_ANIM_INIT },
+    { "viewUnified2.so", "pf_anim",  VU2_GOT_ANIM_START },
     /* libmpr.so */
 };
 
@@ -433,6 +437,9 @@ static void *port_worker(void *arg)
         if (a7r3_native_tab7_install() != 0)
             a7r3_log_str("SDK_TAB7_INSTALL_ERR\n");
     }
+    /* V1.40 UI 60 fps: hooks only; the switch stays off until the 7th-tab item
+     * is set, so a fresh injection cannot change the UI by itself. */
+    a7r3_perf_fix_install();
 
     /* ---- newer modules, opt-in -------------------------------------- */
     new_features = a7r3_file_exists(GATE_NEW);
@@ -521,6 +528,7 @@ static void *port_worker(void *arg)
                 a7r3_pb_focus_set_enabled(0);
                 a7r3_shutter_sfx_set_enabled(0);
                 a7r3_menu_touch_set_enabled(0);
+                a7r3_perf_fix_remove();
                 if (new_features) {
                     a7r3_gesture_set_enabled(0);
                     a7r3_lut_select(0);

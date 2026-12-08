@@ -65,3 +65,15 @@ python apply_rebase.py --audit --src ..\upstream_r3a\src
 46 PASS · 23 STRUCT_OK · 8 FIX · 1 REJECT（详见 `verify_matrix.md`）。
 HEAD 底座合并结果：84 VERIFIED · 94 CARRIED · 15 TODO（带 `TODO(rebase)` 注释）。
 路线与剩余工作见 `../MIGRATION-HEAD.md`。
+
+## V1.40 补充
+
+- **库目录可覆盖**：`resolve_table.py` 的 `LIB_DIR` 现在读环境变量
+  `A7R3A_LIB_DIR`（默认仍是 `<repo>/r3a/lib`）。本机固件库在
+  `C:\dsh workspace\port\r3a\lib`，重跑前先：
+  `$env:A7R3A_LIB_DIR = 'C:\dsh workspace\port\r3a\lib'`
+- **偏移名放行表**：`merge_port.py` 的通用"非偏移"提示词会误伤
+  `LIBOBJ_SET_KEY_REPEAT` / `VU2_GOT_SET_KEY_REPEAT`（含 `KEY_`），
+  已用 `OFFSET_NAME_ALLOW` 显式放行；
+- **审计跳过**：`apply_rebase.py --audit` 的跳过词加了 `SANITY`
+  （`PF_ANIM_SANITY` 是帧数上界，不是地址）。

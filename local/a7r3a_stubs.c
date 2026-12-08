@@ -36,6 +36,15 @@ WEAK const char *a7r3_lut_get_name(int idx) { (void)idx; return (const char *)0;
 WEAK int  a7r3_lut_get_selected(void) { return 0; }
 WEAK void a7r3_lut_select(int idx) { (void)idx; }
 WEAK int  a7r3_lut_get_strength(void) { return 0; }
+WEAK int  a7r3_lut_pack_count(void) { return 1; }
+WEAK const char *a7r3_lut_pack_name(int idx) { (void)idx; return (const char *)0; }
+WEAK int  a7r3_lut_get_pack(void) { return 0; }
+WEAK void a7r3_lut_set_pack(int idx) { (void)idx; }
+WEAK int  a7r3_lut_get_highlights(void) { return 6; }
+WEAK void a7r3_lut_set_highlights(int idx) { (void)idx; }
+WEAK int  a7r3_lut_get_shadows(void) { return 6; }
+WEAK void a7r3_lut_set_shadows(int idx) { (void)idx; }
+WEAK int  a7r3_lut_is_mono(int idx) { (void)idx; return 0; }
 WEAK void a7r3_lut_set_strength(int idx) { (void)idx; }
 WEAK int  a7r3_lut_get_contrast(void) { return 0; }
 WEAK void a7r3_lut_set_contrast(int idx) { (void)idx; }
@@ -79,6 +88,14 @@ WEAK int  a7r3_shutter_sfx_rescan_sd(void) { return -1; }
 WEAK int  a7r3_shutter_sfx_rescan_sd_sync(void) { return -1; }
 WEAK int  a7r3_shutter_sfx_sd_count(void) { return 0; }
 WEAK void a7r3_shutter_sfx_reset(void) {}
+
+/* ---- UI 60 fps (V1.40) ------------------------------------------------ */
+WEAK int  a7r3_perf_fix_install(void) { return -1; }
+WEAK void a7r3_perf_fix_remove(void) {}
+WEAK int  a7r3_perf_fix_is_ready(void) { return 0; }
+WEAK int  a7r3_perf_fix_get_enabled(void) { return 0; }
+WEAK void a7r3_perf_fix_set_enabled(int on) { (void)on; }
+WEAK void a7r3_perf_fix_reset(void) {}
 
 /* frame_mask is stubbed in the release build; the stat probe too. */
 WEAK unsigned long a7r3_frame_mask_stat(int idx) { (void)idx; return 0; }

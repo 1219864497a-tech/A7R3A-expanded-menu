@@ -54,9 +54,12 @@ static uint32_t g_active_digest;
 
 static int g_selected_idx;
 static int g_strength_idx = 9; /* 100% */
-static int g_contrast_idx = 3; /* 0 */
-static int g_sat_idx      = 3; /* 0 */
+static int g_contrast_idx = 6; /* 0 -> index 6 of -6..+6 */
+static int g_sat_idx      = 6; /* 0 */
+static int g_hi_idx       = 6; /* 0 */
+static int g_sh_idx       = 6; /* 0 */
 static int g_fade_idx     = 0; /* 0 */
+static uint8_t g_look_mono[A7R3_LUT_MAX_LOOKS];  /* 1 = monochrome look */
 
 static char g_look_names[A7R3_LUT_MAX_TOTAL][32];
 static uint8_t g_bundle_buf[BUNDLE_BUF_CAP] __attribute__((aligned(16)));
@@ -213,6 +216,80 @@ static void pack_short_name(const char *fname, char out[32])
     str_copy_cap(out, s, cap);
 }
 
+/* ---- monochrome detection (V1.40) ---------------------------------------
+ * Upstream marks a look as monochrome and then forces the saturation axis to 0
+ * so a B&W style cannot be recoloured.  Same rule here: the id tokens
+ * "mono"/"sepia", or a matrix whose three rows are nearly identical.
+ */
+static int rd_le16s(const uint8_t *p)
+{
+    return (int)(int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static int str_has_ci(const char *s, unsigned cap, const char *needle)
+{
+    unsigned i, k;
+
+    for (i = 0u; i + 1u < cap && s[i]; i++) {
+        for (k = 0u; needle[k]; k++) {
+            char a = s[i + k];
+            char b = needle[k];
+            if (!a)
+                return 0;
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != b)
+                break;
+        }
+        if (!needle[k])
+            return 1;
+    }
+    return 0;
+}
+
+static int entry_is_mono(const uint8_t *e, const char *id)
+{
+    int c;
+
+    if (str_has_ci(id, 32u, "mono") || str_has_ci(id, 32u, "sepia"))
+        return 1;
+    for (c = 0; c < 3; c++) {
+        int r0 = rd_le16s(e + 112u + (unsigned)c * 2u);
+        int r1 = rd_le16s(e + 112u + (unsigned)(3 + c) * 2u);
+        int r2 = rd_le16s(e + 112u + (unsigned)(6 + c) * 2u);
+        int d0 = r0 - r1;
+        int d1 = r1 - r2;
+        if (d0 < 0) d0 = -d0;
+        if (d1 < 0) d1 = -d1;
+        if (d0 > 2 || d1 > 2)
+            return 0;
+    }
+    return 1;
+}
+
+/* Every load path (multi-pack merge, RAM packs, single bundle) ends with the
+ * catalog in g_bundle_buf as ZVLOOK01 entries, so rebuild the flags once. */
+static void refresh_mono_flags(int count)
+{
+    int i;
+
+    for (i = 0; i < A7R3_LUT_MAX_LOOKS; i++)
+        g_look_mono[i] = 0u;
+    for (i = 0; i < count && i < A7R3_LUT_MAX_LOOKS; i++) {
+        const uint8_t *e = g_bundle_buf + BUNDLE_HEADER + (unsigned)i * BUNDLE_ENTRY;
+        char id[33];
+        unsigned k;
+
+        for (k = 0u; k < 32u && e[k]; k++)
+            id[k] = (char)e[k];
+        id[k] = '\0';
+        g_look_mono[i] = entry_is_mono(e, id) ? 1u : 0u;
+    }
+    a7r3_log_hex("SDK_LUT_MONO=",
+                 (unsigned long)((g_selected_idx > 0 && g_selected_idx <= A7R3_LUT_MAX_LOOKS)
+                                     ? g_look_mono[g_selected_idx - 1] : 0u));
+}
+
 /* Validate one SD pack and append its looks to the merged catalog.  Any pack
  * that fails the camera's own checks is skipped as a whole (never half-merged),
  * so a single bad file cannot poison the list. */
@@ -290,22 +367,32 @@ static int kmod_check_ready(void)
 
 static A7r3LookAdjust current_adjust(void)
 {
-    static const int8_t lvl7[7] = { -6, -4, -2, 0, 2, 4, 6 };
+    static const int8_t lvl13[13] = {
+        -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6
+    };
     A7r3LookAdjust a;
     int ci = g_contrast_idx;
     int si = g_sat_idx;
+    int hi = g_hi_idx;
+    int sh = g_sh_idx;
     int fi = g_fade_idx;
     int ti = g_strength_idx;
 
-    if (ci < 0) ci = 0; else if (ci > 6) ci = 6;
-    if (si < 0) si = 0; else if (si > 6) si = 6;
+    if (ci < 0) ci = 0; else if (ci > 12) ci = 12;
+    if (si < 0) si = 0; else if (si > 12) si = 12;
+    if (hi < 0) hi = 0; else if (hi > 12) hi = 12;
+    if (sh < 0) sh = 0; else if (sh > 12) sh = 12;
     if (fi < 0) fi = 0; else if (fi > 9) fi = 9;
     if (ti < 0) ti = 0; else if (ti > 9) ti = 9;
 
-    a.contrast   = lvl7[ci];
-    a.saturation = lvl7[si];
-    a.highlights = 0;
-    a.shadows    = 0;
+    a.contrast   = lvl13[ci];
+    a.highlights = lvl13[hi];
+    a.shadows    = lvl13[sh];
+    /* A monochrome look must not be recoloured by the saturation axis. */
+    a.saturation = (g_selected_idx > 0 && g_selected_idx <= A7R3_LUT_MAX_LOOKS &&
+                    g_look_mono[g_selected_idx - 1])
+                       ? 0
+                       : lvl13[si];
     a.fade       = (uint8_t)fi;
     a.strength10 = (uint8_t)(ti + 1);
     return a;
@@ -314,12 +401,23 @@ static A7r3LookAdjust current_adjust(void)
 static void push_live_apply(void)
 {
     int sel = g_selected_idx;
+    A7r3LookAdjust a;
+
     if (!g_kmod_ready)
         return;
     if (sel < 0 || sel > g_num_looks)
         sel = 0;
+    a = current_adjust();
+    a7r3_log_hex("SDK_LUT_ADJ=",
+                 ((unsigned long)(unsigned char)(a.contrast + 9) << 24) |
+                 ((unsigned long)(unsigned char)(a.saturation + 9) << 16) |
+                 ((unsigned long)(unsigned char)(a.highlights + 9) << 8) |
+                 (unsigned long)(unsigned char)(a.shadows + 9));
+    a7r3_log_hex("SDK_LUT_ADJ2=",
+                 ((unsigned long)(unsigned char)a.fade << 8) |
+                 (unsigned long)(unsigned char)a.strength10);
     kmod_write(A7R3_LUT_FD_APPLY,
-               (unsigned long)a7r3_lut_pack_adjust(current_adjust()),
+               (unsigned long)a7r3_lut_pack_adjust(a),
                (unsigned long)sel);
 }
 
@@ -858,6 +956,7 @@ static int try_load_bundle_internal(int prefer_sd)
         return 0;
 
     new_cnt = (int)g_merge_count;
+    refresh_mono_flags(new_cnt);
     if (g_kmod_ready && upload_bundle_to_kmod(g_bundle_buf, new_cnt, new_digest, 0) != 0)
         return -1;
 
@@ -936,8 +1035,10 @@ void a7r3_lut_reset(void)
 {
     g_selected_idx = 0;
     g_strength_idx = 9;
-    g_contrast_idx = 3;
-    g_sat_idx      = 3;
+    g_contrast_idx = 6;
+    g_sat_idx      = 6;
+    g_hi_idx       = 6;
+    g_sh_idx       = 6;
     g_fade_idx     = 0;
     push_live_apply();
 }
@@ -1003,6 +1104,13 @@ const char *a7r3_lut_get_name(int idx)
     return g_look_names[g][0] ? g_look_names[g] : "LUT";
 }
 
+int a7r3_lut_is_mono(int idx)
+{
+    int g = lut_visible_to_global(idx);
+
+    return (g > 0 && g <= A7R3_LUT_MAX_LOOKS) ? (int)g_look_mono[g - 1] : 0;
+}
+
 int a7r3_lut_get_selected(void)
 {
     return lut_global_to_visible(g_selected_idx);
@@ -1017,6 +1125,8 @@ void a7r3_lut_select(int idx)
     g_selected_idx = g;
     push_live_apply();
     a7r3_log_hex("SDK_LUT_SEL=", (unsigned long)(unsigned)g);
+    a7r3_log_hex("SDK_LUT_MONO=",
+                 (unsigned long)((g > 0 && g <= A7R3_LUT_MAX_LOOKS) ? g_look_mono[g - 1] : 0u));
 }
 
 int a7r3_lut_pack_count(void)
@@ -1069,7 +1179,7 @@ int a7r3_lut_get_contrast(void) { return g_contrast_idx; }
 void a7r3_lut_set_contrast(int idx)
 {
     if (idx < 0) idx = 0;
-    if (idx > 6) idx = 6;
+    if (idx > 12) idx = 12;
     g_contrast_idx = idx;
     push_live_apply();
 }
@@ -1079,8 +1189,28 @@ int a7r3_lut_get_sat(void) { return g_sat_idx; }
 void a7r3_lut_set_sat(int idx)
 {
     if (idx < 0) idx = 0;
-    if (idx > 6) idx = 6;
+    if (idx > 12) idx = 12;
     g_sat_idx = idx;
+    push_live_apply();
+}
+
+int a7r3_lut_get_highlights(void) { return g_hi_idx; }
+
+void a7r3_lut_set_highlights(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 12) idx = 12;
+    g_hi_idx = idx;
+    push_live_apply();
+}
+
+int a7r3_lut_get_shadows(void) { return g_sh_idx; }
+
+void a7r3_lut_set_shadows(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 12) idx = 12;
+    g_sh_idx = idx;
     push_live_apply();
 }
 

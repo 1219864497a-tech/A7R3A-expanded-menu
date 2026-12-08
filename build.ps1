@@ -1,4 +1,4 @@
-# build.ps1 - A7R3A port of a7r3-ram-extension-menu (from scratch)
+﻿# build.ps1 - A7R3A port of a7r3-ram-extension-menu (from scratch)
 #
 # Pipeline:  vendor (pristine HEAD)  ->  build/src (rebase)  ->  .so  ->  doctor checks
 #
@@ -65,6 +65,15 @@ if (Test-Path $ov) {
     Get-ChildItem $ov -File | ForEach-Object { Copy-Item $_.FullName (Join-Path $src "modules") -Force }
     Write-Host ("    overrides: " + (Get-ChildItem $ov -File).Count + " file(s) from local\modules")
 }
+
+# LUT ABI header: kmod\fl4\fl4_abi.h is the single source of truth for both the
+# kernel module and the user-space a7r3_lut.c.  vendor\ still carries the older
+# A7R3 copy (no CATALOG_RESET, 24-look limits), so overwrite it here.
+$kabi = Join-Path $root "kmod\fl4\fl4_abi.h"
+if (Test-Path $kabi) {
+    Copy-Item $kabi (Join-Path $src "kmod\a7r3_fl4_abi.h") -Force
+    Write-Host "    abi   : kmod\fl4\fl4_abi.h"
+}
 if ($RebaseOnly) { return }
 
 # ---------------------------------------------------------------- 2. compile
@@ -101,7 +110,8 @@ if ($Release) {
 } else {
     $sources += @(
         (Join-Path $src "modules\a7r3_pb_focus.c"),
-        (Join-Path $src "modules\a7r3_shutter_sfx.c")
+        (Join-Path $src "modules\a7r3_shutter_sfx.c"),
+        (Join-Path $src "modules\a7r3_perf_fix.c")
     )
 }
 if ((-not $Core) -and (-not $Release)) {

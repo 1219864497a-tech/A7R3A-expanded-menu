@@ -36,7 +36,14 @@ def collect(root: Path):
     return m
 
 
+# Real Sony offsets can contain a hint token (InputService::SetKeyRepeat has
+# "KEY_"), so a few explicit names bypass the generic hint list.
+OFFSET_NAME_ALLOW = {"LIBOBJ_SET_KEY_REPEAT", "VU2_GOT_SET_KEY_REPEAT"}
+
+
 def is_offset(key: str, val: int) -> bool:
+    if key in OFFSET_NAME_ALLOW:
+        return 0x10000 <= val <= 0x08000000
     if any(h in key for h in NON_OFFSET_HINTS):
         return False
     return 0x10000 <= val <= 0x08000000

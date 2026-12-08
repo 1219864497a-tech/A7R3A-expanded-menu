@@ -6,6 +6,7 @@
 #include "a7r3_shutter_sfx.h"
 #include "a7r3_frame_mask.h"
 #include "a7r3_lut.h"
+#include "a7r3_perf_fix.h"
 #include "a7r3_sys.h"
 
 /* crash breadcrumb: the last hook entered is logged by the SIGSEGV handler */
@@ -75,7 +76,10 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_SFX_SUBMENU      0x7f13  /* A7R3A: style-3 sub-menu roots */
 #define PROC_ID_EXT_LUT_SUBMENU      0x7f14
 #define PROC_ID_EXT_LUT_PACK         0x7f15  /* SD pack selector */
-#define PROC_ID_EXT_MAX              0x7f15
+#define PROC_ID_EXT_LUT_HI           0x7f16  /* V1.40: LUT highlight axis */
+#define PROC_ID_EXT_LUT_SH           0x7f17  /* V1.40: LUT shadow axis */
+#define PROC_ID_EXT_PERF_FIX         0x7f18  /* V1.40: UI 60 fps toggle */
+#define PROC_ID_EXT_MAX              0x7f18
 
 /* Custom synthetic string resource IDs */
 #define STR_SYN_BASE              0x7f010000u
@@ -140,13 +144,27 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_LUT_SUB_T         0x7f01003bu
 #define STR_SYN_LUT_SUB_G         0x7f01003cu
 #define STR_SYN_LUT_STR_BASE      0x7f010040u /* 10 items: 10%..100% */
-#define STR_SYN_LUT_LVL_BASE      0x7f010050u /* 7 items: -6,-4,-2,0,+2,+4,+6 */
+#define STR_SYN_LUT_LVL_BASE      0x7f010050u /* 13 items: -6..+6 (all level axes) */
 #define STR_SYN_LUT_FADE_BASE     0x7f010060u /* 10 items: 0..9 */
 #define STR_SYN_SFX_ITEM_BASE     0x7f010080u /* up to 17 SFX items */
-#define STR_SYN_LUT_ITEM_BASE     0x7f010100u /* up to 64 LUT items (0x100..0x140) */
+#define STR_SYN_LUT_ITEM_BASE     0x7f010100u /* 64 LUT rows: 0x100..0x140 is taken */
 #define STR_SYN_LUT_PACK_T        0x7f0101a0u /* "SD 卡 LUT 包" */
 #define STR_SYN_LUT_PACK_G        0x7f0101a1u
 #define STR_SYN_LUT_PACK_BASE     0x7f0101a8u /* 0 = 全部, 1..8 = pack names */
+/* V1.40: highlight / shadow axes, the UI 60 fps switch and the reset
+ * confirmation.
+ * WARNING: 0x7f010100..0x140 is the LUT row block (A7R3_LUT_MAX_TOTAL = 65).
+ * An id inside that block resolves to a look name, so a *title* placed there
+ * renders blank (that is exactly why 高光 lost its title in the first V1.40
+ * build).  Keep every new id in 0x146..0x19f. */
+#define STR_SYN_LUT_HI_T          0x7f010150u
+#define STR_SYN_LUT_HI_G          0x7f010151u
+#define STR_SYN_LUT_SH_T          0x7f010152u
+#define STR_SYN_LUT_SH_G          0x7f010153u
+#define STR_SYN_PERF_T            0x7f010154u
+#define STR_SYN_PERF_G            0x7f010155u
+#define STR_SYN_RESET_NO          0x7f010156u /* 取消 */
+#define STR_SYN_RESET_OK          0x7f010157u /* 确定恢复全部默认 */
 
 /* Exact 40-byte A7R3 CmnViewSettingNode layout */
 struct cmn_setting_prop_rec {
@@ -322,6 +340,7 @@ DECL_TOGGLE_ITEM(g_p1_ev,   STR_SYN_EV_SHIELD_T, STR_SYN_EV_SHIELD_G, PROC_ID_EX
 DECL_TOGGLE_ITEM(g_p1_dual, STR_SYN_DUAL_HUD_T,  STR_SYN_DUAL_HUD_G,  PROC_ID_EXT_DUAL_HUD)
 DECL_TOGGLE_ITEM(g_p1_pb,   STR_SYN_PB_FOCUS_T,  STR_SYN_PB_FOCUS_G,  PROC_ID_EXT_PB_FOCUS)
 DECL_TOGGLE_ITEM(g_p1_tch,  STR_SYN_TOUCH_T,     STR_SYN_TOUCH_G,     PROC_ID_EXT_MENU_TOUCH)
+DECL_TOGGLE_ITEM(g_p1_perf, STR_SYN_PERF_T,      STR_SYN_PERF_G,      PROC_ID_EXT_PERF_FIX)
 DECL_TOGGLE_ITEM(g_p1_sfx,  STR_SYN_SFX_EN_T,    STR_SYN_SFX_EN_G,    PROC_ID_EXT_SFX_ENABLE)
 DECL_TOGGLE_ITEM(g_p1_vol,  STR_SYN_SFX_VOL_T,   STR_SYN_SFX_VOL_G,   PROC_ID_EXT_SFX_VOL)
 
@@ -330,7 +349,8 @@ DECL_EXEC_ITEM  (g_p2_prv,  STR_SYN_SFX_PREV_T,  STR_SYN_SFX_PREV_G,  PROC_ID_EX
 DECL_TOGGLE_ITEM(g_p2_scan,   STR_SYN_SFX_SCAN_T,   STR_SYN_SFX_SCAN_G,   PROC_ID_EXT_SFX_RESCAN)
 DECL_TOGGLE_ITEM(g_p2_mask,   STR_SYN_MASK_T,       STR_SYN_MASK_G,       PROC_ID_EXT_FRAME_MASK)
 DECL_TOGGLE_ITEM(g_p2_mstyle, STR_SYN_MASK_STYLE_T, STR_SYN_MASK_STYLE_G, PROC_ID_EXT_FRAME_MASK_STYLE)
-DECL_EXEC_ITEM  (g_p2_rst,    STR_SYN_RESET_T,      STR_SYN_RESET_G,      PROC_ID_EXT_RESET_ALL)
+/* V1.40: 恢复全部默认 -> style 0 选项弹窗（取消 / 确定恢复），防误触 */
+DECL_TOGGLE_ITEM(g_p2_rst,    STR_SYN_RESET_T,      STR_SYN_RESET_G,      PROC_ID_EXT_RESET_ALL)
 
 /* A7R3A: style-3 sub-menu roots (native PAS_MenuListCategorizedItem). */
 DECL_SUBMENU_ITEM(g_sub_sfx_root, STR_SYN_SFX_SUB_T, STR_SYN_SFX_SUB_G, PROC_ID_EXT_SFX_SUBMENU)
@@ -341,6 +361,8 @@ DECL_TOGGLE_ITEM(g_p3_lut_sel,  STR_SYN_LUT_SEL_T,  STR_SYN_LUT_SEL_G,  PROC_ID_
 DECL_TOGGLE_ITEM(g_p3_lut_str,  STR_SYN_LUT_STR_T,  STR_SYN_LUT_STR_G,  PROC_ID_EXT_LUT_STRENGTH)
 DECL_TOGGLE_ITEM(g_p3_lut_con,  STR_SYN_LUT_CON_T,  STR_SYN_LUT_CON_G,  PROC_ID_EXT_LUT_CONTRAST)
 DECL_TOGGLE_ITEM(g_p3_lut_sat,  STR_SYN_LUT_SAT_T,  STR_SYN_LUT_SAT_G,  PROC_ID_EXT_LUT_SAT)
+DECL_TOGGLE_ITEM(g_p3_lut_hi,   STR_SYN_LUT_HI_T,   STR_SYN_LUT_HI_G,   PROC_ID_EXT_LUT_HI)
+DECL_TOGGLE_ITEM(g_p3_lut_sh,   STR_SYN_LUT_SH_T,   STR_SYN_LUT_SH_G,   PROC_ID_EXT_LUT_SH)
 DECL_TOGGLE_ITEM(g_p3_lut_fade, STR_SYN_LUT_FADE_T, STR_SYN_LUT_FADE_G, PROC_ID_EXT_LUT_FADE)
 DECL_TOGGLE_ITEM(g_p3_lut_scan, STR_SYN_LUT_SCAN_T, STR_SYN_LUT_SCAN_G, PROC_ID_EXT_LUT_RESCAN)
 
@@ -364,6 +386,11 @@ DECL_OPT_REC(g_opt_on_dh,   SONY_STR_ON,  STR_SYN_DUAL_HUD_G,  SONY_ICON_ON,  SO
 DECL_OPT_REC(g_opt_off_dh,  SONY_STR_OFF, STR_SYN_DUAL_HUD_G,  SONY_ICON_OFF, SONY_STAT_OFF, 1u)
 DECL_OPT_REC(g_opt_on_tch,  SONY_STR_ON,  STR_SYN_TOUCH_G,     SONY_ICON_ON,  SONY_STAT_ON,  0u)
 DECL_OPT_REC(g_opt_off_tch, SONY_STR_OFF, STR_SYN_TOUCH_G,     SONY_ICON_OFF, SONY_STAT_OFF, 1u)
+DECL_OPT_REC(g_opt_on_perf,  SONY_STR_ON,  STR_SYN_PERF_G,      SONY_ICON_ON,  SONY_STAT_ON,  0u)
+DECL_OPT_REC(g_opt_off_perf, SONY_STR_OFF, STR_SYN_PERF_G,      SONY_ICON_OFF, SONY_STAT_OFF, 1u)
+/* 恢复全部默认的确认弹窗：0 = 取消（默认光标位），1 = 执行 */
+DECL_OPT_REC(g_opt_reset_no, STR_SYN_RESET_NO, STR_SYN_RESET_G, 0u, 0u, 0u)
+DECL_OPT_REC(g_opt_reset_ok, STR_SYN_RESET_OK, STR_SYN_RESET_G, 0u, 0u, 1u)
 
 /* Playback focus reticle style options (0=Off, 1=Small, 2=Large) */
 DECL_OPT_REC(g_opt_pb_m0, STR_SYN_SFX_MODE_OFF, STR_SYN_PB_FOCUS_G, 0u, 0u, 0u)
@@ -421,25 +448,38 @@ static struct cmn_setting_props g_lut_str_props[10];
 static struct cmn_setting_node g_lut_str_nodes[10];
 static void *g_lut_str_ptrs[10];
 
-static struct cmn_setting_prop_rec g_lut_con_recs[7][8];
-static struct cmn_setting_props g_lut_con_props[7];
-static struct cmn_setting_node g_lut_con_nodes[7];
-static void *g_lut_con_ptrs[7];
+static struct cmn_setting_prop_rec g_lut_con_recs[13][8];
+static struct cmn_setting_props g_lut_con_props[13];
+static struct cmn_setting_node g_lut_con_nodes[13];
+static void *g_lut_con_ptrs[13];
 
-static struct cmn_setting_prop_rec g_lut_sat_recs[7][8];
-static struct cmn_setting_props g_lut_sat_props[7];
-static struct cmn_setting_node g_lut_sat_nodes[7];
-static void *g_lut_sat_ptrs[7];
+static struct cmn_setting_prop_rec g_lut_sat_recs[13][8];
+static struct cmn_setting_props g_lut_sat_props[13];
+static struct cmn_setting_node g_lut_sat_nodes[13];
+static void *g_lut_sat_ptrs[13];
+
+static struct cmn_setting_prop_rec g_lut_hi_recs[13][8];
+static struct cmn_setting_props g_lut_hi_props[13];
+static struct cmn_setting_node g_lut_hi_nodes[13];
+static void *g_lut_hi_ptrs[13];
+
+static struct cmn_setting_prop_rec g_lut_sh_recs[13][8];
+static struct cmn_setting_props g_lut_sh_props[13];
+static struct cmn_setting_node g_lut_sh_nodes[13];
+static void *g_lut_sh_ptrs[13];
 
 static struct cmn_setting_prop_rec g_lut_fade_recs[10][8];
 static struct cmn_setting_props g_lut_fade_props[10];
 static struct cmn_setting_node g_lut_fade_nodes[10];
 static void *g_lut_fade_ptrs[10];
 
-static struct cmn_setting_node g_opt_nodes_onoff[6];
+static struct cmn_setting_node g_opt_nodes_onoff[8];
 static void *g_ev_opt_ptrs[2]    = { &g_opt_nodes_onoff[0], &g_opt_nodes_onoff[1] };
 static void *g_dh_opt_ptrs[2]    = { &g_opt_nodes_onoff[2], &g_opt_nodes_onoff[3] };
 static void *g_tch_opt_ptrs[2]   = { &g_opt_nodes_onoff[4], &g_opt_nodes_onoff[5] };
+static void *g_perf_opt_ptrs[2]  = { &g_opt_nodes_onoff[6], &g_opt_nodes_onoff[7] };
+static struct cmn_setting_node g_reset_opt_nodes[2];
+static void *g_reset_opt_ptrs[2] = { &g_reset_opt_nodes[0], &g_reset_opt_nodes[1] };
 
 static struct cmn_setting_node g_pb_mode_nodes[3];
 static void *g_pb_mode_ptrs[3]   = {
@@ -476,10 +516,10 @@ static void *g_vol_ptrs[3] = { &g_vol_nodes[0], &g_vol_nodes[1], &g_vol_nodes[2]
  * page 1: EV shield / dual HUD / playback focus / touch / mask / mask style
  * page 2: SFX sub-menu, LUT sub-menu, LUT style, rescan LUT, reset all
  * ------------------------------------------------------------------------- */
-static struct cmn_setting_node g_p1_nodes[4];
-static void *g_p1_ptrs[4] = {
+static struct cmn_setting_node g_p1_nodes[5];
+static void *g_p1_ptrs[5] = {
     &g_p1_nodes[0], &g_p1_nodes[1], &g_p1_nodes[2],
-    &g_p1_nodes[3]
+    &g_p1_nodes[3], &g_p1_nodes[4]
 };
 
 static struct cmn_setting_node g_p2_nodes[6];
@@ -497,10 +537,10 @@ static void *g_sub_sfx_ptrs[5] = {
 static struct cmn_setting_node g_sub_sfx_page;
 static void *g_sub_sfx_page_ptrs[1] = { &g_sub_sfx_page };
 
-static struct cmn_setting_node g_sub_lut_nodes[4];
-static void *g_sub_lut_ptrs[4] = {
+static struct cmn_setting_node g_sub_lut_nodes[6];
+static void *g_sub_lut_ptrs[6] = {
     &g_sub_lut_nodes[0], &g_sub_lut_nodes[1], &g_sub_lut_nodes[2],
-    &g_sub_lut_nodes[3]
+    &g_sub_lut_nodes[3], &g_sub_lut_nodes[4], &g_sub_lut_nodes[5]
 };
 static struct cmn_setting_node g_sub_lut_page;
 static void *g_sub_lut_page_ptrs[1] = { &g_sub_lut_page };
@@ -565,13 +605,14 @@ static void init_seq_opt_table(unsigned node_vptr,
 static void build_native_tree_nodes(unsigned node_vptr)
 {
     unsigned i;
-    static const struct cmn_setting_props *const onoff_props[6] = {
+    static const struct cmn_setting_props *const onoff_props[8] = {
         &g_opt_on_ev_props,  &g_opt_off_ev_props,
         &g_opt_on_dh_props,  &g_opt_off_dh_props,
         &g_opt_on_tch_props, &g_opt_off_tch_props,
+        &g_opt_on_perf_props, &g_opt_off_perf_props,
     };
 
-    for (i = 0u; i < 6u; i++)
+    for (i = 0u; i < 8u; i++)
         zero_node(&g_opt_nodes_onoff[i], node_vptr, NULL, 0, onoff_props[i]);
 
     zero_node(&g_pb_mode_nodes[0], node_vptr, NULL, 0, &g_opt_pb_m0_props);
@@ -595,6 +636,8 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_scan_opt_nodes[1], node_vptr, NULL, 0, &g_opt_scan_ok_props);
     zero_node(&g_lut_scan_opt_nodes[0], node_vptr, NULL, 0, &g_opt_lut_scan_done_props);
     zero_node(&g_lut_scan_opt_nodes[1], node_vptr, NULL, 0, &g_opt_lut_scan_ok_props);
+    zero_node(&g_reset_opt_nodes[0], node_vptr, NULL, 0, &g_opt_reset_no_props);
+    zero_node(&g_reset_opt_nodes[1], node_vptr, NULL, 0, &g_opt_reset_ok_props);
 
     zero_node(&g_vol_nodes[0], node_vptr, NULL, 0, &g_opt_vol0_props);
     zero_node(&g_vol_nodes[1], node_vptr, NULL, 0, &g_opt_vol1_props);
@@ -614,10 +657,16 @@ static void build_native_tree_nodes(unsigned node_vptr)
                        10u, STR_SYN_LUT_STR_BASE, STR_SYN_LUT_STR_G);
     init_seq_opt_table(node_vptr, g_lut_con_recs, g_lut_con_props,
                        g_lut_con_nodes, g_lut_con_ptrs,
-                       7u, STR_SYN_LUT_LVL_BASE, STR_SYN_LUT_CON_G);
+                       13u, STR_SYN_LUT_LVL_BASE, STR_SYN_LUT_CON_G);
     init_seq_opt_table(node_vptr, g_lut_sat_recs, g_lut_sat_props,
                        g_lut_sat_nodes, g_lut_sat_ptrs,
-                       7u, STR_SYN_LUT_LVL_BASE, STR_SYN_LUT_SAT_G);
+                       13u, STR_SYN_LUT_LVL_BASE, STR_SYN_LUT_SAT_G);
+    init_seq_opt_table(node_vptr, g_lut_hi_recs, g_lut_hi_props,
+                       g_lut_hi_nodes, g_lut_hi_ptrs,
+                       13u, STR_SYN_LUT_LVL_BASE, STR_SYN_LUT_HI_G);
+    init_seq_opt_table(node_vptr, g_lut_sh_recs, g_lut_sh_props,
+                       g_lut_sh_nodes, g_lut_sh_ptrs,
+                       13u, STR_SYN_LUT_LVL_BASE, STR_SYN_LUT_SH_G);
     init_seq_opt_table(node_vptr, g_lut_fade_recs, g_lut_fade_props,
                        g_lut_fade_nodes, g_lut_fade_ptrs,
                        10u, STR_SYN_LUT_FADE_BASE, STR_SYN_LUT_FADE_G);
@@ -627,6 +676,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_p1_nodes[1], node_vptr, g_dh_opt_ptrs,     2, &g_p1_dual_props);
     zero_node(&g_p1_nodes[2], node_vptr, g_pb_mode_ptrs,    3, &g_p1_pb_props);
     zero_node(&g_p1_nodes[3], node_vptr, g_tch_opt_ptrs,    2, &g_p1_tch_props);
+    zero_node(&g_p1_nodes[4], node_vptr, g_perf_opt_ptrs,   2, &g_p1_perf_props);
     /* V1.3: frame mask + mask style are gone until the kernel side exists. */
 
     /* page 2 */
@@ -635,7 +685,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_p2_nodes[2], node_vptr, g_lut_pack_ptrs, A7R3_LUT_MAX_PACKS + 1, &g_p3_lut_pack_props);
     zero_node(&g_p2_nodes[3], node_vptr, g_lut_opt_ptrs, A7R3_LUT_MAX_TOTAL, &g_p3_lut_sel_props);
     zero_node(&g_p2_nodes[4], node_vptr, g_lut_scan_opt_ptrs, 2, &g_p3_lut_scan_props);
-    zero_node(&g_p2_nodes[5], node_vptr, NULL,            0, &g_p2_rst_props);
+    zero_node(&g_p2_nodes[5], node_vptr, g_reset_opt_ptrs, 2, &g_p2_rst_props);
 
     /* sub-menu rows */
     zero_node(&g_sub_sfx_nodes[0], node_vptr, g_sfx_mode_ptrs, 4, &g_p1_sfx_props);
@@ -646,12 +696,14 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_sfx_page, node_vptr, g_sub_sfx_ptrs, 5, &g_subpage_props);
 
     zero_node(&g_sub_lut_nodes[0], node_vptr, g_lut_str_ptrs,  10, &g_p3_lut_str_props);
-    zero_node(&g_sub_lut_nodes[1], node_vptr, g_lut_con_ptrs,   7, &g_p3_lut_con_props);
-    zero_node(&g_sub_lut_nodes[2], node_vptr, g_lut_sat_ptrs,   7, &g_p3_lut_sat_props);
-    zero_node(&g_sub_lut_nodes[3], node_vptr, g_lut_fade_ptrs, 10, &g_p3_lut_fade_props);
-    zero_node(&g_sub_lut_page, node_vptr, g_sub_lut_ptrs, 4, &g_subpage_props);
+    zero_node(&g_sub_lut_nodes[1], node_vptr, g_lut_con_ptrs,  13, &g_p3_lut_con_props);
+    zero_node(&g_sub_lut_nodes[2], node_vptr, g_lut_sat_ptrs,  13, &g_p3_lut_sat_props);
+    zero_node(&g_sub_lut_nodes[3], node_vptr, g_lut_hi_ptrs,   13, &g_p3_lut_hi_props);
+    zero_node(&g_sub_lut_nodes[4], node_vptr, g_lut_sh_ptrs,   13, &g_p3_lut_sh_props);
+    zero_node(&g_sub_lut_nodes[5], node_vptr, g_lut_fade_ptrs, 10, &g_p3_lut_fade_props);
+    zero_node(&g_sub_lut_page, node_vptr, g_sub_lut_ptrs, 6, &g_subpage_props);
 
-    zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 4, &g_page1_props);
+    zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 5, &g_page1_props);
     zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 6, &g_page2_props);
 
     zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 2, &g_tab7_props);
@@ -739,8 +791,9 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     static const char *const lut_str_labels[10] = {
         "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"
     };
-    static const char *const lut_lvl_labels[7] = {
-        "-6", "-4", "-2", "0", "+2", "+4", "+6"
+    static const char *const lut_lvl_labels[13] = {
+        "-6", "-5", "-4", "-3", "-2", "-1", "0",
+        "+1", "+2", "+3", "+4", "+5", "+6"
     };
     static const char *const lut_fade_labels[10] = {
         "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
@@ -763,7 +816,7 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         return a7r3_lut_pack_name((int)(res_id - STR_SYN_LUT_PACK_BASE));
     if (res_id >= STR_SYN_LUT_STR_BASE && res_id < STR_SYN_LUT_STR_BASE + 10u)
         return lut_str_labels[res_id - STR_SYN_LUT_STR_BASE];
-    if (res_id >= STR_SYN_LUT_LVL_BASE && res_id < STR_SYN_LUT_LVL_BASE + 7u)
+    if (res_id >= STR_SYN_LUT_LVL_BASE && res_id < STR_SYN_LUT_LVL_BASE + 13u)
         return lut_lvl_labels[res_id - STR_SYN_LUT_LVL_BASE];
     if (res_id >= STR_SYN_LUT_FADE_BASE && res_id < STR_SYN_LUT_FADE_BASE + 10u)
         return lut_fade_labels[res_id - STR_SYN_LUT_FADE_BASE];
@@ -838,6 +891,17 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_LUT_FADE_T:  return "LUT 褪色";
     case STR_SYN_LUT_FADE_G:
         return a7r3_lut_is_ready() ? "提升暗部黑位营造胶片褪色感 (0 至 9)" : "未加载 a7r3_fl4.ko 内核模块，当前不可用";
+    case STR_SYN_LUT_HI_T:    return "LUT 高光";
+    case STR_SYN_LUT_HI_G:
+        return a7r3_lut_is_ready() ? "调整 LUT 的高光滚降 (-6 至 +6)" : "未加载 a7r3_fl4.ko 内核模块，当前不可用";
+    case STR_SYN_LUT_SH_T:    return "LUT 阴影";
+    case STR_SYN_LUT_SH_G:
+        return a7r3_lut_is_ready() ? "调整 LUT 的阴影抬升 (-6 至 +6)" : "未加载 a7r3_fl4.ko 内核模块，当前不可用";
+    case STR_SYN_PERF_T:      return "UI 60fps 加速";
+    case STR_SYN_PERF_G:
+        return a7r3_perf_fix_is_ready()
+            ? "缩短菜单过场动画与按键连发延迟，界面与滚动更跟手"
+            : "UI 加速模块未就绪（钩子未装上），当前不可用";
     case STR_SYN_LUT_SCAN_T:  return "刷新SD卡LUT包";
     case STR_SYN_LUT_SCAN_G:
         return a7r3_lut_is_ready() ? "扫描卡1/卡2 /LUT/ 与 /ZVC/ 目录下的 LUT 滤镜包" : "未加载 a7r3_fl4.ko 内核模块，当前不可用";
@@ -852,11 +916,13 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_MASK_STYLE_SOLID:  return "纯黑";
     case STR_SYN_MASK_STYLE_LINE:   return "仅框线";
     case STR_SYN_RESET_T:     return "恢复全部默认设置";
-    case STR_SYN_RESET_G:     return "将拓展菜单所有增强开关与音效选项恢复为默认关闭";
+    case STR_SYN_RESET_G:     return "弹窗确认后，把增强开关、LUT 参数与 UI 加速恢复默认";
+    case STR_SYN_RESET_NO:    return "取消";
+    case STR_SYN_RESET_OK:    return "确定恢复全部默认";
     case STR_SYN_SFX_SUB_T:   return "快门音效设置";
     case STR_SYN_SFX_SUB_G:   return "进入二级菜单设置自定义快门音开关、音效选择、音量、试听与扫描";
     case STR_SYN_LUT_SUB_T:   return "LUT 参数调整";
-    case STR_SYN_LUT_SUB_G:   return "进入二级菜单调节 LUT 强度、对比度、饱和度与褪色";
+    case STR_SYN_LUT_SUB_G:   return "进入二级菜单调节 LUT 强度、对比度、饱和度、高光、阴影与褪色";
     case STR_SYN_VOL_LOW:     return "低";
     case STR_SYN_VOL_MID:     return "中";
     case STR_SYN_VOL_HIGH:    return "高";
@@ -997,8 +1063,11 @@ static int is_ext_proc(int proc_id)
 static int is_lut_proc(int proc_id)
 {
     return (proc_id >= PROC_ID_EXT_LUT_SELECT && proc_id <= PROC_ID_EXT_LUT_RESCAN) ||
-           proc_id == PROC_ID_EXT_LUT_PACK;
+           proc_id == PROC_ID_EXT_LUT_PACK ||
+           proc_id == PROC_ID_EXT_LUT_HI || proc_id == PROC_ID_EXT_LUT_SH;
 }
+
+static void do_reset_all(void);
 
 __attribute__((noinline))
 static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
@@ -1021,6 +1090,9 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
         case PROC_ID_EXT_MENU_TOUCH:
             *out_val = a7r3_menu_touch_get_enabled() ? 0 : 1;
             return 1;
+        case PROC_ID_EXT_PERF_FIX:
+            *out_val = a7r3_perf_fix_get_enabled() ? 0 : 1;
+            return 1;
         case PROC_ID_EXT_SFX_ENABLE:
             *out_val = a7r3_shutter_sfx_get_mode();
             return 1;
@@ -1032,6 +1104,9 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
             return 1;
         case PROC_ID_EXT_SFX_RESCAN:
             *out_val = 0;
+            return 1;
+        case PROC_ID_EXT_RESET_ALL:
+            *out_val = 0;   /* 弹窗默认停在「取消」 */
             return 1;
         case PROC_ID_EXT_FRAME_MASK:
             *out_val = a7r3_frame_mask_get_ratio();
@@ -1053,6 +1128,12 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
             return 1;
         case PROC_ID_EXT_LUT_SAT:
             *out_val = a7r3_lut_get_sat();
+            return 1;
+        case PROC_ID_EXT_LUT_HI:
+            *out_val = a7r3_lut_get_highlights();
+            return 1;
+        case PROC_ID_EXT_LUT_SH:
+            *out_val = a7r3_lut_get_shadows();
             return 1;
         case PROC_ID_EXT_LUT_FADE:
             *out_val = a7r3_lut_get_fade();
@@ -1087,6 +1168,13 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
             return 1;
         case PROC_ID_EXT_MENU_TOUCH:
             a7r3_menu_touch_set_enabled(val == 0 ? 1 : 0);
+            return 1;
+        case PROC_ID_EXT_PERF_FIX:
+            a7r3_perf_fix_set_enabled(val == 0 ? 1 : 0);
+            return 1;
+        case PROC_ID_EXT_RESET_ALL:
+            if (val == 1)
+                do_reset_all();
             return 1;
         case PROC_ID_EXT_SFX_ENABLE:
             a7r3_shutter_sfx_set_mode(val);
@@ -1132,6 +1220,12 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
         case PROC_ID_EXT_LUT_SAT:
             a7r3_lut_set_sat(val);
             return 1;
+        case PROC_ID_EXT_LUT_HI:
+            a7r3_lut_set_highlights(val);
+            return 1;
+        case PROC_ID_EXT_LUT_SH:
+            a7r3_lut_set_shadows(val);
+            return 1;
         case PROC_ID_EXT_LUT_FADE:
             a7r3_lut_set_fade(val);
             return 1;
@@ -1152,6 +1246,8 @@ static int mgr_is_grayout_hook(void *mgr, int proc_id)
         return 1;
     if (is_lut_proc(proc_id) && !a7r3_lut_is_ready())
         return 1;
+    if (proc_id == PROC_ID_EXT_PERF_FIX && !a7r3_perf_fix_is_ready())
+        return 1;
     if (is_ext_proc(proc_id))
         return 0;
     return g_real_is_grayout(mgr, proc_id);
@@ -1163,6 +1259,8 @@ static int mgr_is_grayout_val_hook(void *mgr, int proc_id, int val)
     if (proc_id == PROC_ID_EXT_DUAL_HUD && !a7r3_dual_hud_has_payload())
         return 1;
     if (is_lut_proc(proc_id) && !a7r3_lut_is_ready())
+        return 1;
+    if (proc_id == PROC_ID_EXT_PERF_FIX && !a7r3_perf_fix_is_ready())
         return 1;
     if (is_ext_proc(proc_id))
         return 0;
@@ -1195,6 +1293,20 @@ static int mgr_is_disable_val_hook(void *mgr, int proc_id, int val)
     return g_real_is_disable_val(mgr, proc_id, val);
 }
 
+static void do_reset_all(void)
+{
+    a7r3_input_set_ev_dial_shield(0);
+    a7r3_dual_hud_set_enabled(0);
+    a7r3_pb_focus_set_mode(0);
+    a7r3_menu_touch_set_enabled(0);
+    a7r3_frame_mask_set_ratio(0);
+    a7r3_frame_mask_set_style(0);
+    a7r3_lut_reset();
+    a7r3_shutter_sfx_reset();
+    a7r3_perf_fix_reset();
+    a7r3_log_hex("SDK_TAB7_RESET=", 1UL);
+}
+
 __attribute__((noinline))
 static int mgr_exec_hook(void *mgr, int proc_id)
 {
@@ -1210,14 +1322,7 @@ static int mgr_exec_hook(void *mgr, int proc_id)
             a7r3_shutter_sfx_rescan_sd();
             return 1;
         case PROC_ID_EXT_RESET_ALL:
-            a7r3_input_set_ev_dial_shield(0);
-            a7r3_dual_hud_set_enabled(0);
-            a7r3_pb_focus_set_mode(0);
-            a7r3_menu_touch_set_enabled(0);
-            a7r3_frame_mask_set_ratio(0);
-            a7r3_frame_mask_set_style(0);
-            a7r3_lut_reset();
-            a7r3_shutter_sfx_reset();
+            do_reset_all();
             return 1;
         default:
             return 1;

@@ -22,7 +22,7 @@
 | 服务模式 PID | `0x0336` | `0x0336` |
 | libdl `dlopen` / `dlerror` | `0xBC9` / `0xE05` | **`0xBB1` / `0xDED`** |
 | libc `svc` | `0x24F78` | `0x24F78` |
-| 随包菜单 SO | `demo_native_tab7_ram.so` | **`addon_lut.so`（本项目 V1.32 构建）** |
+| 随包菜单 SO | `demo_native_tab7_ram.so` | **`addon_lut.so`（本项目 V1.40 构建）** |
 | 随包内核模块 | `a7r3_fl4.ko` | **`a7r3_fl4_r3a.ko`** |
 | RAM 里 LUT 上限 | 18 | **64**（随包 6 包 60 look） |
 
@@ -32,7 +32,7 @@
 
 ## 二、APK 用法
 
-1. 安装 `A7R3Probe-v1.5.0.apk`（debug 签名，覆盖安装即可，不用卸载旧版）；
+1. 安装 `A7R3Probe-v1.5.1.apk`（debug 签名，覆盖安装即可，不用卸载旧版）；
 2. 相机 `MENU → 设置 → USB连接 → 大容量存储`，OTG 接到手机；
 3. 注入页「机型」选 **A7R3A**，按需勾选「启用 LUT」；
 4. 点「一键注入」，**两次授权弹窗都点允许**（MSC 一次、切换后的 `0336` 一次）；
@@ -79,9 +79,12 @@
 
 `powershell
 python android/A7R3Probe/sync_r3a.py                      # 同步 dist/prebuilt/lut 到 prebuilt/r3a
-python android/A7R3Probe/release_a7r3a.py --version 1.5.1 --publish   # 提版本 + 构建 + 发 release
+python android/A7R3Probe/release_a7r3a.py --version 1.5.2 --publish   # 提版本 + 构建 + 发 release
 `
 
-sync_r3a.py --dry 可以先看差异；elease_a7r3a.py 会自动把 versionCode +1、
+sync_r3a.py 会把桌面 `dist/addon_lut.so`（以及 `prebuilt/` 的 `.ko`、探针、
+`lut/*.bin`）复制到 fork 的 `prebuilt/r3a/` —— 也就是 APK 里的 SO/KO。
+`--dry` 可以先看差异；
+elease_a7r3a.py 会自动把 versionCode +1、
 改 APK 里显示的版本号、构建 out/A7R3Probe.apk、建 release 并上传。
 详细说明见 fork 的 ndroid/A7R3Probe/README.md。
