@@ -21,7 +21,8 @@ V1.40 变更（2026-12-08，三项实机验证通过）
   - 构建修复（不做则无法复现编译）：build.ps1 补 UTF-8 BOM（PowerShell 5.1 才能
     解析中文注释）；LUT ABI 头统一为 kmod/fl4/fl4_abi.h（vendor 旧头缺 CATALOG
     RESET）；local/a7r3a_stubs.c 补齐 LUT 弱桩，-Release 恢复 0 强未定义
-  - 手机注入器同步：A7R3Probe v1.5.1（prebuilt/r3a 的 addon_lut.so 已换成 V1.40）
+  - 手机注入器同步：A7R3Probe v1.5.2（prebuilt/r3a 的 addon_lut.so 已换成 V1.40；
+    该版只支持 A7R3A，并新增 SO / KO 三来源：内置 / GitHub 同步 / 本地选择）
   - 实机（2026-12-08）：UI 60fps 可开可关、LUT 高光/阴影与单色保护生效、
     恢复默认确认弹窗、EV 去重 均通过；其余项沿用 V1.32 结论
 
