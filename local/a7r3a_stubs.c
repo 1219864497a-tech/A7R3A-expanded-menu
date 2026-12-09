@@ -99,3 +99,19 @@ WEAK void a7r3_perf_fix_reset(void) {}
 
 /* frame_mask is stubbed in the release build; the stat probe too. */
 WEAK unsigned long a7r3_frame_mask_stat(int idx) { (void)idx; return 0; }
+
+/* ---- live-view LUT sidebar (V1.50) ------------------------------------ */
+WEAK int  a7r3_lut_view_install(void) { return -1; }
+WEAK void a7r3_lut_view_remove(void) {}
+WEAK int  a7r3_lut_view_is_ready(void) { return 0; }
+WEAK int  a7r3_lut_view_is_open(void) { return 0; }
+WEAK void a7r3_lut_view_request_open_from_menu(void) {}
+WEAK int  a7r3_lut_view_get_shortcut(void) { return 0; }
+WEAK void a7r3_lut_view_set_shortcut(int mode) { (void)mode; }
+WEAK int  a7r3_lut_view_get_side(void) { return 0; }
+WEAK void a7r3_lut_view_set_side(int side) { (void)side; }
+WEAK int  a7r3_lut_view_get_s1_exit(void) { return 1; }
+WEAK void a7r3_lut_view_set_s1_exit(int enable) { (void)enable; }
+WEAK void a7r3_lut_view_reset(void) {}
+WEAK void a7r3_lut_view_tick(void) {}
+WEAK int  a7r3_lut_get_abi(void) { return 1; }

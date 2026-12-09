@@ -17,6 +17,11 @@ int  a7r3_lut_is_ready(void);
 int  a7r3_lut_count(void);
 const char *a7r3_lut_get_name(int idx);
 
+/* Kernel ABI version seen by the UI: 1 = 10-step strength (V1.40 kernel),
+ * 2 = 20-step strength + per-look matrix flags (V1.50 kernel). */
+#define A7R3_LUT_ABI_CURRENT 1
+int  a7r3_lut_get_abi(void);
+
 /* SD pack selection: 0 = all packs merged, 1..N = that pack only.  The menu
  * shows these names; the look list is filtered by the current pack. */
 int  a7r3_lut_pack_count(void);

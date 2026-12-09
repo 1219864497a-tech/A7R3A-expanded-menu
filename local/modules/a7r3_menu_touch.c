@@ -1121,3 +1121,105 @@ int a7r3_menu_touch_menu_open(void)
 {
     return g_cur_setting_view != NULL;
 }
+
+/* ---- menu exit state machine (ported from upstream v3.1) ------------------ */
+void a7r3_menu_exit_begin(struct a7r3_menu_exit_sm *sm)
+{
+    if (!sm)
+        return;
+    sm->ts_ms = a7r3_now_ms();
+    sm->tries = 0;
+    a7r3_dsb();
+    sm->state = 1;
+    a7r3_dsb();
+}
+
+void a7r3_menu_exit_cancel(struct a7r3_menu_exit_sm *sm)
+{
+    if (!sm)
+        return;
+    sm->state = 0;
+    a7r3_dsb();
+}
+
+int a7r3_menu_exit_step(struct a7r3_menu_exit_sm *sm, unsigned now_ms)
+{
+    if (!sm || sm->state == 0)
+        return 0;
+
+    switch (sm->state) {
+    case 1:
+        if ((unsigned)(now_ms - sm->ts_ms) >= 120u) {
+            if (!a7r3_menu_touch_menu_open()) {
+                sm->ts_ms = now_ms;
+                sm->state = 5;
+            } else {
+                sm->ts_ms = now_ms;
+                sm->state = 2;
+                a7r3_dsb();
+                (void)a7r3_input_send_key_click_passthrough(A7R3_KEY_S1, 50u);
+            }
+            a7r3_dsb();
+        }
+        return 0;
+
+    case 2:
+        if (!a7r3_menu_touch_menu_open()) {
+            sm->ts_ms = now_ms;
+            sm->state = 5;
+            a7r3_dsb();
+        } else if ((unsigned)(now_ms - sm->ts_ms) >= 380u) {
+            sm->ts_ms = now_ms;
+            sm->state = 3;
+            a7r3_dsb();
+            (void)a7r3_input_send_key_click_passthrough(A7R3_KEY_REMOTE_S1, 50u);
+        }
+        return 0;
+
+    case 3:
+        if (!a7r3_menu_touch_menu_open()) {
+            sm->ts_ms = now_ms;
+            sm->state = 5;
+            a7r3_dsb();
+        } else if ((unsigned)(now_ms - sm->ts_ms) >= 320u) {
+            sm->tries = 0;
+            sm->ts_ms = now_ms;
+            sm->state = 4;
+            a7r3_dsb();
+            (void)a7r3_input_send_key_click_passthrough(A7R3_KEY_MENU, 60u);
+        }
+        return 0;
+
+    case 4:
+        if (!a7r3_menu_touch_menu_open()) {
+            sm->ts_ms = now_ms;
+            sm->state = 5;
+            a7r3_dsb();
+        } else if ((unsigned)(now_ms - sm->ts_ms) >= 280u) {
+            sm->tries++;
+            if (sm->tries < 3) {
+                sm->ts_ms = now_ms;
+                a7r3_dsb();
+                (void)a7r3_input_send_key_click_passthrough(A7R3_KEY_MENU, 60u);
+            } else {
+                sm->state = 0;
+                a7r3_dsb();
+                a7r3_log_str("SDK_MENU_EXIT_FAIL=1\n");
+            }
+        }
+        return 0;
+
+    case 5:
+        if ((unsigned)(now_ms - sm->ts_ms) >= 200u) {
+            sm->state = 0;
+            a7r3_dsb();
+            return 1;
+        }
+        return 0;
+
+    default:
+        sm->state = 0;
+        a7r3_dsb();
+        return 0;
+    }
+}

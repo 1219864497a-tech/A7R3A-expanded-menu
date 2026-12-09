@@ -20,10 +20,22 @@ $root = $PSScriptRoot
 Set-Location $root
 
 $py   = "C:\Espressif\tools\python\python.exe"
-if (-not (Test-Path $py)) { $py = "python" }
-$zig  = "C:\Users\12198\Documents\deepseek-harness\default-workspace\.toolchain\ziglang\zig.exe"
-if (-not (Test-Path $zig)) { $zig = Join-Path $root ".toolchain\ziglang\zig.exe" }
-if (-not (Test-Path $zig)) { throw "zig not found" }
+if (-not (Test-Path -LiteralPath $py -ErrorAction SilentlyContinue)) { $py = "python" }
+# zig lookup: honour ZIG_EXE first, then the shared toolchain, then the bundled copy.
+# Every probe uses -ErrorAction SilentlyContinue so an unreadable candidate path
+# (ACL / sandbox) falls through instead of aborting the build.
+$zig = ""
+$zigCandidates = @()
+if ($env:ZIG_EXE) { $zigCandidates += $env:ZIG_EXE }
+$zigCandidates += @(
+    (Join-Path $root ".toolchain\ziglang\zig.exe"),
+    (Join-Path $root ".toolchain\zig.exe"),
+    "C:\Users\12198\Documents\deepseek-harness\default-workspace\.toolchain\ziglang\zig.exe"
+)
+foreach ($c in $zigCandidates) {
+    if ($c -and (Test-Path -LiteralPath $c -ErrorAction SilentlyContinue)) { $zig = $c; break }
+}
+if (-not $zig) { throw "zig not found (set ZIG_EXE, or put zig.exe in .toolchain\ziglang\)" }
 
 $src  = Join-Path $root "build\src"
 $sys  = Join-Path $root "sysroot"
@@ -64,6 +76,14 @@ $ov = Join-Path $root "local\modules"
 if (Test-Path $ov) {
     Get-ChildItem $ov -File | ForEach-Object { Copy-Item $_.FullName (Join-Path $src "modules") -Force }
     Write-Host ("    overrides: " + (Get-ChildItem $ov -File).Count + " file(s) from local\modules")
+}
+# V1.50: whole-file core overrides (fb panel compositor, stride-aware draw,
+# key-intercept callbacks).  Same mechanism as local\modules: the merged copy
+# in build\src is replaced at build time.
+$ovc = Join-Path $root "local\core"
+if (Test-Path $ovc) {
+    Get-ChildItem $ovc -File | ForEach-Object { Copy-Item $_.FullName (Join-Path $src "core") -Force }
+    Write-Host ("    overrides: " + (Get-ChildItem $ovc -File).Count + " file(s) from local\core")
 }
 
 # LUT ABI header: kmod\fl4\fl4_abi.h is the single source of truth for both the
@@ -118,7 +138,10 @@ if ((-not $Core) -and (-not $Release)) {
     $sources += @(
         (Join-Path $src "modules\a7r3_gesture.c"),
         (Join-Path $src "modules\a7r3_frame_mask.c"),
-        (Join-Path $src "modules\a7r3_lut.c")
+        (Join-Path $src "modules\a7r3_lut.c"),
+        # V1.50: live-view LUT sidebar + its display-calibration compat query
+        (Join-Path $src "modules\a7r3_lut_view.c"),
+        (Join-Path $src "modules\a7r3_display_cal_compat.c")
     )
 }
 }

@@ -42,6 +42,7 @@ __pycache__/
 venv/
 .runtime/
 .toolchain/ziglang/
+.zigcache/
 
 # --- 本机下载的原始素材 / 上游副本（不参与发布）---------------------------
 /_x_p1/

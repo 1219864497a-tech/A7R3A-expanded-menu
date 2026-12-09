@@ -1095,6 +1095,11 @@ int a7r3_lut_count(void)
     return 1 + lut_visible_count();
 }
 
+int a7r3_lut_get_abi(void)
+{
+    return A7R3_LUT_ABI_CURRENT;
+}
+
 const char *a7r3_lut_get_name(int idx)
 {
     int g = lut_visible_to_global(idx);

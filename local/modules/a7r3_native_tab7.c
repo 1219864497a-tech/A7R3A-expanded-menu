@@ -6,6 +6,7 @@
 #include "a7r3_shutter_sfx.h"
 #include "a7r3_frame_mask.h"
 #include "a7r3_lut.h"
+#include "a7r3_lut_view.h"
 #include "a7r3_perf_fix.h"
 #include "a7r3_sys.h"
 
@@ -79,7 +80,12 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_LUT_HI           0x7f16  /* V1.40: LUT highlight axis */
 #define PROC_ID_EXT_LUT_SH           0x7f17  /* V1.40: LUT shadow axis */
 #define PROC_ID_EXT_PERF_FIX         0x7f18  /* V1.40: UI 60 fps toggle */
-#define PROC_ID_EXT_MAX              0x7f18
+/* V1.50: live-view LUT sidebar (a7r3_lut_view) */
+#define PROC_ID_EXT_LUTVIEW_OPEN     0x7f19
+#define PROC_ID_EXT_LUTVIEW_KEY      0x7f1a
+#define PROC_ID_EXT_LUTVIEW_SIDE     0x7f1b
+#define PROC_ID_EXT_LUTVIEW_S1       0x7f1c
+#define PROC_ID_EXT_MAX              0x7f1c
 
 /* Custom synthetic string resource IDs */
 #define STR_SYN_BASE              0x7f010000u
@@ -165,6 +171,18 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_PERF_G            0x7f010155u
 #define STR_SYN_RESET_NO          0x7f010156u /* 取消 */
 #define STR_SYN_RESET_OK          0x7f010157u /* 确定恢复全部默认 */
+
+/* V1.50: live-view LUT sidebar rows (keep clear of 0x100..0x140 and 0x1a0+) */
+#define STR_SYN_LUTVIEW_OPEN_T    0x7f010160u
+#define STR_SYN_LUTVIEW_OPEN_G    0x7f010161u
+#define STR_SYN_LUTVIEW_KEY_T     0x7f010162u
+#define STR_SYN_LUTVIEW_KEY_G     0x7f010163u
+#define STR_SYN_LUTVIEW_SIDE_T    0x7f010164u
+#define STR_SYN_LUTVIEW_SIDE_G    0x7f010165u
+#define STR_SYN_LUTVIEW_S1_T      0x7f010166u
+#define STR_SYN_LUTVIEW_S1_G      0x7f010167u
+#define STR_SYN_LUTVIEW_KEY_BASE  0x7f010168u /* 7 items */
+#define STR_SYN_LUTVIEW_SIDE_BASE 0x7f010170u /* 2 items */
 
 /* Exact 40-byte A7R3 CmnViewSettingNode layout */
 struct cmn_setting_prop_rec {
@@ -366,6 +384,12 @@ DECL_TOGGLE_ITEM(g_p3_lut_sh,   STR_SYN_LUT_SH_T,   STR_SYN_LUT_SH_G,   PROC_ID_
 DECL_TOGGLE_ITEM(g_p3_lut_fade, STR_SYN_LUT_FADE_T, STR_SYN_LUT_FADE_G, PROC_ID_EXT_LUT_FADE)
 DECL_TOGGLE_ITEM(g_p3_lut_scan, STR_SYN_LUT_SCAN_T, STR_SYN_LUT_SCAN_G, PROC_ID_EXT_LUT_RESCAN)
 
+/* V1.50: live-view LUT sidebar rows (sub-menu page 1) */
+DECL_EXEC_ITEM  (g_lutv_open, STR_SYN_LUTVIEW_OPEN_T, STR_SYN_LUTVIEW_OPEN_G, PROC_ID_EXT_LUTVIEW_OPEN)
+DECL_TOGGLE_ITEM(g_lutv_key,  STR_SYN_LUTVIEW_KEY_T,  STR_SYN_LUTVIEW_KEY_G,  PROC_ID_EXT_LUTVIEW_KEY)
+DECL_TOGGLE_ITEM(g_lutv_side, STR_SYN_LUTVIEW_SIDE_T, STR_SYN_LUTVIEW_SIDE_G, PROC_ID_EXT_LUTVIEW_SIDE)
+DECL_TOGGLE_ITEM(g_lutv_s1,   STR_SYN_LUTVIEW_S1_T,   STR_SYN_LUTVIEW_S1_G,   PROC_ID_EXT_LUTVIEW_S1)
+
 #define DECL_OPT_REC(TAG, STR_T, STR_G, ICON, STAT, VAL) \
     static const struct cmn_setting_prop_rec TAG##_recs[] = { \
         { 0x00, 0, (STR_T) }, \
@@ -391,6 +415,9 @@ DECL_OPT_REC(g_opt_off_perf, SONY_STR_OFF, STR_SYN_PERF_G,      SONY_ICON_OFF, S
 /* 恢复全部默认的确认弹窗：0 = 取消（默认光标位），1 = 执行 */
 DECL_OPT_REC(g_opt_reset_no, STR_SYN_RESET_NO, STR_SYN_RESET_G, 0u, 0u, 0u)
 DECL_OPT_REC(g_opt_reset_ok, STR_SYN_RESET_OK, STR_SYN_RESET_G, 0u, 0u, 1u)
+/* Live-view sidebar: half-press shutter exits the panel (0 = on, 1 = off) */
+DECL_OPT_REC(g_opt_on_lutv_s1,  SONY_STR_ON,  STR_SYN_LUTVIEW_S1_G, SONY_ICON_ON,  SONY_STAT_ON,  0u)
+DECL_OPT_REC(g_opt_off_lutv_s1, SONY_STR_OFF, STR_SYN_LUTVIEW_S1_G, SONY_ICON_OFF, SONY_STAT_OFF, 1u)
 
 /* Playback focus reticle style options (0=Off, 1=Small, 2=Large) */
 DECL_OPT_REC(g_opt_pb_m0, STR_SYN_SFX_MODE_OFF, STR_SYN_PB_FOCUS_G, 0u, 0u, 0u)
@@ -542,8 +569,30 @@ static void *g_sub_lut_ptrs[6] = {
     &g_sub_lut_nodes[0], &g_sub_lut_nodes[1], &g_sub_lut_nodes[2],
     &g_sub_lut_nodes[3], &g_sub_lut_nodes[4], &g_sub_lut_nodes[5]
 };
-static struct cmn_setting_node g_sub_lut_page;
-static void *g_sub_lut_page_ptrs[1] = { &g_sub_lut_page };
+/* V1.50: the LUT sub-menu is 2 pages, matching upstream v3.1:
+ *   page 1 = live-view sidebar settings (open / shortcut / side / S1 exit)
+ *   page 2 = the six tone/colour parameters */
+static struct cmn_setting_node g_sub_lut_p1_nodes[4];
+static void *g_sub_lut_p1_ptrs[4] = {
+    &g_sub_lut_p1_nodes[0], &g_sub_lut_p1_nodes[1],
+    &g_sub_lut_p1_nodes[2], &g_sub_lut_p1_nodes[3]
+};
+static struct cmn_setting_node g_sub_lut_pages[2];
+static void *g_sub_lut_page_ptrs[2] = { &g_sub_lut_pages[0], &g_sub_lut_pages[1] };
+
+/* Option tables for the sidebar settings rows. */
+static struct cmn_setting_prop_rec g_lutv_keyopt_recs[7][8];
+static struct cmn_setting_props g_lutv_keyopt_props[7];
+static struct cmn_setting_node g_lutv_keyopt_nodes[7];
+static void *g_lutv_keyopt_ptrs[7];
+
+static struct cmn_setting_prop_rec g_lutv_sideopt_recs[2][8];
+static struct cmn_setting_props g_lutv_sideopt_props[2];
+static struct cmn_setting_node g_lutv_sideopt_nodes[2];
+static void *g_lutv_sideopt_ptrs[2];
+
+static struct cmn_setting_node g_lutv_s1_nodes[2];
+static void *g_lutv_s1_ptrs[2] = { &g_lutv_s1_nodes[0], &g_lutv_s1_nodes[1] };
 
 /* stable names used by the popup hook */
 #define NODE_SFX_SEL   (&g_sub_sfx_nodes[1])
@@ -670,6 +719,12 @@ static void build_native_tree_nodes(unsigned node_vptr)
     init_seq_opt_table(node_vptr, g_lut_fade_recs, g_lut_fade_props,
                        g_lut_fade_nodes, g_lut_fade_ptrs,
                        10u, STR_SYN_LUT_FADE_BASE, STR_SYN_LUT_FADE_G);
+    init_seq_opt_table(node_vptr, g_lutv_keyopt_recs, g_lutv_keyopt_props,
+                       g_lutv_keyopt_nodes, g_lutv_keyopt_ptrs,
+                       7u, STR_SYN_LUTVIEW_KEY_BASE, STR_SYN_LUTVIEW_KEY_G);
+    init_seq_opt_table(node_vptr, g_lutv_sideopt_recs, g_lutv_sideopt_props,
+                       g_lutv_sideopt_nodes, g_lutv_sideopt_ptrs,
+                       2u, STR_SYN_LUTVIEW_SIDE_BASE, STR_SYN_LUTVIEW_SIDE_G);
 
     /* page 1 */
     zero_node(&g_p1_nodes[0], node_vptr, g_ev_opt_ptrs,     2, &g_p1_ev_props);
@@ -681,7 +736,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
 
     /* page 2 */
     zero_node(&g_p2_nodes[0], node_vptr, g_sub_sfx_page_ptrs, 1, &g_sub_sfx_root_props);
-    zero_node(&g_p2_nodes[1], node_vptr, g_sub_lut_page_ptrs, 1, &g_sub_lut_root_props);
+    zero_node(&g_p2_nodes[1], node_vptr, g_sub_lut_page_ptrs, 2, &g_sub_lut_root_props);
     zero_node(&g_p2_nodes[2], node_vptr, g_lut_pack_ptrs, A7R3_LUT_MAX_PACKS + 1, &g_p3_lut_pack_props);
     zero_node(&g_p2_nodes[3], node_vptr, g_lut_opt_ptrs, A7R3_LUT_MAX_TOTAL, &g_p3_lut_sel_props);
     zero_node(&g_p2_nodes[4], node_vptr, g_lut_scan_opt_ptrs, 2, &g_p3_lut_scan_props);
@@ -701,7 +756,16 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_lut_nodes[3], node_vptr, g_lut_hi_ptrs,   13, &g_p3_lut_hi_props);
     zero_node(&g_sub_lut_nodes[4], node_vptr, g_lut_sh_ptrs,   13, &g_p3_lut_sh_props);
     zero_node(&g_sub_lut_nodes[5], node_vptr, g_lut_fade_ptrs, 10, &g_p3_lut_fade_props);
-    zero_node(&g_sub_lut_page, node_vptr, g_sub_lut_ptrs, 6, &g_subpage_props);
+    zero_node(&g_sub_lut_pages[1], node_vptr, g_sub_lut_ptrs, 6, &g_subpage_props);
+
+    /* V1.50: sub-menu page 1 — live-view sidebar settings */
+    zero_node(&g_lutv_s1_nodes[0], node_vptr, NULL, 0, &g_opt_on_lutv_s1_props);
+    zero_node(&g_lutv_s1_nodes[1], node_vptr, NULL, 0, &g_opt_off_lutv_s1_props);
+    zero_node(&g_sub_lut_p1_nodes[0], node_vptr, NULL,                  0, &g_lutv_open_props);
+    zero_node(&g_sub_lut_p1_nodes[1], node_vptr, g_lutv_keyopt_ptrs,    7, &g_lutv_key_props);
+    zero_node(&g_sub_lut_p1_nodes[2], node_vptr, g_lutv_sideopt_ptrs,   2, &g_lutv_side_props);
+    zero_node(&g_sub_lut_p1_nodes[3], node_vptr, g_lutv_s1_ptrs,        2, &g_lutv_s1_props);
+    zero_node(&g_sub_lut_pages[0], node_vptr, g_sub_lut_p1_ptrs, 4, &g_subpage_props);
 
     zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 5, &g_page1_props);
     zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 6, &g_page2_props);
@@ -897,6 +961,32 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_LUT_SH_T:    return "LUT 阴影";
     case STR_SYN_LUT_SH_G:
         return a7r3_lut_is_ready() ? "调整 LUT 的阴影抬升 (-6 至 +6)" : "未加载 a7r3_fl4.ko 内核模块，当前不可用";
+    /* V1.50: live-view sidebar */
+    case STR_SYN_LUTVIEW_OPEN_T: return "打开实时 LUT 浮窗";
+    case STR_SYN_LUTVIEW_OPEN_G:
+        return a7r3_lut_view_is_ready()
+            ? "退回取景并弹出 1/4 屏侧边浮窗，直接调风格与全部参数"
+            : "浮窗模块未就绪，当前不可用";
+    case STR_SYN_LUTVIEW_KEY_T:  return "浮窗唤出键";
+    case STR_SYN_LUTVIEW_KEY_G:
+        return a7r3_lut_view_is_ready()
+            ? "在取景页长按该键 0.45 秒唤出浮窗，再长按关闭"
+            : "浮窗模块未就绪，当前不可用";
+    case STR_SYN_LUTVIEW_SIDE_T: return "浮窗停靠位置";
+    case STR_SYN_LUTVIEW_SIDE_G:
+        return a7r3_lut_view_is_ready() ? "选择浮窗停靠在屏幕左侧或右侧" : "浮窗模块未就绪，当前不可用";
+    case STR_SYN_LUTVIEW_S1_T:   return "半按快门退出浮窗";
+    case STR_SYN_LUTVIEW_S1_G:
+        return a7r3_lut_view_is_ready() ? "开启后半按快门关闭浮窗，对焦事件照常透传" : "浮窗模块未就绪，当前不可用";
+    case STR_SYN_LUTVIEW_KEY_BASE + 0u: return "关闭";
+    case STR_SYN_LUTVIEW_KEY_BASE + 1u: return "长按 Fn";
+    case STR_SYN_LUTVIEW_KEY_BASE + 2u: return "长按 MENU";
+    case STR_SYN_LUTVIEW_KEY_BASE + 3u: return "长按 C1";
+    case STR_SYN_LUTVIEW_KEY_BASE + 4u: return "长按 C2";
+    case STR_SYN_LUTVIEW_KEY_BASE + 5u: return "长按 C3";
+    case STR_SYN_LUTVIEW_KEY_BASE + 6u: return "长按 C4";
+    case STR_SYN_LUTVIEW_SIDE_BASE + 0u: return "左侧";
+    case STR_SYN_LUTVIEW_SIDE_BASE + 1u: return "右侧";
     case STR_SYN_PERF_T:      return "UI 60fps 加速";
     case STR_SYN_PERF_G:
         return a7r3_perf_fix_is_ready()
@@ -1067,6 +1157,11 @@ static int is_lut_proc(int proc_id)
            proc_id == PROC_ID_EXT_LUT_HI || proc_id == PROC_ID_EXT_LUT_SH;
 }
 
+static int is_lutview_proc(int proc_id)
+{
+    return proc_id >= PROC_ID_EXT_LUTVIEW_OPEN && proc_id <= PROC_ID_EXT_LUTVIEW_S1;
+}
+
 static void do_reset_all(void);
 
 __attribute__((noinline))
@@ -1140,6 +1235,18 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
             return 1;
         case PROC_ID_EXT_LUT_RESCAN:
             *out_val = 0;
+            return 1;
+        case PROC_ID_EXT_LUTVIEW_OPEN:
+            *out_val = 0;
+            return 1;
+        case PROC_ID_EXT_LUTVIEW_KEY:
+            *out_val = a7r3_lut_view_get_shortcut();
+            return 1;
+        case PROC_ID_EXT_LUTVIEW_SIDE:
+            *out_val = a7r3_lut_view_get_side();
+            return 1;
+        case PROC_ID_EXT_LUTVIEW_S1:
+            *out_val = a7r3_lut_view_get_s1_exit() ? 0 : 1;
             return 1;
         default:
             *out_val = 0;
@@ -1231,6 +1338,17 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
             return 1;
         case PROC_ID_EXT_LUT_RESCAN:
             return 1;
+        case PROC_ID_EXT_LUTVIEW_OPEN:
+            return 1;
+        case PROC_ID_EXT_LUTVIEW_KEY:
+            a7r3_lut_view_set_shortcut(val);
+            return 1;
+        case PROC_ID_EXT_LUTVIEW_SIDE:
+            a7r3_lut_view_set_side(val);
+            return 1;
+        case PROC_ID_EXT_LUTVIEW_S1:
+            a7r3_lut_view_set_s1_exit(val == 0 ? 1 : 0);
+            return 1;
         default:
             return 1;
         }
@@ -1248,6 +1366,8 @@ static int mgr_is_grayout_hook(void *mgr, int proc_id)
         return 1;
     if (proc_id == PROC_ID_EXT_PERF_FIX && !a7r3_perf_fix_is_ready())
         return 1;
+    if (is_lutview_proc(proc_id) && !a7r3_lut_view_is_ready())
+        return 1;
     if (is_ext_proc(proc_id))
         return 0;
     return g_real_is_grayout(mgr, proc_id);
@@ -1261,6 +1381,8 @@ static int mgr_is_grayout_val_hook(void *mgr, int proc_id, int val)
     if (is_lut_proc(proc_id) && !a7r3_lut_is_ready())
         return 1;
     if (proc_id == PROC_ID_EXT_PERF_FIX && !a7r3_perf_fix_is_ready())
+        return 1;
+    if (is_lutview_proc(proc_id) && !a7r3_lut_view_is_ready())
         return 1;
     if (is_ext_proc(proc_id))
         return 0;
@@ -1302,6 +1424,7 @@ static void do_reset_all(void)
     a7r3_frame_mask_set_ratio(0);
     a7r3_frame_mask_set_style(0);
     a7r3_lut_reset();
+    a7r3_lut_view_reset();
     a7r3_shutter_sfx_reset();
     a7r3_perf_fix_reset();
     a7r3_log_hex("SDK_TAB7_RESET=", 1UL);
@@ -1323,6 +1446,10 @@ static int mgr_exec_hook(void *mgr, int proc_id)
             return 1;
         case PROC_ID_EXT_RESET_ALL:
             do_reset_all();
+            return 1;
+        case PROC_ID_EXT_LUTVIEW_OPEN:
+            a7r3_lut_view_request_open_from_menu();
+            a7r3_log_hex("SDK_TAB7_LVOPEN=", 1UL);
             return 1;
         default:
             return 1;

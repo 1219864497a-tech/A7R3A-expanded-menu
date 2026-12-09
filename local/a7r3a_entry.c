@@ -27,6 +27,7 @@
 #include "a7r3_frame_mask.h"
 extern unsigned long a7r3_frame_mask_stat(int idx);
 #include "a7r3_lut.h"
+#include "a7r3_lut_view.h"
 #include "a7r3_perf_fix.h"
 #include "a7r3_native_tab7.h"
 #include "a7r3a_offsets.h"
@@ -37,6 +38,7 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #define GATE_NEW  "/tmp_bt/addon_new"
 #define GATE_GRID "/tmp_bt/addon_grid"
 #define GATE_NOSFX "/tmp_bt/addon_nosfx"   /* A7R3A: UI-only bisect (no sfx) */
+#define GATE_NOLVIEW "/tmp_bt/addon_nolview" /* V1.50: LUT stays, sidebar off */
 
 extern int pthread_create(unsigned long *tid, const void *attr,
                           void *(*fn)(void *), void *arg)
@@ -360,7 +362,7 @@ static void *port_worker(void *arg)
     unsigned last_stat_ms = 0u;
     unsigned last_sfx_ms = 0u;
     int new_features;
-    int want_gesture = 0, want_lut = 0, want_grid = 0;
+    int want_gesture = 0, want_lut = 0, want_grid = 0, want_lview = 0;
     unsigned mask;
 
     (void)arg;
@@ -477,6 +479,17 @@ static void *port_worker(void *arg)
         a7r3_log_str("SDK_NEW_LUT_BEFORE\n");
         a7r3_lut_install();
         a7r3_log_str("SDK_NEW_LUT_AFTER\n");
+        /* V1.50: the sidebar needs the frame buffer + input hooks, so it only
+         * comes up when i1 and i2 are in the mask and addon_nolview is absent. */
+        want_lview = want_lut &&
+                     (mask == 0u || ((mask & 1u) && (mask & 2u))) &&
+                     !a7r3_file_exists(GATE_NOLVIEW);
+        a7r3_log_hex("SDK_WANT_LVIEW=", (unsigned long)want_lview);
+        if (want_lview) {
+            a7r3_log_str("SDK_LUTVIEW_BEFORE\n");
+            a7r3_lut_view_install();
+            a7r3_log_str("SDK_LUTVIEW_AFTER\n");
+        }
     }
     /* frame mask still has 8 unverified offsets; it fails closed on its own
      * (SDK_MASK_MISMATCH) but we keep it behind its own gate anyway. */
@@ -532,6 +545,8 @@ static void *port_worker(void *arg)
                 if (new_features) {
                     a7r3_gesture_set_enabled(0);
                     a7r3_lut_select(0);
+                    if (want_lview)
+                        a7r3_lut_view_remove();
                     a7r3_native_tab7_remove();
                     a7r3_lut_remove();
                     a7r3_gesture_remove();
@@ -557,6 +572,8 @@ static void *port_worker(void *arg)
 
         if (want_gesture)
             a7r3_gesture_tick();
+        if (want_lview)
+            a7r3_lut_view_tick();
         if (want_grid)
             a7r3_frame_mask_tick();
         a7r3_menu_touch_tick();
