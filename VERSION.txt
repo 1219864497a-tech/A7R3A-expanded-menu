@@ -1,11 +1,33 @@
 A7R3A 拓展菜单
-版本：V1.50
+版本：V1.70
 项目名：A7R3A-拓展菜单（A7R3A Expanded Menu）
 性质：纯 RAM 注入 · 低风险 · 未固化（不写 Flash，拔电池即完全恢复）
 适用：ILCE-7RM3A（A7R3A），fw 1.00 / build 37161_01.2021032401
-日期：2026-12-09（V1.50）
+日期：2026-12-09（V1.70）
 作者：A7R3A port（基于 Kevin2651486613/a7r3-ram-extension-menu，MIT/GPL-3.0）
 
+V1.70 变更（2026-12-09）——一键注入稳定化（4:3 实验下线）
+  一、一键注入按上游逻辑重做（对应上游 action_one_click 的结构）
+  - 一键注入.cmd 自提权：net session 检测 + Start-Process -Verb RunAs，全程只弹一次 UAC
+  - test.ps1 -OneClick 在同一个提权进程里绑 libusb-win32，退出前自动还原
+    （根目录放 keep-driver.txt 可保留驱动，方便连续调试）
+  - 注入器把 on_wait_senser 接进 deploy_ram 的等待循环：相机换驱动后自己翻成 Service Mode
+    (0x0336) 时立刻补绑，不再出现 "No devices found"
+  - 注入器新增"开门前自愈"：枚举不到设备时先补绑 0x0336 再重试（6 次 × 1.5 s）
+  二、驱动 / 型号相关修正
+  - 临时 INF 设备名补上型号：Sony ILCE-7RM3A MSC / Service Mode (Temp libusb)
+  - 旧版遗留的 ILCE-7RM3 占位名会被识别并按正确名字重绑一次；型号门禁保持严格
+    （必须匹配 ILCE-7RM3A，不放宽）
+  - live 模块探针不再触发 MSC→Service 切换，一键流程前两步从 10~30 s 降到 < 1 s
+  三、原生 4:3 实验下线
+  - 用户态尺寸页 + 内核 FD_ASPECT43 整条实验移除：实机验证「能选到 4:3 尺寸，但可拍
+    张数变 0」，根因在 R3A 的尺寸/容量链（MprCtrlStillMgr::GetStillSize 的表里没有 4:3
+    行），不在菜单层。内核模块回到 B门 14-bit 状态（.ko 18,808 B）。
+  四、发布物
+  - build/addon_lut.so 626,076 B（14bit 基线 + 注入修复，不含 4:3）
+  - 上游 LUT 风格包（v3.1 default-18.bin）下载链接见 README
+  - 手机注入器目标版本 v1.7.0：内置 addon_lut.so / a7r3_fl4_r3a.ko 需与桌面 V1.70 一致
+    （payload 见 _phone/a7r3a/，APK 需用原签名重新打包）
 V1.50 变更（2026-12-09）——一次发版，三块内容
   一、实时 LUT 浮窗（移植上游 v3.1 a7r3_lut_view）
   - 取景页长按 Fn/MENU/C1~C4 唤出 168x416（约 1/4 屏）侧边浮窗（默认 = 长按 Fn），7 行一屏：

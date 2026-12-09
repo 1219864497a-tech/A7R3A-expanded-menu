@@ -86,7 +86,7 @@ Write-Host ("[*] python : " + $py) -ForegroundColor DarkGray
 # reliable than a .cmd with Chinese paths and escaped quotes).
 if ($OneClick) {
     try { Start-Transcript -Path (Join-Path $root "inject-log.txt") -Append -Force | Out-Null } catch { }
-    Write-Host "=== A7R3A 拓展菜单 V1.50（实时浮窗 · LUT 200% · .zplook） ===" -ForegroundColor Cyan
+    Write-Host "=== A7R3A 拓展菜单 V1.70（实时浮窗 · LUT 200% · .zplook） ===" -ForegroundColor Cyan
     Write-Host "    纯 RAM 注入 · 低风险 · 未固化（拔电池即恢复）" -ForegroundColor DarkGray
     Write-Host ""
 

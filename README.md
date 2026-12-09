@@ -1,6 +1,6 @@
-# A7R3A 拓展菜单 V1.50（纯 RAM 注入 · 含 LUT · 实时浮窗 · 强度 200% · .zplook）
+# A7R3A 拓展菜单 V1.70（纯 RAM 注入 · 含 LUT · 实时浮窗 · 强度 200% · .zplook）
 
-> **版本 V1.50** ｜ **纯 RAM 注入 · 低风险 · 未固化**
+> **版本 V1.70** ｜ **纯 RAM 注入 · 低风险 · 未固化**
 > 不写 Flash、不做任何持久化修改；**拔电池即完全恢复**。
 > 适用机型：**ILCE-7RM3A（A7R3A）**，fw 1.00 / build `37161_01.2021032401`。
 > 其它机型（A7R3 / A7M3…）偏移完全不同，程序会**拒绝注入**。
@@ -46,6 +46,23 @@ OK 确认、MENU 取消并还原快照、半按 S1 可退出且对焦透传、�
 **UI 60fps 加速改为默认开**（第 1 页可关，`quit` 可卸载）。
 详见 [docs/LUT-VIEW.md](docs/LUT-VIEW.md)、[docs/ZPLOOK.md](docs/ZPLOOK.md)、`VERSION.txt`。
 
+V1.70 变更（2026-12-09，一键注入稳定化）：
+**一键注入按上游逻辑重做**：`一键注入.cmd` 自提权（全程一次 UAC），
+`test.ps1 -OneClick` 在同一个提权进程里绑/还 libusb-win32，注入器把 `on_wait_senser`
+接进等待循环 —— 相机换驱动后自己翻成 Service Mode（`0x0336`）的瞬间就补绑，
+不再出现 `No devices found`；枚举不到设备时还会先补绑再重试 6×1.5 s。
+**驱动/型号修正**：临时 INF 名补上型号（`Sony ILCE-7RM3A MSC / Service Mode (Temp libusb)`），
+旧占位名会被识别并按正确名字重绑一次；**型号门禁保持严格**（必须 `ILCE-7RM3A`）。
+**live 模块探针**不再触发 MSC→Service 切换，前两步从 10~30 s 降到 < 1 s。
+**原生 4:3 实验下线**：实机确认「能选到 4:3 尺寸、但可拍张数变 0」，根因在 R3A 尺寸/容量链
+（`GetStillSize` 表里没有 4:3 行），不在菜单层；相关代码/开关/文档已移除，内核模块回到
+B门 14-bit 状态（`.ko` 18,808 B）。
+
+**上游 LUT 风格包（对应上游 v3.1）**：
+[`default-18.bin`](https://github.com/Kevin2651486613/a7r3-ram-extension-menu/releases/download/v3.1/default-18.bin)
+（38,832 B，18 组风格，MIT，来源 [dino2048/ZV-E10-Custom-LUT](https://github.com/dino2048/ZV-E10-Custom-LUT)，
+SHA-256 `10324993f97fbacf9772739eb8afb8ac84bbd7f244bb5510ac8b588d3d13484f`）。
+放到 SD 卡 `LUT/` 或 `ZVC/` 目录，即可在「SD 卡 LUT 包」里选择。
 V1.40 变更（2026-12-08，已实机验证）：
 **UI 60fps 加速**（上游 v3.1 `a7r3_perf_fix`，第 1 页开关，默认关、可卸载）；
 **LUT 高光 / 阴影** + 对比度/饱和度/高光/阴影统一 **-6..+6 十三档**；
@@ -53,8 +70,8 @@ V1.40 变更（2026-12-08，已实机验证）：
 **EV 拨盘去重**（上游 #5，修一次点击走两行）；
 「恢复全部默认设置」改为**二次确认弹窗**（防误触）。
 详见 [docs/PERF-60FPS.md](docs/PERF-60FPS.md) 与 `VERSION.txt`。
-手机注入器同步到 **A7R3A INJECTOR v1.6.0**（原 A7R3Probe；内置 `addon_lut.so`
-为 V1.40；只支持 A7R3A，SO / KO 固定内置）。
+手机注入器目标版本 **A7R3A INJECTOR v1.7.0**（原 A7R3Probe / CinePivot；内置 `addon_lut.so` 与 `a7r3_fl4_r3a.ko`
+须与桌面 V1.70 一致；只支持 A7R3A，SO / KO 固定内置。桌面的 payload 镜像见 `_phone/a7r3a/`，APK 需用原签名重新打包）。
 
 ---
 
@@ -221,7 +238,7 @@ SD 卡位置与文件格式（20 字节头 + 每条 2156 字节 + CRC32）、刷
 - A7R3A 的 USB：大容量存储 `0x0D99`、服务模式 `0x0336`；libdl 偏移 `0xBB1/0xDED`
 - LUT 会合并成单一 bundle 走 `/tmp_bt/a7r3_looks.bin`，并尝试复制到卡里带 `DCIM` 的卷的 `LUT/`
 
-> **V1.50 说明**：本轮发布的是桌面版 `.so`。手机 APK 内置的仍是 V1.40 菜单模块；把它和 V1.50 的 `.ko` 一起用**不会出错**——ABI 握手会记 `SDK_LUT_ABI_MISMATCH=2` 并自动降到10 档强度（浮窗/PP 旁路/.zplook 仍是 V1.50 `.so` 才有的能力）。
+> **V1.70 说明**：桌面与手机两端都对齐到 V1.70 的 `addon_lut.so`（626,076 B）与 `a7r3_fl4_r3a.ko`（18,808 B）。若手机 APK 仍是旧内置（V1.40 的 `.so`），与 V1.70 的 `.ko` 混用**不会出错**——ABI 握手会记 `SDK_LUT_ABI_MISMATCH=2` 并自动降到 10 档强度，但浮窗 / PP 旁路 / .zplook 需要 V1.70 的 `.so` 才有。
 
 > **A7R3A 必须手选机型**：机身 USB 型号串不区分 R3A，自动识别会装错内核模块（`-22`）。
 > 细节见 [docs/MOBILE-INJECT.md](docs/MOBILE-INJECT.md)。
