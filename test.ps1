@@ -303,10 +303,20 @@ if (-not (Test-Path $So)) { throw "module not found: $So" }
 # the OLD configuration - which reads as "nothing changed". Ask the camera, not
 # a local file: /tmp_bt is RAM, so addon_live disappears exactly on a real boot.
 Write-Host "`n[*] checking for a module already live in this boot ..." -ForegroundColor DarkGray
-$prevEap = $ErrorActionPreference
-$ErrorActionPreference = "Continue"
-$probe = (& $py "$root\host\r3a_inject.py" --status 2>&1 | Out-String)
-$ErrorActionPreference = $prevEap
+# 这一步只是"提示性检查"，绝不能去驱动 MSC->Service Mode 的切换：相机还在大容量存储
+# 模式时那会花 10~30s（认证 + 等 0x0336 + 补绑驱动），而这时本来不可能有 live 模块
+# （注入后相机会停在 Service Mode）。所以只在相机已处于 Service Mode 时才真去读。
+$svcDev = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+            Where-Object { $_.InstanceId -match 'PID_(0336|02A9)' })
+if ($svcDev.Count -eq 0) {
+    Write-Host "    camera is still in mass-storage mode - skipped (the injector handles the switch)" -ForegroundColor DarkGray
+    $probe = ""
+} else {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $probe = (& $py "$root\host\r3a_inject.py" --status 2>&1 | Out-String)
+    $ErrorActionPreference = $prevEap
+}
 if ($probe -match 'addon_live') {
     if (-not $Force) {
         Write-Host ""
