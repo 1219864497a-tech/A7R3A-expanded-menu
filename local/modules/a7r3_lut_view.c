@@ -56,7 +56,7 @@ static int g_installed;
 static int g_ready;
 static volatile int g_open;
 
-static int g_shortcut_mode = A7R3_LUTVIEW_SHORTCUT_OFF;
+static int g_shortcut_mode = A7R3_LUTVIEW_SHORTCUT_FN; /* V1.50: default wake key */
 static int g_side = A7R3_LUTVIEW_SIDE_LEFT;
 static int g_s1_exit = 1;
 static int g_dirty;
@@ -882,7 +882,8 @@ void a7r3_lut_view_set_s1_exit(int enable)
 
 void a7r3_lut_view_reset(void)
 {
-    a7r3_lut_view_set_shortcut(A7R3_LUTVIEW_SHORTCUT_OFF);
+    /* Default state: long-press Fn opens the sidebar. */
+    a7r3_lut_view_set_shortcut(A7R3_LUTVIEW_SHORTCUT_FN);
     a7r3_lut_view_set_side(A7R3_LUTVIEW_SIDE_LEFT);
     a7r3_lut_view_set_s1_exit(1);
 }

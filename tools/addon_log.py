@@ -53,10 +53,11 @@ def main() -> int:
             problems.append(f"{k}={v[k]} (must be 0)")
     alive = any(m in v for m in ALIVE_MARKERS) or any(
         m in ln for ln in lines for m in ALIVE_MARKERS)
+    infos = []
     if not alive:
-        # a tail dump can start mid-file; say so instead of crying FAIL
-        warns.append("no alive marker in this dump (log may be truncated to the tail, "
-                     "or several module copies wrote into it)")
+        # A tail dump can start mid-file: informational, the summary below still
+        # proves whether the module is up (SDK_BASE_*, SDK_TAB7_INSTALLED=1 ...).
+        infos.append("no alive marker line in this dump (tail dump or log rotation)")
     for k in FATAL_KEYS:
         if k in v:
             problems.append(f"{k} present -> {v[k] if not isinstance(v[k], bool) else 'seen'}")
@@ -66,7 +67,6 @@ def main() -> int:
 
     if v.get("SDK_NEW_FEATURES", 0) not in (0, 1):
         warns.append("SDK_NEW_FEATURES has an unexpected value")
-    infos = []
     if not any(k in v for k in HIT_KEYS):
         infos.append("no hook-hit counters yet (normal if you have not touched the UI)")
 
