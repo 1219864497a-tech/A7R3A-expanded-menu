@@ -39,8 +39,8 @@ V1.40 变更（2026-12-08，已实机验证）：
 **EV 拨盘去重**（上游 #5，修一次点击走两行）；
 「恢复全部默认设置」改为**二次确认弹窗**（防误触）。
 详见 [docs/PERF-60FPS.md](docs/PERF-60FPS.md) 与 `VERSION.txt`。
-手机注入器同步到 **A7R3Probe v1.5.2**（内置 `addon_lut.so` 为 V1.40；
-只支持 A7R3A，SO / KO 可选 内置 / GitHub 同步 / 本地选择）。
+手机注入器同步到 **A7R3A INJECTOR v1.6.0**（原 A7R3Probe；内置 `addon_lut.so`
+为 V1.40；只支持 A7R3A，SO / KO 固定内置）。
 
 ---
 
@@ -200,10 +200,10 @@ SD 卡位置与文件格式（20 字节头 + 每条 2156 字节 + CRC32）、刷
 
 | 方式 | 说明 |
 |---|---|
-| **单 APK**（推荐） | `A7R3Probe`，内置 Python 运行时，不装 Termux；注入页把「机型」选 **A7R3A** |
+| **单 APK**（推荐） | `A7R3A INJECTOR`（原 A7R3Probe），内置 Python 运行时，不装 Termux；只支持 A7R3A |
 | Termux 脚本 | `inject --with-lut --model A7R3A` |
 
-- 下载：<https://github.com/1219864497a-tech/a7r3-toolkit/releases/tag/v1.5.2>
+- 下载：<https://github.com/1219864497a-tech/a7r3-toolkit/releases/latest>
 - A7R3A 的 USB：大容量存储 `0x0D99`、服务模式 `0x0336`；libdl 偏移 `0xBB1/0xDED`
 - LUT 会合并成单一 bundle 走 `/tmp_bt/a7r3_looks.bin`，并尝试复制到卡里带 `DCIM` 的卷的 `LUT/`
 

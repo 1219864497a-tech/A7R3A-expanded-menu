@@ -6,12 +6,13 @@
 
 | 方式 | 形态 | 适用 |
 |---|---|---|
-| **单 APK**（推荐） | `A7R3Probe`，内置 CPython 运行时，不装 Termux | 普通用户 |
+| **单 APK**（推荐） | `A7R3A INJECTOR`（原 A7R3Probe），内置 CPython 运行时 | 普通用户 |
 | Termux 脚本 | `mobile/termux/*.py`，`inject --with-lut --model A7R3A` | 想改脚本/看日志 |
 
 - 单 APK 下载：<https://github.com/1219864497a-tech/a7r3-toolkit/releases>
 - 源码分支：`feat/a7r3a`（上游 PR：<https://github.com/YN-error/a7r3-toolkit/pull/1>）
-- **v1.5.2 起手机端只支持 A7R3A**：注入页不再有机型选择，R3 的 SO/KO 已从包内移除
+- **v1.6.0 起改名 A7R3A INJECTOR、包名 `com.a7r3a.injector`**：独立应用，不再覆盖旧版/上游；
+  只支持 A7R3A；SO / KO 固定使用内置资源（GitHub 同步与本地覆盖入口已删除）
 - SO / KO 三种来源：**内置**（随 APK）/ **GitHub 同步**（拉本仓库最新 Release 的
   zip，失败回退 raw/main）/ **本地选择**（系统文件选择器，导入前校验 ELF/vermagic）；
   覆盖文件在 App 私有目录，不改 APK、不写卡，「恢复内置」一键还原
@@ -36,7 +37,7 @@
 
 ## 二、APK 用法
 
-1. 安装 `A7R3Probe-v1.5.2.apk`（debug 签名，覆盖安装即可，不用卸载旧版）；
+1. 安装 `A7R3A-INJECTOR-v1.6.0.apk`（debug 签名；新包名，可与旧版并存）；
 2. 相机 `MENU → 设置 → USB连接 → 大容量存储`，OTG 接到手机；
 3. 注入页「机型」选 **A7R3A**，按需勾选「启用 LUT」；
 4. 点「一键注入」，**两次授权弹窗都点允许**（MSC 一次、切换后的 `0336` 一次）；
@@ -90,5 +91,5 @@ sync_r3a.py 会把桌面 `dist/addon_lut.so`（以及 `prebuilt/` 的 `.ko`、�
 `lut/*.bin`）复制到 fork 的 `prebuilt/r3a/` —— 也就是 APK 里的 SO/KO。
 `--dry` 可以先看差异；
 elease_a7r3a.py 会自动把 versionCode +1、
-改 APK 里显示的版本号、构建 out/A7R3Probe.apk、建 release 并上传。
+改 APK 里显示的版本号、构建 out/A7R3A-INJECTOR.apk、建 release 并上传。
 详细说明见 fork 的 ndroid/A7R3Probe/README.md。
