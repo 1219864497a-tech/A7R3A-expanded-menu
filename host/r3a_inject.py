@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import struct
 import sys
+import time
 from pathlib import Path
 
 # 发布版路径（与开发工作区不同）：
@@ -106,6 +107,59 @@ def resolve() -> dict[str, int]:
     }
 
 
+def _senser_wait_callback():
+    """deploy_ram callback: bind 0x0336 while the camera flips to Service Mode.
+
+    Same idea as upstream's action_one_click(): the whole flow runs in ONE
+    elevated process (一键注入.cmd self-elevates), so the freshly enumerated
+    Service Mode node can be bound from inside deploy_ram's wait loop.
+    """
+    try:
+        from win_usb_driver import ensure_service_mode_driver_ready
+    except Exception:
+        return None
+    seen: set[int] = set()
+
+    def _cb() -> bool:
+        try:
+            return bool(ensure_service_mode_driver_ready(seen))
+        except Exception as exc:
+            print(f"[!] 补绑 Service Mode 驱动失败: {exc}")
+            return False
+
+    return _cb
+
+
+def _open_terminal(D, driver, force, on_wait):
+    """ensure_service_terminal + bind the Service Mode node if it is not open yet.
+
+    Binding MSC to libusb-win32 makes the camera re-enumerate as Service Mode
+    (0x0336).  Windows does not always apply the pre-registered INF, so libusb
+    sees nothing at all and deploy_ram raises "No Sony device found" before its
+    MSC wait loop -- and therefore before on_wait_senser -- is ever reached.
+    In the one-click flow we are elevated, so bind it here and retry.
+    """
+    last = None
+    for attempt in range(6):
+        try:
+            return D.ensure_service_terminal(driver, force=force, on_wait_senser=on_wait)
+        except Exception as exc:
+            last = exc
+            msg = str(exc)
+            if "No Sony device found" not in msg and "Timed out waiting for Service Mode" not in msg:
+                raise
+            print(f"[!] {msg.splitlines()[0]}")
+            bound = False
+            if on_wait is not None:
+                try:
+                    bound = bool(on_wait())
+                except Exception:
+                    bound = False
+            print("[*] 相机正在切 Service Mode，%s 后重试（%d/6）..." %
+                  ("已补绑驱动" if bound else "等设备就绪", attempt + 1))
+            time.sleep(1.5)
+    raise last
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--so", type=Path, default=WS / "build" / "smoke2.so")
@@ -145,7 +199,7 @@ def main() -> int:
         import time
 
         with D.open_usb_drivers() as driver:
-            dev = D.ensure_service_terminal(driver, force=False, on_wait_senser=wait_cb)
+            dev = _open_terminal(D, driver, False, wait_cb)
             sh = lambda cmd, timeout=15: D.shell_command(dev, cmd, timeout=timeout)
             print("[*] 写入卸载标记 /tmp_bt/addon_quit ...")
             print(sh(": > /tmp_bt/addon_quit; echo QUIT_RC_$?"))
@@ -164,7 +218,7 @@ def main() -> int:
         import deploy_ram as D  # noqa: E402
 
         with D.open_usb_drivers() as driver:
-            dev = D.ensure_service_terminal(driver, force=False, on_wait_senser=wait_cb)
+            dev = _open_terminal(D, driver, False, wait_cb)
             sh = lambda cmd, timeout=15: D.shell_command(dev, cmd, timeout=timeout)
             print("[*] /proc/mounts 里的 tmp_bt:")
             print(sh("/bin/busybox grep ' /tmp_bt ' /proc/mounts || echo '(未挂载)'"))
@@ -203,7 +257,7 @@ def main() -> int:
 
     if a.cmd is not None:
         with D.open_usb_drivers() as driver:
-            dev = D.ensure_service_terminal(driver, force=a.force, on_wait_senser=wait_cb)
+            dev = _open_terminal(D, driver, a.force, wait_cb)
             sh = lambda cmd, timeout=120: D.shell_command(dev, cmd, timeout=timeout)
             print(sh(a.cmd))
         return 0
@@ -214,7 +268,7 @@ def main() -> int:
         data = ko.read_bytes()
         remote = "/tmp_bt/" + ko.name
         with D.open_usb_drivers() as driver:
-            dev = D.ensure_service_terminal(driver, force=a.force, on_wait_senser=wait_cb)
+            dev = _open_terminal(D, driver, a.force, wait_cb)
             backend = D.SenserPlatformBackend(D.SonySenserCamera(dev))
             sh = lambda cmd, timeout=240: D.shell_command(dev, cmd, timeout=timeout)
             print(sh("cat /proc/version").strip()[:120])
@@ -244,7 +298,7 @@ def main() -> int:
     print(f"[*] 待注入: {a.so}  ({a.so.stat().st_size:,} B)")
 
     with D.open_usb_drivers() as driver:
-        dev = D.ensure_service_terminal(driver, force=a.force, on_wait_senser=wait_cb)
+        dev = _open_terminal(D, driver, a.force, wait_cb)
         backend = D.SenserPlatformBackend(D.SonySenserCamera(dev))
         sh = lambda cmd, timeout=15: D.shell_command(dev, cmd, timeout=timeout)
         return D.cmd_deploy(backend, sh, a.so, False, force=a.force)

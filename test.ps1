@@ -275,7 +275,10 @@ if (-not (Test-Path $So)) { throw "module not found: $So" }
 # the OLD configuration - which reads as "nothing changed". Ask the camera, not
 # a local file: /tmp_bt is RAM, so addon_live disappears exactly on a real boot.
 Write-Host "`n[*] checking for a module already live in this boot ..." -ForegroundColor DarkGray
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 $probe = (& $py "$root\host\r3a_inject.py" --status 2>&1 | Out-String)
+$ErrorActionPreference = $prevEap
 if ($probe -match 'addon_live') {
     if (-not $Force) {
         Write-Host ""
