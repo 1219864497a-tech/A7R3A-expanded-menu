@@ -319,7 +319,7 @@ def ensure_camera_driver_for_entry() -> dict:
             else:
                 cur_drv = d["service"] or "无驱动"
                 print(f"[*] 服务模式设备 0x054C:0x{d['pid']:04X} 当前驱动为 {cur_drv} (Status={d['status']})，正在切换为 libusb-win32...")
-                install_libusb0_for_pid(SONY_VID, d["pid"], "Sony Service Mode (Temp libusb)")
+                install_libusb0_for_pid(SONY_VID, d["pid"], "Sony ILCE-7RM3A Service Mode (Temp libusb)")
             return {"mode": "senser", "pid": d["pid"]}
 
     msc_devs = [
@@ -343,7 +343,7 @@ def ensure_camera_driver_for_entry() -> dict:
             if d["service_lower"] in ("libusbk", "winusb") or not d["service_lower"]:
                 cur_drv = d["service"] or "无驱动"
                 print(f"[*] 检测到 0x054C:0x{d['pid']:04X} 当前使用 {cur_drv} (Status={d['status']})，正在切换为临时 libusb-win32...")
-            install_libusb0_for_pid(SONY_VID, d["pid"], "Sony ILCE-7RM3 MSC (Temp libusb)")
+            install_libusb0_for_pid(SONY_VID, d["pid"], "Sony ILCE-7RM3A MSC (Temp libusb)")
         return {"mode": "msc", "pid": d["pid"]}
 
     if any("mtp" in d["service_lower"] or d["class_name"].upper() == "WPD" for d in present):
@@ -373,7 +373,7 @@ def ensure_service_mode_driver_ready(seen_pids: set[int] | None = None) -> bool:
             seen_pids.add(d["pid"])
         cur_drv = d["service"] or "无驱动"
         print(f"[*] 检测到新进入 Service Mode 的设备 0x054C:0x{d['pid']:04X} (Status={d['status']}, Service={cur_drv})，正在自动装配临时 libusb-win32...")
-        install_libusb0_for_pid(SONY_VID, d["pid"], "Sony Service Mode (Temp libusb)")
+        install_libusb0_for_pid(SONY_VID, d["pid"], "Sony ILCE-7RM3A Service Mode (Temp libusb)")
         return True
     return False
 
@@ -514,7 +514,7 @@ def main() -> int:
     if args.action == "install-senser":
         present = [d for d in list_sony_pnp_devices() if d["present"] and d["pid"] in SENSER_PIDS]
         pid = present[0]["pid"] if present else SENSER_PIDS[0]
-        install_libusb0_for_pid(SONY_VID, pid, "Sony Service Mode (Temp libusb)")
+        install_libusb0_for_pid(SONY_VID, pid, "Sony ILCE-7RM3A Service Mode (Temp libusb)")
         return 0
     if args.action == "restore":
         res = restore_all_sony_drivers(verbose=True)

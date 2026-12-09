@@ -106,13 +106,17 @@ if ($OneClick) {
     $isA7R3A = $false
     $named = $false
     foreach ($m in $models) {
+        # Our own temporary libusb-win32 INF labels the device with a made-up
+        # name; it carries no model information, so defer to the injector like
+        # Service Mode does (upstream fix f1d8325).
+        if ($m -match 'Temp libusb') { continue }
         if ($m -match 'ILCE') { $named = $true }
         if ($m -match 'ILCE-7RM3A' -or $m -match 'ILCE7RM3A' -or $m -match '7RM3A') { $isA7R3A = $true }
     }
     if (-not $named) {
-        # Service mode reports a placeholder name ("Sony Service Mode ..."), so the
-        # model cannot be read here; the injector verifies it over the protocol.
-        Write-Host "[!] 相机已在 Service Mode，PnP 读不到型号 —— 改由注入器在线校验。" -ForegroundColor Yellow
+        # Service mode / temporary driver reports a placeholder name, so the model
+        # cannot be read here; the injector verifies it over the protocol.
+        Write-Host "[!] PnP 读不到型号（Service Mode 或临时 libusb 驱动）—— 改由注入器在线校验。" -ForegroundColor Yellow
         $isA7R3A = $true
     }
     if (-not $isA7R3A) {
