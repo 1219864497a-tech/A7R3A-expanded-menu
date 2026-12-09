@@ -1,10 +1,37 @@
 A7R3A 拓展菜单
-版本：V1.40
+版本：V1.50
 项目名：A7R3A-拓展菜单（A7R3A Expanded Menu）
 性质：纯 RAM 注入 · 低风险 · 未固化（不写 Flash，拔电池即完全恢复）
 适用：ILCE-7RM3A（A7R3A），fw 1.00 / build 37161_01.2021032401
-日期：2026-12-08（V1.40）
-作者：A7R3A port（基于 Kevin2651486613/a7r3-ram-extension-menu，MIT）
+日期：2026-12-09（V1.50）
+作者：A7R3A port（基于 Kevin2651486613/a7r3-ram-extension-menu，MIT/GPL-3.0）
+
+V1.50 变更（2026-12-09）——一次发版，三块内容
+  一、实时 LUT 浮窗（移植上游 v3.1 a7r3_lut_view）
+  - 取景页长按 Fn/MENU/C1~C4 唤出 168x416（约 1/4 屏）侧边浮窗，7 行一屏：
+    风格 + 强度/对比度/饱和度/高光/阴影/褪色；上下换行、左右改值、实时生效
+  - OK 确认、MENU 取消并还原打开前快照；可左右停靠；半按 S1 可退出且对焦透传
+  - 「LUT 参数与浮窗」二级菜单改为 2 页（浮窗设置 4 项 / 参数 6 项），
+    字符串段 0x7f010160..0x193、proc id 0x7f19..0x7f1c
+  - 四轴沿用本地 13 档（-6..+6，中心 6）；单色 look 时饱和度行显示 MONO 并禁用
+  - core 新增：panel 合成（a7r3_fb_panel_*）、stride 感知绘制（a7r3_draw_*_s）、
+    按键拦截/长按快捷键回调、菜单退出状态机（a7r3_menu_exit_*）
+  - 中文字模改用思源黑体（SIL OFL-1.1）重新生成，见 docs/LUT-VIEW.md
+  二、LUT 内核增强（ABI v1 -> v2，.ko 15,992 -> 17,152 B）
+  - PP 自动旁路：9 段 gamma 轴白名单（含本机实测 2,2,4,3,4,4,3,3,4），
+    S-Log2/3、HLG 命中即全部直通；STAT 新增 pp=
+  - 强度 10%~200%：strength 4 bit -> 5 bit（1..20），菜单 20 档；
+    旧内核自动降级为 10 档并置灰 110%~200%，记 SDK_LUT_ABI_MISMATCH=2
+  - .zplook（ZPLOOK01）支持：条目转码进合并目录，相对矩阵由内核 rel x stock；
+    旧 .bin（ZVLOOK01）路径完全不变，两种格式可混放，见 docs/ZPLOOK.md
+  - 新增 ABI 版本查询 FD_ABI(0x7E5F)，.so/.ko 版本配对可自检
+  三、画幅站点定位（C0 静态阶段，未上机、未进菜单）
+  - tools/scan_r3a_sites.py + docs/ASPECT-R3A.md：用上游原始字节序列定位 R3A 站点
+  - 结果：4:3 主站点精确命中 VA 0x635DCB1A；B门 14-bit 96 字节区 0 差异命中
+    0x6391A56E；BackupRead 包装精确命中 0x635E4704；BaseCrop 三个 id 在 0x646F6884 起
+  - 按 fail-closed 原则：4:3 / B门 14-bit 本轮不进菜单，下一轮先做只读探针（C1）
+  资源：.so 535,568 -> 618,408 B（text +20,372 / BSS +621,680）
+        .ko 17,152 B，探针 15,168 B；dist 内 so/ko 成对发布
 
 V1.40 变更（2026-12-08，三项实机验证通过）
   - 移植上游 v3.1 的 UI 60fps 加速（a7r3_perf_fix）：帧步长清零 + 按键连发收紧 +

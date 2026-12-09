@@ -1,6 +1,6 @@
-# A7R3A 拓展菜单 V1.40（纯 RAM 注入 · 含 LUT · UI 60fps · 高光/阴影）
+# A7R3A 拓展菜单 V1.50（纯 RAM 注入 · 含 LUT · 实时浮窗 · 强度 200% · .zplook）
 
-> **版本 V1.40** ｜ **纯 RAM 注入 · 低风险 · 未固化**
+> **版本 V1.50** ｜ **纯 RAM 注入 · 低风险 · 未固化**
 > 不写 Flash、不做任何持久化修改；**拔电池即完全恢复**。
 > 适用机型：**ILCE-7RM3A（A7R3A）**，fw 1.00 / build `37161_01.2021032401`。
 > 其它机型（A7R3 / A7M3…）偏移完全不同，程序会**拒绝注入**。
@@ -31,6 +31,19 @@ V1.31 变更：**支持同时导入多个 LUT 包**。相机端扫描 `LUT\` / `
 
 V1.32 变更：**修复二级菜单下滑在列表末尾回绕**（末尾几条选不到）——
 下滑前先读列表条数，到末尾停住不再跳回第一条；随包附实机日志 `docs/DEBUG-LOGS.md`。
+
+V1.50 变更（2026-12-09，一次发版，三块内容）：
+**实时 LUT 浮窗**（上游 v3.1 `a7r3_lut_view`）：取景页长按 Fn/MENU/C1~C4 弹出
+168×416（约 1/4 屏）侧边浮窗，一屏 7 行调「风格 + 强度/对比度/饱和度/高光/阴影/褪色」；
+OK 确认、MENU 取消并还原快照、半按 S1 可退出且对焦透传、可左右停靠；
+「LUT 参数与浮窗」二级菜单改 2 页（浮窗设置 4 项 / 参数 6 项）。
+**LUT 内核增强**（ABI v2，`.ko` 15,992 → 17,152 B）：PP(S-Log/HLG) 自动旁路；
+强度 10%–200%（20 档，旧内核自动降级为 10 档）；`.zplook`（ZPLOOK01）相对矩阵；
+两种容器可混放，旧 `.bin` 完全不变。
+**画幅站点定位**：4:3 主站点与 B门 14-bit 补丁区在 R3A `av-cam.bin` 上已用原始字节
+序列精确定位（见 [docs/ASPECT-R3A.md](docs/ASPECT-R3A.md)），但按 fail-closed 原则
+**本轮不进菜单**，下一轮先做只读探针。
+详见 [docs/LUT-VIEW.md](docs/LUT-VIEW.md)、[docs/ZPLOOK.md](docs/ZPLOOK.md)、`VERSION.txt`。
 
 V1.40 变更（2026-12-08，已实机验证）：
 **UI 60fps 加速**（上游 v3.1 `a7r3_perf_fix`，第 1 页开关，默认关、可卸载）；
@@ -124,7 +137,7 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 | 二级菜单 | 项目 |
 |---|---|
 | 快门音效设置 | 音效模式（关/机械/电子/均启用） · 选择音效 · 音量 · 试听 · 刷新SD卡音效列表 |
-| LUT 参数调整 | 强度 · 对比度 · 饱和度 · 褪色 |
+| LUT 参数与浮窗 | **第 1 页**：打开实时浮窗 · 浮窗唤出键（关/Fn/MENU/C1~C4） · 浮窗停靠（左/右） · 半按快门退出<br>**第 2 页**：强度（10%–200%） · 对比度 · 饱和度 · 高光 · 阴影 · 褪色 |
 
 - **菜单触摸**：注入后默认可用，直接点屏幕即可；
 - **二级菜单**：第 2 页前两项点进去是原生二级列表，直接点行即可选中；
@@ -207,6 +220,8 @@ SD 卡位置与文件格式（20 字节头 + 每条 2156 字节 + CRC32）、刷
 - A7R3A 的 USB：大容量存储 `0x0D99`、服务模式 `0x0336`；libdl 偏移 `0xBB1/0xDED`
 - LUT 会合并成单一 bundle 走 `/tmp_bt/a7r3_looks.bin`，并尝试复制到卡里带 `DCIM` 的卷的 `LUT/`
 
+> **V1.50 说明**：本轮发布的是桌面版 `.so`。手机 APK 内置的仍是 V1.40 菜单模块；把它和 V1.50 的 `.ko` 一起用**不会出错**——ABI 握手会记 `SDK_LUT_ABI_MISMATCH=2` 并自动降到10 档强度（浮窗/PP 旁路/.zplook 仍是 V1.50 `.so` 才有的能力）。
+
 > **A7R3A 必须手选机型**：机身 USB 型号串不区分 R3A，自动识别会装错内核模块（`-22`）。
 > 细节见 [docs/MOBILE-INJECT.md](docs/MOBILE-INJECT.md)。
 
@@ -259,6 +274,10 @@ winget install Python.Python.3.11
 | 快门音效（内置 + 卡上自定义） | ✅ |
 | **LUT（自定风格 / 强度 / 对比 / 饱和 / 高光 / 阴影 / 褪色）** | ✅ 预览 + **直出 JPEG** 均已实机验证（2026-12-06 / V1.40 补高光、阴影） |
 | LUT 档位细调（-6..+6 十三档） | ✅ 实机验证通过（2026-12-08） |
+| **实时 LUT 浮窗（1/4 屏侧边，长按唤出）** | ✅ V1.50 新增，见 [docs/LUT-VIEW.md](docs/LUT-VIEW.md) |
+| **LUT 强度 10%–200%（20 档）** | ✅ V1.50（内核 ABI v2；旧内核自动降级 10 档） |
+| **`.zplook`（ZPLOOK01）相对矩阵包** | ✅ V1.50，见 [docs/ZPLOOK.md](docs/ZPLOOK.md) |
+| **PP（S-Log/HLG）自动旁路** | ✅ V1.50，STAT `pp=1` 即旁路 |
 | 单色 look 保护（饱和度自动归零） | ✅ 实机验证通过（2026-12-08） |
 | **UI 60fps 加速** | ✅ 实机验证通过（2026-12-08，可开可关、`quit` 可卸载） |
 | EV 拨盘去重（点一次只走一行） | ✅ 实机验证通过（2026-12-08） |
@@ -278,8 +297,8 @@ winget install Python.Python.3.11
 | 实时取景画幅遮罩（4:3 / 1:1 / 2.35:1 + 显示样式） | 待开发 · 等内核补丁 | 单纯在用户态调 `GEN_Lines::setLineNum/drawLine` 会让机身卡死（R3A 实测），需要内核侧配合的合成方式 |
 | B门 14-bit RAW | 待开发 · 等内核补丁 | A7R3 走 `a7r3_fl4.ko` 的 `FD_BULB14` 站点，R3A 的等价值站点尚未定位 |
 | 原生 4:3 画幅（含 4:3 JPEG 尺寸） | 待开发 · 等内核补丁 | 内核 canvas + CautionConfig 用户态节点两段，与 14-bit 同一批 |
-| LUT 强度 10%-200% | 待开发 · 需内核 ABI v3 | 内核缓冲按 10 档（强度只占 4 位打包带宽），扩到 20 档要改 `A7r3LookAdjust` 打包与 `GridRow[20]`；顺手补 `11..15` 越界校验 |
-| `.zplook`（ZPLOOK01）包 | 待开发 · 需内核相对矩阵 | 样本包矩阵均为相对值（`flags=0x2`），内核在挂钩点做 `rel × stock`；当前只支持 `ZVLOOK01`（`.bin`） |
+| LUT 强度 10%-200% | ✅ V1.50 已完成 | 内核 ABI v2：`strength10` 扩到 5 bit（1..20） |
+| `.zplook`（ZPLOOK01）包 | ✅ V1.50 已完成 | 转码进合并目录 + 内核 `rel × stock`，详见 [docs/ZPLOOK.md](docs/ZPLOOK.md) |
 
 > 这三项在 V1.3 里**已从第 7 大类移除**，不再显示死项。
 > 想跟踪进展看 `docs/MASK-ANALYSIS.md`（遮罩的已证事实与卡点）。
@@ -306,7 +325,10 @@ A7R3A-拓展菜单-V1.00/
 │   └─ a7r3_fl4.ko / a7r3_lut_probe.ko / lut_*.ko  ← 上游与旧探针
 ├─ dist/                   ← 成品 + SHA256SUMS.txt（校验用）
 ├─ docs/                   ← 全部技术文档
-│   ├─ LUT-GUIDE.md             LUT 使用 / SD 卡格式 / 自制参考（本次新增）
+│   ├─ LUT-GUIDE.md             LUT 使用 / SD 卡格式 / 自制参考
+│   ├─ LUT-VIEW.md              实时 LUT 浮窗：用法、按键、差异与排查（V1.50）
+│   ├─ ZPLOOK.md                .zplook 包：格式、兼容性、相对矩阵（V1.50）
+│   ├─ ASPECT-R3A.md            4:3 / B门 14-bit 站点定位报告（C0）
 │   ├─ FL4-R3A.md               FL4 内核模块：站点表、证据、排查
 │   ├─ LUT-VERIFICATION.md      四条管线实机认证记录（三次 STAT 快照 + 逐管线判定）
 │   ├─ LUT-PACKS.md             随包 LUT 包的来源、许可、正确性状态与多包机制
@@ -323,7 +345,8 @@ A7R3A-拓展菜单-V1.00/
 ├─ host/                   ← 注入工具（pyusb + pmca + 自研 injector）+ 四管线取证（fl4_stat.py / fl4ctl）
 ├─ tools/                  ← 重定基表、补丁、校验脚本
 ├─ local/                  ← 自有入口与桩
-│   └─ modules/            ← 本项目改写的模块源码（LUT 多包加载 / 包选择菜单），构建时覆盖 build/src
+│   ├─ core/               ← 本项目改写的 core（fb panel 合成 / stride 绘制 / 按键拦截）
+│   └─ modules/            ← 本项目改写的模块源码（LUT 多包加载 / 包选择菜单 / 浮窗），构建时覆盖 build/src
 ├─ vendor/upstream-src/    ← 上游源码（未改动）
 ├─ kmod/                   ← 自编内核模块源码（只读探针/扫描器）
 │   └─ fl4/                ← A7R3A FL4 模块源码（fl4.c / stubs / abi + build.cmd）
@@ -359,7 +382,7 @@ dino2048/ZV-E10-Custom-LUT），两者均为 **GPL-3.0**，因此这 6 个文件
 
 | 组件 | 许可 / 来源 |
 |---|---|
-| 菜单模块 `build/addon_*.so` | MIT，基于 [a7r3-ram-extension-menu](https://github.com/Kevin2651486613/a7r3-ram-extension-menu) |
+| 菜单模块 `build/addon_*.so` | 本项目 MIT；其中 V1.50 从上游 v3.1 移植的文件（`local/core/*`、`a7r3_lut_view.*`、字模生成器）按上游 **GPL-3.0** 授权，详见 [LICENSE.md](LICENSE.md) |
 | FL4 内核模块 `prebuilt/a7r3_fl4_r3a.ko` | MIT，由上游 `src/kmod/a7r3_fl4.*` 移植到 A7R3A |
 | `lut/*.bin`（6 个 LUT 包，60 look） | **GPL-3.0**，原样来自 YN-error/a7r3-toolkit ← dino2048/ZV-E10-Custom-LUT；见 [lut/NOTICE.md](lut/NOTICE.md) |
 | `.toolchain/` 随包 Python 依赖 | 各自许可（pyusb / pycryptodome / cffi / cryptography / keystone-engine / libusb-package），见各包 `*.dist-info/licenses/` |

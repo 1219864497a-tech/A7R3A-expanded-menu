@@ -1,11 +1,19 @@
-# dist — A7R3A 拓展菜单 V1.40
+# dist — A7R3A 拓展菜单 V1.50
 
 | 文件 | 用途 |
 |---|---|
-| `addon_lut.so` | 菜单模块（2 页 11 项，含 LUT、两个二级菜单、UI 60fps 开关）。一键注入使用这一份 |
-| `addon_release.so` | V1.00 发布版菜单模块（2 页，无 LUT），历史备份 |
+| `addon_lut.so` | 菜单模块（2 页 + LUT 浮窗二级菜单，含 LUT、实时浮窗、UI 60fps 开关）。一键注入使用这一份 |
+| `addon_release.so` | 保守发布版（无 LUT / 无浮窗），历史备份 |
 | `a7r3_fl4_r3a.ko` | FL4 内核模块（LUT 内核侧，实机验证版） |
 | `a7r3_fl4_r3a_probe.ko` | 只读探针：核对 5 个挂钩点，不写任何内存 |
+
+V1.50 相对 V1.40：**`.so` 与 `.ko` 必须成对更新**（内核 ABI v1 -> v2）：
+- 新增**实时 LUT 浮窗**（1/4 屏侧边，长按 Fn/MENU/C1~C4 唤出）；
+- LUT 强度扩到 **10%–200%**（20 档）、新增 **PP(S-Log/HLG) 自动旁路**、
+  支持 **`.zplook`（ZPLOOK01）相对矩阵包**；
+- `.ko` 17,152 B（探针 15,168 B），`.so` 618,408 B；
+- 旧 `.so` + 新 `.ko` 或反之都会用 ABI 握手降到 10 档并记 `SDK_LUT_ABI_MISMATCH`。
+详见 `docs/LUT-VIEW.md`、`docs/ZPLOOK.md`。
 
 V1.40 相对 V1.32：`addon_lut.so` 更新（`.ko` 未变）—— 移植上游 v3.1 的
 **UI 60fps 加速**、LUT 新增**高光 / 阴影**与 13 档细调、**单色 look 保护**、
