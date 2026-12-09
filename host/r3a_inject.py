@@ -121,6 +121,7 @@ def main() -> int:
     a = ap.parse_args()
 
     off = resolve()
+    wait_cb = _senser_wait_callback()
     print("[*] 从相机固件解析出的偏移：")
     print(f"      LIBC_SVC_OFF      = {off['svc']:#010x}")
     print(f"      LIBDL_DLOPEN_OFF  = {off['dlopen']:#010x}")
@@ -144,7 +145,7 @@ def main() -> int:
         import time
 
         with D.open_usb_drivers() as driver:
-            dev = D.ensure_service_terminal(driver, force=False)
+            dev = D.ensure_service_terminal(driver, force=False, on_wait_senser=wait_cb)
             sh = lambda cmd, timeout=15: D.shell_command(dev, cmd, timeout=timeout)
             print("[*] 写入卸载标记 /tmp_bt/addon_quit ...")
             print(sh(": > /tmp_bt/addon_quit; echo QUIT_RC_$?"))
@@ -163,7 +164,7 @@ def main() -> int:
         import deploy_ram as D  # noqa: E402
 
         with D.open_usb_drivers() as driver:
-            dev = D.ensure_service_terminal(driver, force=False)
+            dev = D.ensure_service_terminal(driver, force=False, on_wait_senser=wait_cb)
             sh = lambda cmd, timeout=15: D.shell_command(dev, cmd, timeout=timeout)
             print("[*] /proc/mounts 里的 tmp_bt:")
             print(sh("/bin/busybox grep ' /tmp_bt ' /proc/mounts || echo '(未挂载)'"))
@@ -202,7 +203,7 @@ def main() -> int:
 
     if a.cmd is not None:
         with D.open_usb_drivers() as driver:
-            dev = D.ensure_service_terminal(driver, force=a.force)
+            dev = D.ensure_service_terminal(driver, force=a.force, on_wait_senser=wait_cb)
             sh = lambda cmd, timeout=120: D.shell_command(dev, cmd, timeout=timeout)
             print(sh(a.cmd))
         return 0
@@ -213,7 +214,7 @@ def main() -> int:
         data = ko.read_bytes()
         remote = "/tmp_bt/" + ko.name
         with D.open_usb_drivers() as driver:
-            dev = D.ensure_service_terminal(driver, force=a.force)
+            dev = D.ensure_service_terminal(driver, force=a.force, on_wait_senser=wait_cb)
             backend = D.SenserPlatformBackend(D.SonySenserCamera(dev))
             sh = lambda cmd, timeout=240: D.shell_command(dev, cmd, timeout=timeout)
             print(sh("cat /proc/version").strip()[:120])
@@ -243,7 +244,7 @@ def main() -> int:
     print(f"[*] 待注入: {a.so}  ({a.so.stat().st_size:,} B)")
 
     with D.open_usb_drivers() as driver:
-        dev = D.ensure_service_terminal(driver, force=a.force)
+        dev = D.ensure_service_terminal(driver, force=a.force, on_wait_senser=wait_cb)
         backend = D.SenserPlatformBackend(D.SonySenserCamera(dev))
         sh = lambda cmd, timeout=15: D.shell_command(dev, cmd, timeout=timeout)
         return D.cmd_deploy(backend, sh, a.so, False, force=a.force)

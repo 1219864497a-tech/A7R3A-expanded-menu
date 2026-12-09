@@ -226,6 +226,47 @@ if ($Quit) {
     return
 }
 
+# ---------------------------------------------------------------- 2b. one-click driver
+# 上游（Kevin 的 a7r3-ram-extension-menu）的一键逻辑是：
+#   批处理自提权 → 同一个进程里 SonyDriverGuard 绑驱动 →
+#   注入时把 on_wait_senser 接进 deploy_ram 的等待循环（相机切到 Service Mode
+#   0x0336 时立刻补绑）→ 结束再还原。
+# 这里照做。一键注入.cmd 自提权后本脚本就在管理员上下文里，所以绑/还都原地做，
+# 不再多弹 UAC，也不需要后台监视器。
+$driverBoundHere = $false
+function Restore-DriverIfBound {
+    if (-not $driverBoundHere) { return }
+    if (Test-Path (Join-Path $root 'keep-driver.txt')) {
+        Write-Host "`n[*] keep-driver.txt 存在：保留 libusb 驱动（下次注入更快）。" -ForegroundColor DarkGray
+        Write-Host "     要读卡：删除该文件后跑一次 .\test.ps1 -Restore" -ForegroundColor DarkGray
+        return
+    }
+    Write-Host "`n[*] 注入结束：把相机驱动还给 Windows（可立即读卡/看照片）..." -ForegroundColor Yellow
+    Invoke-Py @("$root\host\win_usb_driver.py", "restore") | Out-Null
+    & $py "$root\host\win_usb_driver.py" status
+}
+
+if ($OneClick) {
+    $isAdmin = $false
+    try {
+        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $isAdmin = (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole(
+            [Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch { }
+    if ($isAdmin) {
+        Write-Host "`n[*] 绑定临时 libusb-win32（MSC；Service Mode 由注入器等待时补绑）..." -ForegroundColor Yellow
+        $bindRc = Invoke-Py @("$root\host\win_usb_driver.py", "install-msc")
+        if ($bindRc -eq 0) {
+            $driverBoundHere = $true
+        } else {
+            Write-Host "[!] 自动绑定失败（见上），可先手动 .\test.ps1 -Arm 再重试。" -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "`n[!] 当前窗口不是管理员：无法自动绑驱动。" -ForegroundColor Yellow
+        Write-Host "    请用 一键注入.cmd（它会自己提权），或先手动 .\test.ps1 -Arm" -ForegroundColor Yellow
+    }
+}
+
 # ---------------------------------------------------------------- 3. inject
 if (-not (Test-Path $So)) { throw "module not found: $So" }
 
@@ -242,6 +283,7 @@ if ($probe -match 'addon_live') {
         Write-Host "       Soft power-off keeps RAM. Pull the battery 10 s, boot," -ForegroundColor Yellow
         Write-Host "       set USB = Mass Storage, then run again." -ForegroundColor Yellow
         Write-Host "       (Add -Force only if you really power-cycled.)" -ForegroundColor DarkGray
+        Restore-DriverIfBound
         return
     }
     Write-Host "       -Force: continuing anyway." -ForegroundColor Yellow
@@ -291,6 +333,7 @@ if ($rc -ne 0) {
     Write-Host "  1) camera on, USB = Mass Storage (not MTP), cable in" -ForegroundColor Yellow
     Write-Host "  2) if it says 'no libusb driver', run:  .\test.ps1 -Arm" -ForegroundColor Yellow
     Write-Host "  3) to read a previous run's log:        .\test.ps1 -Log" -ForegroundColor Yellow
+    Restore-DriverIfBound
     return
 }
 
@@ -317,6 +360,7 @@ if ($OneClick) {
     Write-Host "  [OK] 第 1 页 = 基础开关；第 2 页 = 音效二级菜单 / LUT 参数二级菜单 / LUT 风格 / 刷新 LUT" -ForegroundColor Green
     Write-Host "  Unload: 卸载.cmd   |   Any trouble: pull the battery for 10 s." -ForegroundColor DarkGray
     try { Stop-Transcript | Out-Null } catch { }
+    Restore-DriverIfBound
     exit 0
 }
 exit $verdictRc
