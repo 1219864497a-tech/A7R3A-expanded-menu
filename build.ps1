@@ -56,14 +56,19 @@ Write-Host "[1/4] rebase: vendor -> build/src" -ForegroundColor Cyan
 # The P5 tree only supplies CARRIED offsets; look for it in the usual places.
 if (-not $P5) {
     foreach ($c in @(
+        $env:A7R3A_P5_SRC,
+        (Join-Path $root "..\A7R3A-Expanded-Menu-P5\src"),
         (Join-Path $root "..\_x_p1\A7R3A-Expanded-Menu-P5-main\src"),
         (Join-Path $root "..\port\_x_p1\A7R3A-Expanded-Menu-P5-main\src"),
         (Join-Path $root "..\..\_x_p1\A7R3A-Expanded-Menu-P5-main\src")
     )) {
-        if (Test-Path $c) { $P5 = (Resolve-Path $c).Path; break }
+        if ($c -and (Test-Path -LiteralPath $c -ErrorAction SilentlyContinue)) {
+            $P5 = (Resolve-Path -LiteralPath $c).Path
+            break
+        }
     }
 }
-if (-not $P5) { throw "P5 source not found; pass -P5 <...\A7R3A-Expanded-Menu-P5-main\src>" }
+if (-not $P5) { throw "P5 source not found; pass -P5 <...\A7R3A-Expanded-Menu-P5-main\src> or set A7R3A_P5_SRC" }
 & $py (Join-Path $root "tools\merge_port.py") `
     --base (Join-Path $root "vendor\upstream-src") `
     --port $P5 `
