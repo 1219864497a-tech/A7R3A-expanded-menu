@@ -102,14 +102,38 @@ if ($OneClick) {
 
     # --- model gate: only ILCE-7RM3A (A7R3A) is supported -------------------
     $models = @($devs | ForEach-Object { $_.FriendlyName } | Where-Object { $_ })
+    # 旧版临时 INF 曾把设备名写成 'Sony ILCE-7RM3 MSC (Temp libusb)'（少了 A）。
+    # 机型校验是安全底线，必须保持严格 —— 所以这里不是放宽校验，而是把过期的
+    # 临时驱动按正确名字（ILCE-7RM3A）重绑一次，再让下面的门禁照常判断。
+    $staleTemp = @($models | Where-Object { $_ -match 'Temp libusb' -and $_ -notmatch 'ILCE-7RM3A' })
+    if ($staleTemp.Count -gt 0) {
+        $isAdminNow = $false
+        try {
+            $wid = [Security.Principal.WindowsIdentity]::GetCurrent()
+            $isAdminNow = (New-Object Security.Principal.WindowsPrincipal($wid)).IsInRole(
+                [Security.Principal.WindowsBuiltInRole]::Administrator)
+        } catch { }
+        if ($isAdminNow) {
+            Write-Host ("[*] 检测到过期的临时驱动名: " + ($staleTemp -join ", ")) -ForegroundColor Yellow
+            Write-Host "    按 ILCE-7RM3A 重新绑定（这次会带正确型号名）..." -ForegroundColor Yellow
+            & $py "$root\host\win_usb_driver.py" restore | Out-Host
+            & $py "$root\host\win_usb_driver.py" install-msc | Out-Host
+            Start-Sleep -Seconds 2
+            $devs = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+                      Where-Object { $_.InstanceId -like 'USB\VID_054C*' })
+            $pids = @($devs | ForEach-Object { if ($_.InstanceId -match 'PID_([0-9A-Fa-f]{4})') { $matches[1].ToUpper() } })
+            $models = @($devs | ForEach-Object { $_.FriendlyName } | Where-Object { $_ })
+        } else {
+            Write-Host "[X] 相机现在挂在旧的临时驱动名下，需要管理员权限才能重绑。" -ForegroundColor Red
+            Write-Host "    请用 一键注入.cmd（会自提权）重新运行；或先 .\test.ps1 -Arm" -ForegroundColor Yellow
+            try { Read-Host "按回车退出" | Out-Null } catch { }
+            exit 4
+        }
+    }
     Write-Host ("[*] 检测到型号   : " + ($models -join " / "))
     $isA7R3A = $false
     $named = $false
     foreach ($m in $models) {
-        # Our own temporary libusb-win32 INF labels the device with a made-up
-        # name; it carries no model information, so defer to the injector like
-        # Service Mode does (upstream fix f1d8325).
-        if ($m -match 'Temp libusb') { continue }
         if ($m -match 'ILCE') { $named = $true }
         if ($m -match 'ILCE-7RM3A' -or $m -match 'ILCE7RM3A' -or $m -match '7RM3A') { $isA7R3A = $true }
     }
