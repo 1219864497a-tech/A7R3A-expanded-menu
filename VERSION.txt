@@ -25,7 +25,7 @@ V1.70 变更（2026-12-09）——一键注入稳定化（4:3 实验下线）
     行），不在菜单层。内核模块回到 B门 14-bit 状态（.ko 18,808 B）。
   四、发布物
   - build/addon_lut.so 626,076 B（14bit 基线 + 注入修复，不含 4:3）
-  - 上游 LUT 风格包（v3.1 default-18.bin）下载链接见 README
+  - 上游 .zplook 风格包下载链接见 README（nolan2628/ZVE10-Plugin，ZPLOOK01 规范作者）
   - 手机注入器目标版本 v1.7.0：内置 addon_lut.so / a7r3_fl4_r3a.ko 需与桌面 V1.70 一致
     （payload 见 _phone/a7r3a/，APK 需用原签名重新打包）
 V1.50 变更（2026-12-09）——一次发版，三块内容

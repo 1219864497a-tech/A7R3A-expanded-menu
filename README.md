@@ -58,11 +58,12 @@ V1.70 变更（2026-12-09，一键注入稳定化）：
 （`GetStillSize` 表里没有 4:3 行），不在菜单层；相关代码/开关/文档已移除，内核模块回到
 B门 14-bit 状态（`.ko` 18,808 B）。
 
-**上游 LUT 风格包（对应上游 v3.1）**：
-[`default-18.bin`](https://github.com/Kevin2651486613/a7r3-ram-extension-menu/releases/download/v3.1/default-18.bin)
-（38,832 B，18 组风格，MIT，来源 [dino2048/ZV-E10-Custom-LUT](https://github.com/dino2048/ZV-E10-Custom-LUT)，
-SHA-256 `10324993f97fbacf9772739eb8afb8ac84bbd7f244bb5510ac8b588d3d13484f`）。
-放到 SD 卡 `LUT/` 或 `ZVC/` 目录，即可在「SD 卡 LUT 包」里选择。
+**上游 `.zplook` 风格包（`ZPLOOK01` 规范作者 [nolan2628/ZVE10-Plugin](https://github.com/nolan2628/ZVE10-Plugin)）**：
+[`zvp_default.zplook`](https://raw.githubusercontent.com/nolan2628/ZVE10-Plugin/main/assets/lut/zvp_default.zplook)（145,852 B）·
+[`zvp_fuji12.zplook`](https://raw.githubusercontent.com/nolan2628/ZVE10-Plugin/main/assets/lut/zvp_fuji12.zplook)（31,276 B）·
+[`zvp_arri10.zplook`](https://raw.githubusercontent.com/nolan2628/ZVE10-Plugin/main/assets/lut/zvp_arri10.zplook)（26,068 B）
+—— 放到 SD 卡 `LUT/` 或 `ZVC/` 目录，即可在「SD 卡 LUT 包」里选择（与 `.bin` 包可混放；
+格式说明见 [docs/ZPLOOK.md](docs/ZPLOOK.md)）。
 V1.40 变更（2026-12-08，已实机验证）：
 **UI 60fps 加速**（上游 v3.1 `a7r3_perf_fix`，第 1 页开关，默认关、可卸载）；
 **LUT 高光 / 阴影** + 对比度/饱和度/高光/阴影统一 **-6..+6 十三档**；
