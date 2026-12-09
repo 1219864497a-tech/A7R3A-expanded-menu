@@ -72,7 +72,7 @@ V1.40 变更（2026-12-08，已实机验证）：
 「恢复全部默认设置」改为**二次确认弹窗**（防误触）。
 详见 [docs/PERF-60FPS.md](docs/PERF-60FPS.md) 与 `VERSION.txt`。
 手机注入器目标版本 **A7R3A INJECTOR v1.7.0**（原 A7R3Probe / CinePivot；内置 `addon_lut.so` 与 `a7r3_fl4_r3a.ko`
-须与桌面 V1.70 一致；只支持 A7R3A，SO / KO 固定内置。桌面的 payload 镜像见 `_phone/a7r3a/`，APK 需用原签名重新打包）。
+须与桌面 V1.70 一致；只支持 A7R3A，SO / KO 固定内置。payload 见 a7r3-toolkit 仓库 `android/A7R3Probe/prebuilt/r3a/`，APK 已按此构建为 v1.7.0）。
 
 ---
 
