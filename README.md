@@ -43,6 +43,7 @@ OK 确认、MENU 取消并还原快照、半按 S1 可退出且对焦透传、�
 **画幅站点定位**：4:3 主站点与 B门 14-bit 补丁区在 R3A `av-cam.bin` 上已用原始字节
 序列精确定位（见 [docs/ASPECT-R3A.md](docs/ASPECT-R3A.md)），但按 fail-closed 原则
 **本轮不进菜单**，下一轮先做只读探针。
+**UI 60fps 加速改为默认开**（第 1 页可关，`quit` 可卸载）。
 详见 [docs/LUT-VIEW.md](docs/LUT-VIEW.md)、[docs/ZPLOOK.md](docs/ZPLOOK.md)、`VERSION.txt`。
 
 V1.40 变更（2026-12-08，已实机验证）：
@@ -279,7 +280,7 @@ winget install Python.Python.3.11
 | **`.zplook`（ZPLOOK01）相对矩阵包** | ✅ V1.50，见 [docs/ZPLOOK.md](docs/ZPLOOK.md) |
 | **PP（S-Log/HLG）自动旁路** | ✅ V1.50，STAT `pp=1` 即旁路 |
 | 单色 look 保护（饱和度自动归零） | ✅ 实机验证通过（2026-12-08） |
-| **UI 60fps 加速** | ✅ 实机验证通过（2026-12-08，可开可关、`quit` 可卸载） |
+| **UI 60fps 加速** | ✅ 实机验证通过（V1.50 起**默认开**，可在第 1 页关掉；`quit` 可卸载） |
 | EV 拨盘去重（点一次只走一行） | ✅ 实机验证通过（2026-12-08） |
 | 恢复全部默认（二次确认） | ✅ 实机验证通过（2026-12-08） |
 | LUT 自定义包（SD 卡） | ✅ **可用**：`LUT\` 放 `.bin`，第 2 页「刷新 SD 卡 LUT 包」即加载 |

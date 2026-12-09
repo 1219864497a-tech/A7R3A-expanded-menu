@@ -444,9 +444,17 @@ static void *port_worker(void *arg)
         if (a7r3_native_tab7_install() != 0)
             a7r3_log_str("SDK_TAB7_INSTALL_ERR\n");
     }
-    /* V1.40 UI 60 fps: hooks only; the switch stays off until the 7th-tab item
-     * is set, so a fresh injection cannot change the UI by itself. */
+    /* V1.50 UI 60 fps: on by default (user request).  The 7th-tab switch still
+     * turns it off, and a module whose hooks failed to install stays inert
+     * because set_enabled() checks readiness. */
     a7r3_perf_fix_install();
+    if (a7r3_perf_fix_is_ready()) {
+        a7r3_perf_fix_set_enabled(1);
+        a7r3_log_hex("SDK_PERF_DEFAULT=", 1UL);
+        a7r3_log_hex("SDK_PERF_EN=", (unsigned long)a7r3_perf_fix_get_enabled());
+    } else {
+        a7r3_log_str("SDK_PERF_NOT_READY\n");
+    }
 
     /* ---- newer modules, opt-in -------------------------------------- */
     new_features = a7r3_file_exists(GATE_NEW);

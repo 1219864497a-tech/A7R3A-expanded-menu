@@ -22,6 +22,21 @@ coord 钩子里乘上当时的原厂矩阵。
 `.zplook` 每条目 gamma 是 16-bit 值，转码时按 `(y16 + 32) >> 6` 压到 10-bit 并保证单调。
 `.cube` 不在支持范围内（那是给转换工具用的输入格式，见第 6 节）。
 
+## 2.5 现成素材（上游仓库自带）
+
+nolan2628/ZVE10-Plugin 的 `assets/lut/` 里就有 3 个 `.zplook` 包，**可以直接拷到卡的 `LUT\` 用**：
+
+| 包 | look 数 | 大小 | 下载 |
+|---|---|---|---|
+| `zvp_default.zplook` | 56 | 145,852 B | <https://raw.githubusercontent.com/nolan2628/ZVE10-Plugin/main/assets/lut/zvp_default.zplook> |
+| `zvp_fuji12.zplook` | 12 | 31,276 B | <https://raw.githubusercontent.com/nolan2628/ZVE10-Plugin/main/assets/lut/zvp_fuji12.zplook> |
+| `zvp_arri10.zplook` | 10 | 26,068 B | <https://raw.githubusercontent.com/nolan2628/ZVE10-Plugin/main/assets/lut/zvp_arri10.zplook> |
+
+- 目录页：<https://github.com/nolan2628/ZVE10-Plugin/tree/main/assets/lut>
+- 许可：该仓库整体 **GPL-3.0**，素材随仓库分发；本包只做格式兼容，不内置、不再分发这些文件。
+- 这些包的矩阵是**相对值**，正好走本包的 `rel × stock` 路径；拷卡后在「刷新 SD 卡 LUT 包」里
+  选它，再在「LUT 风格」里挑 look 即可。
+
 ## 3. 兼容性（重点）
 
 - **旧 `.bin` 完全不变**：magic/CRC/条目长度/多包合并/包选择器/刷新流程一行没改；

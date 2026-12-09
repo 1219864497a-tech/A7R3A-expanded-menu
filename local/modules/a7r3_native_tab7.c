@@ -1432,6 +1432,10 @@ static void do_reset_all(void)
     a7r3_lut_view_reset();
     a7r3_shutter_sfx_reset();
     a7r3_perf_fix_reset();
+    /* V1.50: UI 60 fps is the default state, so "restore all defaults" turns it
+     * back on (perf_fix_reset() itself restores the module's stock state). */
+    if (a7r3_perf_fix_is_ready())
+        a7r3_perf_fix_set_enabled(1);
     a7r3_log_hex("SDK_TAB7_RESET=", 1UL);
 }
 

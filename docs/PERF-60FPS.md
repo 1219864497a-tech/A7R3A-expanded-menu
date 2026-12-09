@@ -39,7 +39,7 @@
 | `local/a7r3a_stubs.c` | 6 个弱桩，保证 `-Core` / `-Release` 构建也能链接 |
 | `build.ps1` | 默认（非 `-Core`、非 `-Release`）源列表加入 `modules\a7r3_perf_fix.c` |
 
-默认**不启用**：`install()` 只装钩子，`g_pf_enabled = 0`；打开菜单项才生效，
+默认**启用**（V1.50 起）：`install()` 只装钩子，入口随后调用 `set_enabled(1)`，日志 `SDK_PERF_DEFAULT=1`；菜单项可以随时关掉，
 日志 `SDK_PF_SET=1`。
 
 ## 4. R3A 偏移（`tools/resolve_table.py` → `offsets_r3a.json` → `merge_port`）
