@@ -14,7 +14,7 @@
 #define A7R3_PA_FLIP_B     0x23B16000UL /* 640x480 RGBA4444, linear row-major, top-down */
 
 /* libObj.so writable .got slot for ioctl (GPU present wait/submit cmds 0xc0048211/2) */
-#define A7R3_LIBOBJ_IOCTL_GOT 0x0121CAD0UL  /* CARRIED: was 0x0121CAD0 */
+#define A7R3_LIBOBJ_IOCTL_GOT 0x0121CBECUL  /* VERIFIED: 0x0121CAD0 is an unrelocated slot */
 
 /* Convert logical top-down (x, y) into 8x8 Morton tiled bottom-up pixel index
  * used by A7R3's GPU render target (0x202E0200). */

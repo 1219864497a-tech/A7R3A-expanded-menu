@@ -405,11 +405,16 @@ static void *port_worker(void *arg)
     a7r3_log_hex("SDK_INSTALL_MASK=", (unsigned long)mask);
 
     if (mask == 0u || (mask & 1u)) {
+        int ioctl_rc;
         if (a7r3_fb_open() != 0) {
             a7r3_log_str("SDK_FB_FAIL\n");
             return (void *)0;
         }
-        a7r3_fb_install_ioctl_hook();
+        ioctl_rc = a7r3_fb_install_ioctl_hook();
+        /* The panel compositor (LUT sidebar) runs inside this hook, so a silent
+         * failure here would only show up much later as "no overlay". */
+        a7r3_log_hex("SDK_IOCTL_RC=",
+                     (ioctl_rc >= 0) ? 1UL : (unsigned long)(-ioctl_rc));
         a7r3_fb_set_guard_active(0);
     }
 

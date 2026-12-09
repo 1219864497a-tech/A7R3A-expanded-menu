@@ -775,9 +775,14 @@ int a7r3_lut_view_install(void)
 
     if (a7r3_fb_open() < 0)
         a7r3_log_str("SDK_LUTVIEW_FB_WARN=1\n");
-    if (a7r3_fb_install_ioctl_hook() < 0) {
-        a7r3_log_str("SDK_LUTVIEW_READY=0 (ioctl)\n");
-        return -1;
+    {
+        int ioctl_rc = a7r3_fb_install_ioctl_hook();
+        a7r3_log_hex("SDK_LUTVIEW_IOCTL=",
+                     (ioctl_rc >= 0) ? 1UL : (unsigned long)(-ioctl_rc));
+        if (ioctl_rc < 0) {
+            a7r3_log_str("SDK_LUTVIEW_READY=0 (ioctl)\n");
+            return -1;
+        }
     }
 
     a7r3_input_set_shortcut_cb(lutview_shortcut_cb);

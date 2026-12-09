@@ -51,7 +51,9 @@ def main() -> int:
     for k in MUST_ZERO:
         if k in v and v[k] != 0:
             problems.append(f"{k}={v[k]} (must be 0)")
-    if not any(m in v for m in ALIVE_MARKERS):
+    alive = any(m in v for m in ALIVE_MARKERS) or any(
+        m in ln for ln in lines for m in ALIVE_MARKERS)
+    if not alive:
         # a tail dump can start mid-file; say so instead of crying FAIL
         warns.append("no alive marker in this dump (log may be truncated to the tail, "
                      "or several module copies wrote into it)")
@@ -64,8 +66,9 @@ def main() -> int:
 
     if v.get("SDK_NEW_FEATURES", 0) not in (0, 1):
         warns.append("SDK_NEW_FEATURES has an unexpected value")
+    infos = []
     if not any(k in v for k in HIT_KEYS):
-        warns.append("no hook-hit counters yet (normal if you have not touched the UI)")
+        infos.append("no hook-hit counters yet (normal if you have not touched the UI)")
 
     print("=== addon.log summary ===")
     for k in sorted(v):
@@ -84,8 +87,12 @@ def main() -> int:
         print("VERDICT: WARN")
         for w in warns:
             print("  - " + w)
+        for i in infos:
+            print("  . " + i)
         return 1
     print("VERDICT: PASS")
+    for i in infos:
+        print("  . " + i)
     return 0
 
 
