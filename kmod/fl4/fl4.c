@@ -103,6 +103,23 @@ static volatile uint32_t obs_photo_ok;
 /* 1 = Picture Profile (S-Log/HLG) detected: every pipeline passes through. */
 static volatile uint32_t pp_active;
 
+/* Relative-matrix (.zplook) support: remember the stock matrix of the last
+ * frame so the multiply does not feed on its own output. */
+static int16_t rel_stock[9];
+static int16_t rel_post[9];
+static volatile uint32_t rel_blk;
+static volatile int rel_valid;
+
+static int same9_u16(const uint16_t *a, const int16_t *b)
+{
+    int i;
+
+    for (i = 0; i < 9; i++)
+        if ((int16_t)a[i] != b[i])
+            return 0;
+    return 1;
+}
+
 static int known_segments(const uint32_t *segment)
 {
     unsigned r, i;
@@ -306,6 +323,7 @@ static void publish(uint32_t sel, uint32_t mask)
     out->tone_high = high;
     out->fade_floor = floor;
     out->strength10 = strength;
+    out->matrix_mul = (look && (look->flags & A7R3_LUT_SLOT_FLAG_MATRIX_MUL)) ? 1u : 0u;
     out->restore_grid = snapshots[generation & 1u].restore_grid;
     if (sel && (mask & 8u))
         out->restore_grid = next ? next : 1u;
@@ -367,14 +385,52 @@ void fl4_coord_apply(uint32_t c, uint32_t b)
 
     if (mask & 1u) {
         volatile uint16_t *dst = (volatile uint16_t *)(uintptr_t)(blk + 0x50u);
+        int16_t mat9[9];
         for (i = 0; i < 9; i++)
-            dst[i] = (uint16_t)live.matrix[i];
+            mat9[i] = live.matrix[i];
+        if (live.matrix_mul) {
+            /* Relative matrix (.zplook): final = rel x stock. The stock matrix is
+             * read back from the pipeline block; when the native code does not
+             * rewrite it between frames the cached pre-write copy is used. */
+            uint16_t cur[9];
+            const int16_t *stock;
+            int r, c, k;
+            for (i = 0; i < 9; i++)
+                cur[i] = dst[i];
+            if (rel_valid && rel_blk == blk && same9_u16(cur, rel_post))
+                stock = rel_stock;
+            else {
+                for (i = 0; i < 9; i++)
+                    rel_stock[i] = (int16_t)cur[i];
+                stock = rel_stock;
+            }
+            for (r = 0; r < 3; r++) {
+                for (c = 0; c < 3; c++) {
+                    int32_t sum = 0;
+                    for (k = 0; k < 3; k++)
+                        sum += (int32_t)live.matrix[r * 3 + k] * (int32_t)stock[k * 3 + c];
+                    sum = (sum + 512) >> 10;
+                    if (sum > 32767) sum = 32767;
+                    else if (sum < -32768) sum = -32768;
+                    mat9[r * 3 + c] = (int16_t)sum;
+                }
+            }
+            for (i = 0; i < 9; i++)
+                rel_post[i] = mat9[i];
+            rel_blk = blk;
+            rel_valid = 1;
+            hook_hits[A7R3_HOOK_COORD] = live.generation;
+        } else {
+            rel_valid = 0;
+        }
+        for (i = 0; i < 9; i++)
+            dst[i] = (uint16_t)mat9[i];
         aux = *(volatile uint32_t *)(uintptr_t)b;
         t = aux ? *(volatile uint32_t *)(uintptr_t)aux : 0u;
         if (t) {
             volatile uint16_t *dst2 = (volatile uint16_t *)(uintptr_t)(t + 0xaeu);
             for (i = 0; i < 9; i++)
-                dst2[i] = (uint16_t)live.matrix[tidx[i]];
+                dst2[i] = (uint16_t)mat9[tidx[i]];
         }
     }
 
@@ -687,7 +743,8 @@ static long stage_look(const void *buf, unsigned long count)
         return -14;
 
     slot = packet.slot_idx;
-    if (slot >= staging_count || packet.grid_enabled > 1u || packet.pad0)
+    if (slot >= staging_count || packet.grid_enabled > 1u ||
+        (packet.flags & ~(uint16_t)A7R3_LUT_SLOT_FLAG_MATRIX_MUL))
         return -22;
     for (i = 0; i < 9u; i++)
         if (packet.matrix[i] < -4096 || packet.matrix[i] > 4096)

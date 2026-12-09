@@ -41,14 +41,18 @@
 #define A7R3_LUT_CATALOG_HOT_ABORT  0x261u
 
 typedef struct {
-    uint32_t slot_idx;      /* 0..23 (maps to sel 1..24) */
+    uint32_t slot_idx;      /* 0..N-1 (maps to sel 1..N) */
     uint32_t grid_enabled;  /* 0 = identity zero grid, 1 = use grid1620 */
     int16_t  matrix[9];
     int16_t  coef[8];
-    uint16_t pad0;
+    uint16_t flags;         /* A7R3_LUT_SLOT_FLAG_MATRIX_MUL: matrix is relative */
     uint32_t gamma96[96];
     uint32_t grid1620[405];
 } A7r3LookSlotPacket;
+
+/* The packet's `flags` word used to be padding (pad0); it carries the per-look
+ * matrix semantics since ABI v2 and must stay 0 for absolute (ZVLOOK01) looks. */
+#define A7R3_LUT_SLOT_FLAG_MATRIX_MUL  (1u << 1)
 
 typedef struct {
     int8_t  contrast;
@@ -68,6 +72,7 @@ typedef struct {
     int32_t  tone_low;
     int32_t  tone_high;
     uint32_t fade_floor;
+    uint32_t matrix_mul;    /* 1 = multiply the relative matrix by the stock one */
     int16_t  matrix[9];
     int16_t  coef[8];
     uint16_t pad;

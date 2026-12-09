@@ -11,6 +11,13 @@
 /* One merged catalog assembled from every .bin found in LUT\ and ZVC\. */
 #define BUNDLE_BUF_CAP  BUNDLE_MAX
 
+/* ZPLOOK01 (.zplook) container: same idea, different entry layout.  Entries are
+ * transcoded into the merged ZVLOOK01 catalog at load time; a relative matrix
+ * (flags bit1) keeps its relative values and lets the kernel multiply. */
+#define ZPL_HEADER      24u
+#define ZPL_ENTRY       2604u
+#define ZPL_MAX_BYTES   (ZPL_HEADER + (unsigned)A7R3_LUT_MAX_LOOKS * ZPL_ENTRY + 4u)
+
 /* Verified A7R3 v3.10 libInfraFsys.so + libInfraMediaCommon.so offsets */
 #define FSYS_GET_DRV_FROM_PATH 0x00016AF1UL  /* CARRIED: was 0x00016AF1 */
 #define FSYS_GET_DEV_MUTEX_ID  0x00016A11UL  /* CARRIED: was 0x00016A11 */
@@ -63,7 +70,7 @@ static uint8_t g_look_mono[A7R3_LUT_MAX_LOOKS];  /* 1 = monochrome look */
 
 static char g_look_names[A7R3_LUT_MAX_TOTAL][32];
 static uint8_t g_bundle_buf[BUNDLE_BUF_CAP] __attribute__((aligned(16)));
-static uint8_t g_file_buf[BUNDLE_MAX] __attribute__((aligned(16)));
+static uint8_t g_file_buf[ZPL_MAX_BYTES] __attribute__((aligned(16)));
 static char g_merge_names[A7R3_LUT_MAX_TOTAL][32];
 static unsigned g_merge_count;
 /* Per-pack view: every .bin on the card becomes one selectable pack. */
@@ -124,18 +131,20 @@ static void str_copy_cap(char *dst, const char *src, unsigned cap)
     dst[i] = '\0';
 }
 
-static int ends_with_ci4(const char *s, const char *ext4)
+static int ends_with_ci(const char *s, const char *ext)
 {
-    unsigned len = 0u, i;
-    if (!s)
+    unsigned len = 0u, elen = 0u, i;
+    if (!s || !ext)
         return 0;
     while (s[len])
         len++;
-    if (len < 4u)
+    while (ext[elen])
+        elen++;
+    if (!elen || len < elen)
         return 0;
-    for (i = 0u; i < 4u; i++) {
-        char a = s[len - 4u + i];
-        char b = ext4[i];
+    for (i = 0u; i < elen; i++) {
+        char a = s[len - elen + i];
+        char b = ext[i];
         if (a >= 'A' && a <= 'Z')
             a = (char)(a + ('a' - 'A'));
         if (b >= 'A' && b <= 'Z')
@@ -144,6 +153,26 @@ static int ends_with_ci4(const char *s, const char *ext4)
             return 0;
     }
     return 1;
+}
+
+/* 1 = supported LUT pack file.  *out_max is the largest file we will read. */
+static int lut_file_kind(const char *fname, uint32_t size, unsigned *out_max)
+{
+    /* size == 0xFFFFFFFFu means the directory entry carried no size (TNTFS):
+     * only the extension decides, the read loop is capped by *out_max. */
+    if (ends_with_ci(fname, ".bin")) {
+        if (size != 0xffffffffu && (size < BUNDLE_HEADER + 4u || size > BUNDLE_MAX))
+            return 0;
+        *out_max = BUNDLE_MAX;
+        return 1;
+    }
+    if (ends_with_ci(fname, ".zplook") || ends_with_ci(fname, ".zpl")) {
+        if (size != 0xffffffffu && (size < ZPL_HEADER + 4u || size > ZPL_MAX_BYTES))
+            return 0;
+        *out_max = ZPL_MAX_BYTES;
+        return 1;
+    }
+    return 0;
 }
 
 static uint32_t rd_le32(const uint8_t *p)
@@ -297,6 +326,94 @@ static int parse_and_validate_bundle(const uint8_t *buf, unsigned len,
                                      int *out_count, uint32_t *out_digest,
                                      char names[A7R3_LUT_MAX_TOTAL][32]);
 
+/* Forward declaration: the .zplook merge path validates names before the
+ * shared helper is defined further down. */
+static int validate_entry_text(const uint8_t *src, unsigned size, char *short_name);
+
+/* Transcode one ZPLOOK01 entry into the merged catalog's ZVLOOK01 layout. */
+static int zpl_entry_to_zvl(const uint8_t *e, uint8_t *out)
+{
+    uint32_t mask = rd_le32(e + 112u);
+    uint32_t flags = rd_le32(e + 116u) & A7R3_LUT_SLOT_FLAG_MATRIX_MUL;
+    uint32_t prev = 0u;
+    unsigned j;
+
+    if (!mask || (mask & ~15u) || (flags != 0u && flags != A7R3_LUT_SLOT_FLAG_MATRIX_MUL))
+        return -1;
+    mem_zero_u8(out, BUNDLE_ENTRY);
+    mem_copy_u8(out, e, 96u);                     /* id (32) + display name (64) */
+    wr_le32(out + 96u, mask);
+    wr_le32(out + 100u, (mask & 8u) ? 1u : 0u);   /* grid_enabled */
+    out[110] = (uint8_t)flags;                    /* relative-matrix flag */
+    mem_copy_u8(out + 112u, e + 120u, 18u);       /* matrix */
+    mem_copy_u8(out + 132u, e + 156u, 16u);       /* coef */
+    for (j = 0u; j < 96u; j++) {
+        uint32_t y16 = rd_le32(e + 2196u + j * 4u);
+        uint32_t y10 = (y16 + 32u) >> 6;
+        if (y10 > 1023u)
+            y10 = 1023u;
+        if (y10 < prev)
+            y10 = prev;
+        wr_le32(out + 148u + j * 4u, y10);
+        prev = y10;
+    }
+    mem_copy_u8(out + 532u, e + 192u, 1620u);     /* 3D grid */
+    wr_le32(out + BUNDLE_ENTRY - 4u, ieee_crc32(out, BUNDLE_ENTRY - 4u));
+    return 0;
+}
+
+static int merge_zpl_file(const uint8_t *buf, unsigned len, const char *fname)
+{
+    static char names[A7R3_LUT_MAX_TOTAL][32];
+    uint32_t count, i, added = 0u;
+    int pack = g_pack_num;
+
+    if (len < ZPL_HEADER + 4u || len > ZPL_MAX_BYTES)
+        return -1;
+    if (rd_le32(buf + 8u) != 1u || rd_le32(buf + 16u) != ZPL_ENTRY)
+        return -1;
+    count = rd_le32(buf + 12u);
+    if (!count || count > A7R3_LUT_MAX_LOOKS ||
+        len != ZPL_HEADER + count * ZPL_ENTRY + 4u)
+        return -1;
+    if (ieee_crc32(buf, len - 4u) != rd_le32(buf + len - 4u))
+        return -1;
+    str_copy_cap(names[0], "鍏抽棴", 32u);
+    if (pack < A7R3_LUT_MAX_PACKS) {
+        g_pack_first[pack] = (uint16_t)g_merge_count;
+        g_pack_cnt[pack] = 0u;
+        g_pack_name[pack][0] = 0;
+        pack_short_name(fname, g_pack_name[pack]);
+    }
+    for (i = 0u; i < count; i++) {
+        const uint8_t *e = buf + ZPL_HEADER + i * ZPL_ENTRY;
+        uint8_t *dst;
+        unsigned n = g_merge_count;
+        if (n >= A7R3_LUT_MAX_LOOKS) {
+            a7r3_log_hex("SDK_LUT_FULL=", (unsigned long)n);
+            break;
+        }
+        if (ieee_crc32(e, ZPL_ENTRY - 4u) != rd_le32(e + ZPL_ENTRY - 4u))
+            return -1;
+        if (validate_entry_text(e, 32u, NULL) != 0 ||
+            validate_entry_text(e + 32u, 64u, names[i + 1u]) != 0)
+            return -1;
+        dst = g_bundle_buf + BUNDLE_HEADER + n * BUNDLE_ENTRY;
+        if (zpl_entry_to_zvl(e, dst) != 0)
+            return -1;
+        str_copy_cap(g_merge_names[n + 1u], names[i + 1u], 32u);
+        g_merge_count = n + 1u;
+        added++;
+    }
+    if (pack < A7R3_LUT_MAX_PACKS && added > 0u) {
+        g_pack_cnt[pack] = (uint16_t)added;
+        g_pack_num = pack + 1;
+    }
+    a7r3_log_hex("SDK_LUT_ZPL=",
+                 ((unsigned long)count << 8) | (unsigned long)(g_merge_count & 0xffu));
+    return (int)added;
+}
+
 static int merge_file(const uint8_t *buf, unsigned len, const char *fname)
 {
     static char names[A7R3_LUT_MAX_TOTAL][32];
@@ -305,6 +422,8 @@ static int merge_file(const uint8_t *buf, unsigned len, const char *fname)
     unsigned i, added = 0u;
     int pack = g_pack_num;
 
+    if (len >= ZPL_HEADER + 4u && a7r3_bytes_eq((const char *)buf, "ZPLOOK01", 8u))
+        return merge_zpl_file(buf, len, fname);
     if (parse_and_validate_bundle(buf, len, &cnt, &digest, names) != 0)
         return -1;
     if (pack < A7R3_LUT_MAX_PACKS) {
@@ -486,7 +605,8 @@ static void decode_entry_pkt(const uint8_t *e, unsigned slot, A7r3LookSlotPacket
 {
     pkt->slot_idx = (uint32_t)slot;
     pkt->grid_enabled = rd_le32(e + 100u);
-    pkt->pad0 = 0u;
+    /* Byte 110 carries the relative-matrix flag for transcoded .zplook looks. */
+    pkt->flags = (e[110] == 2u) ? (uint16_t)A7R3_LUT_SLOT_FLAG_MATRIX_MUL : 0u;
     mem_copy_u8(pkt->matrix, e + 112u, (unsigned)sizeof(pkt->matrix));
     mem_copy_u8(pkt->coef, e + 132u, (unsigned)sizeof(pkt->coef));
     mem_copy_u8(pkt->gamma96, e + 148u, (unsigned)sizeof(pkt->gamma96));
@@ -524,7 +644,7 @@ static int parse_and_validate_bundle(const uint8_t *buf, unsigned len,
             validate_entry_text(e + 32u, 64u, names[i + 1u]) != 0)
             return -1;
         if (!rd_le32(e + 96u) || rd_le32(e + 100u) > 1u ||
-            e[110] || e[111] || e[130] || e[131])
+            e[110] > 2u || e[111] || e[130] || e[131])
             return -1;
         decode_entry_pkt(e, i, &g_pkt);
         for (j = 0u; j < 9u; j++)
@@ -824,9 +944,9 @@ static int try_read_sd_dir(char drive, const char *subdir, unsigned *out_len)
             const char *fname = *(const char *const *)g_find_info;
             uint8_t fat_attr = g_find_info[0x26];
             uint32_t fsz = rd_le32(g_find_info + 0x08);
+            unsigned fmax = 0u;
             if (fname && a7r3_pm_readable(fname, 1u) && !(fat_attr & 0x10u) &&
-                fname[0] != '.' && ends_with_ci4(fname, ".bin") &&
-                fsz >= BUNDLE_HEADER + 4u && fsz <= BUNDLE_MAX) {
+                fname[0] != '.' && lut_file_kind(fname, fsz, &fmax)) {
                 void *ctx = *(void *const *)((const uint8_t *)drv + 0x250);
                 void *fp;
                 unsigned k = 0u, i = 0u;
@@ -839,9 +959,9 @@ static int try_read_sd_dir(char drive, const char *subdir, unsigned *out_len)
                 fp = g_pf2_fopen(fpath, "r");
                 if (fp) {
                     unsigned got_total = 0u;
-                    while (got_total < BUNDLE_MAX) {
+                    while (got_total < fmax) {
                         uint32_t got = g_pf2_fread(g_file_buf + got_total, 1u,
-                                                   BUNDLE_MAX - got_total, fp);
+                                                   fmax - got_total, fp);
                         if (got == 0u)
                             break;
                         got_total += got;
@@ -874,7 +994,9 @@ static int try_read_sd_dir(char drive, const char *subdir, unsigned *out_len)
                     break;
                 d_type = ent[0x12];
                 fname = (const char *)(ent + 0x13);
-                if (d_type != 4u && fname[0] != '\0' && fname[0] != '.' && ends_with_ci4(fname, ".bin")) {
+                unsigned fmax = 0u;
+                if (d_type != 4u && fname[0] != '\0' && fname[0] != '.' &&
+                    lut_file_kind(fname, 0xffffffffu, &fmax)) {
                     char full[64];
                     void *fp;
                     str_copy_cap(full, fpath, (unsigned)sizeof(full));
@@ -887,9 +1009,9 @@ static int try_read_sd_dir(char drive, const char *subdir, unsigned *out_len)
                     fp = g_tntfs_fopen(full, "rb");
                     if (fp) {
                         unsigned got_total = 0u;
-                        while (got_total < BUNDLE_MAX) {
+                        while (got_total < fmax) {
                             int got = g_tntfs_fread(fp, g_file_buf + got_total,
-                                                    (int)(BUNDLE_MAX - got_total));
+                                                    (int)(fmax - got_total));
                             if (got <= 0)
                                 break;
                             got_total += (unsigned)got;
