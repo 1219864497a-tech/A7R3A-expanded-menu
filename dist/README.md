@@ -11,7 +11,7 @@ V1.50 相对 V1.40：**`.so` 与 `.ko` 必须成对更新**（内核 ABI v1 -> v
 - 新增**实时 LUT 浮窗**（1/4 屏侧边，长按 Fn/MENU/C1~C4 唤出）；
 - LUT 强度扩到 **10%–200%**（20 档）、新增 **PP(S-Log/HLG) 自动旁路**、
   支持 **`.zplook`（ZPLOOK01）相对矩阵包**；
-- `.ko` 17,152 B（探针 15,168 B），`.so` 618,992 B；
+- `.ko` 18,808 B（探针 16,904 B），`.so` 626,076 B；
 - 旧 `.so` + 新 `.ko` 或反之都会用 ABI 握手降到 10 档并记 `SDK_LUT_ABI_MISMATCH`。
 详见 `docs/LUT-VIEW.md`、`docs/ZPLOOK.md`。
 

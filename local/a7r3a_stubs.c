@@ -116,3 +116,11 @@ WEAK void a7r3_lut_view_reset(void) {}
 WEAK void a7r3_lut_view_tick(void) {}
 WEAK int  a7r3_lut_get_abi(void) { return 1; }
 WEAK int  a7r3_lut_strength_max(void) { return 9; }
+
+/* ---- 14-bit BULB RAW (V1.50) ------------------------------------------ */
+WEAK int  a7r3_bulb14_install(void) { return -1; }
+WEAK void a7r3_bulb14_remove(void) {}
+WEAK int  a7r3_bulb14_is_ready(void) { return 0; }
+WEAK int  a7r3_bulb14_get_enabled(void) { return 0; }
+WEAK void a7r3_bulb14_set_enabled(int on) { (void)on; }
+WEAK void a7r3_bulb14_reset(void) {}

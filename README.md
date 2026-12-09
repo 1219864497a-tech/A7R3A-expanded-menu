@@ -37,7 +37,7 @@ V1.50 变更（2026-12-09，一次发版，三块内容）：
 168×416（约 1/4 屏）侧边浮窗，一屏 7 行调「风格 + 强度/对比度/饱和度/高光/阴影/褪色」；
 OK 确认、MENU 取消并还原快照、半按 S1 可退出且对焦透传、可左右停靠；**默认唤出键 = 长按 Fn**；
 「LUT 参数与浮窗」二级菜单改 2 页（浮窗设置 4 项 / 参数 6 项）。
-**LUT 内核增强**（ABI v2，`.ko` 15,992 → 17,152 B）：PP(S-Log/HLG) 自动旁路；
+**LUT 内核增强**（ABI v2，`.ko` 15,992 → 18,808 B）：PP(S-Log/HLG) 自动旁路；
 强度 10%–200%（20 档，旧内核自动降级为 10 档）；`.zplook`（ZPLOOK01）相对矩阵；
 两种容器可混放，旧 `.bin` 完全不变。
 **画幅站点定位**：4:3 主站点与 B门 14-bit 补丁区在 R3A `av-cam.bin` 上已用原始字节
@@ -130,7 +130,7 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=...
 
 | 页 | 项目 |
 |---|---|
-| 第 1 页 | EV 拨盘屏蔽 · 水平仪+直方图双显 · 回放对焦框 · 触摸开关 |
+| 第 1 页 | EV 拨盘屏蔽 · 水平仪+直方图双显 · 回放对焦框 · 触摸开关 · UI 60fps · **B门 14-bit RAW** |
 | 第 2 页 | **快门音效设置（二级菜单）** · **LUT 参数调整（二级菜单）** · LUT 风格 · 刷新 SD 卡 LUT 包 · 恢复全部默认 |
 
 两个二级菜单是固件原生的 `PAS_MenuListCategorizedItem`，点进去再选：
@@ -286,6 +286,7 @@ winget install Python.Python.3.11
 | LUT 自定义包（SD 卡） | ✅ **可用**：`LUT\` 放 `.bin`，第 2 页「刷新 SD 卡 LUT 包」即加载 |
 | LUT 自制工具（.cube / .zplook → ZVLOOK01） | ⏳ 待推进，见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md) §5 |
 | 画幅遮罩 | ⏳ **已移出菜单**，列入待开发（TOBE），等内核补丁 |
+| **B门 14-bit RAW** | ✅ V1.50：纯内存解锁，内核先校验 96 字节站点，不匹配直接拒绝 |
 
 ---
 
@@ -296,7 +297,7 @@ winget install Python.Python.3.11
 | 功能 | 状态 | 说明 |
 |---|---|---|
 | 实时取景画幅遮罩（4:3 / 1:1 / 2.35:1 + 显示样式） | 待开发 · 等内核补丁 | 单纯在用户态调 `GEN_Lines::setLineNum/drawLine` 会让机身卡死（R3A 实测），需要内核侧配合的合成方式 |
-| B门 14-bit RAW | 待开发 · 等内核补丁 | A7R3 走 `a7r3_fl4.ko` 的 `FD_BULB14` 站点，R3A 的等价值站点尚未定位 |
+
 | 原生 4:3 画幅（含 4:3 JPEG 尺寸） | 待开发 · 等内核补丁 | 内核 canvas + CautionConfig 用户态节点两段，与 14-bit 同一批 |
 | LUT 强度 10%-200% | ✅ V1.50 已完成 | 内核 ABI v2：`strength10` 扩到 5 bit（1..20） |
 | `.zplook`（ZPLOOK01）包 | ✅ V1.50 已完成 | 转码进合并目录 + 内核 `rel × stock`，详见 [docs/ZPLOOK.md](docs/ZPLOOK.md) |

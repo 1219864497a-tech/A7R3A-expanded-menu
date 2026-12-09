@@ -174,52 +174,63 @@ vermagic `3.0.27_nl-rt106+ SMP preempt mod_unload ARMv7 `，`__this_module` 0x13
 同一轮补了 `local/a7r3a_stubs.c` 里缺的 LUT 弱桩（`pack_count` / `pack_name` /
 `get_pack` / `set_pack` 以及新高光/阴影接口），修好 `-Release` 构建的强未定义
 （`addon_release.so` 从"链接失败"回到 0 强未定义）。
-## 10. V1.50 ���
+## 10. V1.50 变更
 
-| �� | V1.40 | V1.50 |
+| 项 | V1.40 | V1.50 |
 |---|---|---|
-| ABI | v1��ǿ�� 4 bit = 1..10�� | **v2**��ǿ�� 5 bit��1..20��10%�C200%��+ ���� `FD_ABI(0x7E5F)` �汾��ѯ |
-| PP ��· | �ޣ�ѡ�� LUT ���滻�� | **��**��9 �� gamma ���������S-Log2/3��HLG �Զ�ֱͨ |
-| ��Ծ��� | �� | **��**��`.zplook` �� `rel �� stock`��coord �����ڣ��� stock/post ���棩 |
-| STAT | `gen/sel/mask/str/cat/en/app/byp` | ׷�� **`pp=`**��`.zplook` ��Ͽ� `mul=`���û�̬��־ `SDK_LUT_ZPL=`�� |
-| ģ���С | 15,992 B | **17,152 B**��̽�� 15,168 B�� |
+| ABI | v1（强度 4 bit = 1..10） | **v2**：强度 5 bit（1..20，10%–200%）+ 新增 `FD_ABI(0x7E5F)` 版本查询 |
+| PP 旁路 | 无（选了 LUT 就替换） | **有**：9 段 gamma 轴白名单，S-Log2/3、HLG 自动直通 |
+| 相对矩阵 | 无 | **有**：`.zplook` 的 `rel × stock`（coord 钩子内，带 stock/post 缓存） |
+| STAT | `gen/sel/mask/str/cat/en/app/byp` | 追加 **`pp=`**；`.zplook` 诊断看 `mul=`（用户态日志 `SDK_LUT_ZPL=`） |
+| 模块大小 | 15,992 B | **18,808 B**（探针 16,904 B） |
 
-### 10.1 PP��Picture Profile����·
+### 10.1 PP（Picture Profile）旁路
 
-ͼ������� gamma ��������� 9 ��ָ���ᡣ����ʵ���׼����������ǣ�
+图像管线在 gamma 钩子里给出 9 段指数轴。本机实测标准创意风格的轴是：
 
 ```
 pseg = cseg = 2,2,4,3,4,4,3,3,4
 ```
 
-`kmod/fl4/fl4_data.h` �� `FL4_KNOWN_SEGS` ��¼�������Լ�������֤�������� 4 ���׼�ᡣ
-��**����**��������ʱ�ж�Ϊ S-Log2/S-Log3/HLG��`pp_active=1`��
+`kmod/fl4/fl4_data.h` 的 `FL4_KNOWN_SEGS` 收录了这组以及上游验证过的另外 4 组标准轴。
+轴**不在**白名单里时判定为 S-Log2/S-Log3/HLG，`pp_active=1`：
 
-- gamma��ֱ�ӿ�ԭ�� 96 ����� LUT��
-- coord������д����/ϵ����ԭ��ֵ��������
-- grid�����滻 3D ����
+- gamma：直接拷原生 96 项，不套 LUT；
+- coord：不再写矩阵/系数（原生值保留）；
+- grid：不替换 3D 网格。
 
-`fl4ctl stat` �� `pp=1` ���ǵ�ǰ������·״̬����ǿ�ƶԱ�ʱ�Ѵ������л�
-����׼ / ����������ͨ��񼴿ɣ�`pp=0`����
+`fl4ctl stat` 里 `pp=1` 就是当前处于旁路状态。想强制对比时把创意风格切回
+「标准 / 生动」等普通风格即可（`pp=0`）。
 
-### 10.2 ǿ�� 10%�C200%
+### 10.2 强度 10%–200%
 
-`strength10` �� 4 bit ���� 5 bit�����λ�Ʋ��䣬ֵ�� 1..20�����ں��
+`strength10` 从 4 bit 扩到 5 bit（打包位移不变，值域 1..20）。内核里：
 
 ```c
 blend = (strength * 52429u + 256u) >> 9;   /* 1.0 ~ 2.0 in Q10 */
 ```
 
-`scale_s7()` �Դ� ��63 ���ͣ�>100% ʱ�Ŵ����������� 7-bit ����ֵ�ϲ��С���
-**150% ���ϸ߹�/��������紥��**������ 7-bit ���ߵı߽磬���� bug��
+`scale_s7()` 自带 ±63 饱和，>100% 时放大的相对量会在 7-bit 网格值上裁切——
+**150% 以上高光/暗部会更早触顶**，这是 7-bit 管线的边界，不是 bug。
 
-### 10.3 `.zplook` ��Ծ���
+### 10.3 `.zplook` 相对矩阵
 
-�� `docs/ZPLOOK.md`��Ҫ�㣺��Ŀ `flags` bit1 ���û�̬�Ž�
-`A7r3LookSlotPacket.flags`��ԭ `pad0`�����ں� `publish()` �������գ�
-coord ������ `rel �� stock`�����Ծ���`flags=0`���ߵĻ���ԭ������д��·����
+见 `docs/ZPLOOK.md`。要点：条目 `flags` bit1 由用户态放进
+`A7r3LookSlotPacket.flags`（原 `pad0`），内核 `publish()` 带进快照，
+coord 钩子做 `rel × stock`；绝对矩阵（`flags=0`）走的还是原来那条写入路径。
 
-### 10.4 ����У��
+### 10.4 B门 14-bit RAW（V1.50）
 
-`kmod/fl4/build.cmd` ��ͬʱ������ʽ��ֻ��̽������ `.ko`������������ͨ��
-`e_flags 05000000 -> 05000200` �޸���װ��ǰ������̽��ȷ�� 5 ��վ�� MATCH��
+- ABI：`FD_BULB14 = 0x7E60`，`count` 0=查询 / 1=开启 / 2=关闭；STAT 追加 `bulb=-1/0/1`。
+- 站点：VA `0x6391A56E`，96 字节。R3A 镜像上该块与 A7R3 v3.10 的原始字节**逐字节相同**
+  （扫描结果见 `docs/ASPECT-R3A.md`），补丁只改 6 个半字。
+- 安全：只允许在「stock」与「patched」两个已知状态之间切换；两者都不是就返回 `-22`，
+  一个字节都不写。写入走 `stop_machine` + `probe_kernel_write` + 数据/指令缓存维护，
+  写后整块读回校验。
+- 无卸载函数（和 FL4 一样），关闭=逐字还原；拔电池彻底消失。
+
+### 10.5 构建校验
+
+`kmod/fl4/build.cmd` 会同时产出正式与只读探针两个 `.ko`；本轮两个都通过
+`e_flags 05000000 -> 05000200` 修复，装载前请先用探针确认 5 个站点 MATCH。
+

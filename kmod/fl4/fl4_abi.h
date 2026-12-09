@@ -27,6 +27,12 @@
 #define A7R3_LUT_FD_APPLY       0x7E5Du
 #define A7R3_LUT_FD_CATALOG     0x7E5Eu
 #define A7R3_LUT_FD_ABI         0x7E5Fu /* returns A7R3_FL4_ABI_VERSION */
+/* 14-bit BULB RAW enable/disable (writes a 96-byte av-cam block).
+ *   count/mode: 0 = query (returns 0/1), 1 = enable, 2 = disable */
+#define A7R3_LUT_FD_BULB14      0x7E60u
+#define A7R3_BULB14_CMD_QUERY   0u
+#define A7R3_BULB14_CMD_ON      1u
+#define A7R3_BULB14_CMD_OFF     2u
 
 #define A7R3_LUT_CATALOG_COMMIT    0x100u
 #define A7R3_LUT_CATALOG_ABORT     0x101u

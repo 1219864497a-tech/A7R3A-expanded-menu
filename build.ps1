@@ -146,6 +146,7 @@ if ((-not $Core) -and (-not $Release)) {
         (Join-Path $src "modules\a7r3_lut.c"),
         # V1.50: live-view LUT sidebar + its display-calibration compat query
         (Join-Path $src "modules\a7r3_lut_view.c"),
+        (Join-Path $src "modules\a7r3_bulb14.c"),
         (Join-Path $src "modules\a7r3_display_cal_compat.c")
     )
 }

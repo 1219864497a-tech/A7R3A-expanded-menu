@@ -870,6 +870,127 @@ static long catalog_control(unsigned long command, uint32_t digest)
     return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* 14-bit BULB RAW (C1: runtime-gated 96-byte code patch)             */
+/* ------------------------------------------------------------------ */
+/* Verified against the A7R3A fw1.00 av-cam image: the 96 bytes at this
+ * address are byte-identical to the A7R3 v3.10 block upstream patches. */
+#define BULB14_VA      0x6391A56Eu
+#define BULB14_LEN     96u
+
+static const unsigned char bulb14_orig[BULB14_LEN] = {
+    0x2a, 0xd0, 0x90, 0xf8, 0x78, 0x30, 0x13, 0xf0,
+    0x40, 0x0f, 0x29, 0xd0, 0x24, 0xe0, 0x04, 0xf5,
+    0xc6, 0x43, 0xd3, 0xf8, 0x90, 0x30, 0x1b, 0xbb,
+    0xd4, 0xf8, 0xf4, 0x34, 0x4e, 0x2b, 0x0a, 0xd0,
+    0x04, 0xdc, 0x0b, 0x2b, 0x05, 0xd0, 0x35, 0x2b,
+    0x1a, 0xd1, 0x06, 0xe0, 0x4f, 0x2b, 0x17, 0xd1,
+    0x05, 0xe0, 0x37, 0x23, 0x04, 0xe0, 0x50, 0x23,
+    0x02, 0xe0, 0x38, 0x23, 0x00, 0xe0, 0x51, 0x23,
+    0xc4, 0xf8, 0xf4, 0x34, 0xd4, 0xf8, 0xf4, 0x04,
+    0xc7, 0xf7, 0xcb, 0xfe, 0x01, 0x23, 0xc4, 0xf8,
+    0xac, 0x39, 0xc4, 0xf8, 0x6c, 0x07, 0x70, 0xbd,
+    0x94, 0xf8, 0xf6, 0x37, 0x00, 0x2b, 0xd6, 0xd0,
+};
+
+static const unsigned char bulb14_patch[BULB14_LEN] = {
+    0x05, 0xd0, 0x90, 0xf8, 0x78, 0x30, 0x13, 0xf0,
+    0x40, 0x0f, 0x29, 0xd0, 0x00, 0xbf, 0x04, 0xf5,
+    0xc6, 0x43, 0xd3, 0xf8, 0x90, 0x30, 0xfb, 0xb9,
+    0xd4, 0xf8, 0xf4, 0x34, 0x4e, 0x2b, 0x0a, 0xd0,
+    0x04, 0xdc, 0x0b, 0x2b, 0x05, 0xd0, 0x35, 0x2b,
+    0x1a, 0xd1, 0x06, 0xe0, 0x4f, 0x2b, 0x17, 0xd1,
+    0x05, 0xe0, 0x37, 0x23, 0x04, 0xe0, 0x50, 0x23,
+    0x02, 0xe0, 0x38, 0x23, 0x00, 0xe0, 0x51, 0x23,
+    0xc4, 0xf8, 0xf4, 0x34, 0xd4, 0xf8, 0xf4, 0x04,
+    0xc7, 0xf7, 0xcb, 0xfe, 0x01, 0x23, 0xc4, 0xf8,
+    0xac, 0x39, 0xc4, 0xf8, 0x6c, 0x07, 0x70, 0xbd,
+    0xd4, 0xf8, 0xb8, 0x31, 0x00, 0x2b, 0xdb, 0xd0,
+};
+
+/* The six halfwords that differ between the two blocks. */
+static const struct {
+    unsigned short off;
+    unsigned short on;
+    unsigned short off_val;
+} bulb14_words[6] = {
+    {  0u, 0xd005u, 0xd02au },
+    { 12u, 0xbf00u, 0xe024u },
+    { 22u, 0xb9fbu, 0xbb1bu },
+    { 88u, 0xf8d4u, 0xf894u },
+    { 90u, 0x31b8u, 0x37f6u },
+    { 94u, 0xd0dbu, 0xd0d6u },
+};
+
+static volatile int bulb14_state;    /* -1 unknown, 0 off, 1 on */
+static volatile int bulb14_seen;     /* bit0: ORIG seen, bit1: PATCH seen */
+
+static void bulb14_note_state(void)
+{
+    const unsigned char *live = (const unsigned char *)BULB14_VA;
+    int seen = 0;
+
+    if (bytes_equal(live, bulb14_orig, BULB14_LEN))
+        seen |= 1;
+    if (bytes_equal(live, bulb14_patch, BULB14_LEN))
+        seen |= 2;
+    bulb14_seen = seen;
+    if (seen == 1)
+        bulb14_state = 0;
+    else if (seen == 2)
+        bulb14_state = 1;
+    else
+        bulb14_state = -1;
+}
+
+static void bulb14_write_words(int on)
+{
+    unsigned int i;
+    for (i = 0; i < 6u; i++) {
+        unsigned short v = on ? bulb14_words[i].on : bulb14_words[i].off_val;
+        safe_write((void *)(BULB14_VA + bulb14_words[i].off), &v, 2u);
+    }
+    flush_line(BULB14_VA);
+    flush_line(BULB14_VA + BULB14_LEN - 1u);
+    __asm__ volatile("dsb" ::: "memory");
+}
+
+struct bulb14_job { int on; };
+
+static int do_bulb14_switch(void *arg)
+{
+    struct bulb14_job *job = (struct bulb14_job *)arg;
+    const unsigned char *want = job->on ? bulb14_patch : bulb14_orig;
+
+    if (bytes_equal((const unsigned char *)BULB14_VA, want, BULB14_LEN))
+        return 0;
+    /* Only ever move between the two known states. */
+    if (!bytes_equal((const unsigned char *)BULB14_VA,
+                     job->on ? bulb14_orig : bulb14_patch, BULB14_LEN))
+        return -22;
+    bulb14_write_words(job->on);
+    if (!bytes_equal((const unsigned char *)BULB14_VA, want, BULB14_LEN))
+        return -5;
+    return 0;
+}
+
+static int bulb14_apply(int on)
+{
+    struct bulb14_job job;
+    int rc;
+
+    if ((BULB14_VA & 1u) != 0u)
+        return -22;
+    job.on = on ? 1 : 0;
+    rc = stop_machine(do_bulb14_switch, &job, 0);
+    if (rc == 0) {
+        on_each_cpu(invalidate_instructions, 0, 1);
+        bulb14_state = job.on;
+        printk("a7r3_fl4: bulb14 %s\n", job.on ? "on" : "off");
+    }
+    return rc;
+}
+
 static long control(unsigned int fd, const void *buf, unsigned long count)
 {
     uint32_t sel = snapshots[generation & 1u].sel;
@@ -882,6 +1003,21 @@ static long control(unsigned int fd, const void *buf, unsigned long count)
             return -1;
         return (fd == A7R3_LUT_FD_LOAD) ? stage_look(buf, count)
                                         : catalog_control(count, packed);
+    }
+    if (fd == A7R3_LUT_FD_BULB14) {
+        long rc;
+        bulb14_note_state();
+        if (count == A7R3_BULB14_CMD_QUERY)
+            return (bulb14_state >= 0) ? (long)bulb14_state : -22;
+        if (bulb14_state < 0)
+            return -22;                       /* running image differs: refuse */
+        if (count == A7R3_BULB14_CMD_ON)
+            rc = bulb14_apply(1);
+        else if (count == A7R3_BULB14_CMD_OFF)
+            rc = bulb14_apply(0);
+        else
+            return -22;
+        return rc;
     }
     if (hot_staging && fd != A7R3_LUT_FD_STAT)
         return -16;
@@ -923,12 +1059,13 @@ static long control(unsigned int fd, const void *buf, unsigned long count)
         mask = (uint32_t)count;
         break;
     case A7R3_LUT_FD_STAT:
-        printk("a7r3_fl4: gen=%u sel=%u mask=%x str=%u cat=%u en=%d%d%d%d%d app=%u,%u byp=%u,%u pp=%u\n",
+        bulb14_note_state();
+        printk("a7r3_fl4: gen=%u sel=%u mask=%x str=%u cat=%u en=%d%d%d%d%d app=%u,%u byp=%u,%u pp=%u bulb=%d\n",
                generation, sel, mask, (unsigned int)adjust.strength10, catalog_count,
                sites[0].state == 1, sites[1].state == 1, sites[2].state == 1,
                sites[3].state == 1, sites[4].state == 1,
                applied_count[0], applied_count[1],
-               bypass_count[0], bypass_count[1], pp_active);
+               bypass_count[0], bypass_count[1], pp_active, bulb14_state);
         printk("a7r3_fl4: calls=%u,%u,%u,%u,%u (coord,photoA,preview,grid,photoB) gen=%u,%u,%u,%u,%u\n",
                hook_calls[A7R3_HOOK_COORD], hook_calls[A7R3_HOOK_PHOTO_GAMMA_A],
                hook_calls[A7R3_HOOK_PREVIEW_GAMMA], hook_calls[A7R3_HOOK_GRID],
@@ -964,7 +1101,7 @@ long fl4_write_hook(unsigned int fd, const void *buf, unsigned long count)
 {
     long result;
 
-    if (fd < A7R3_LUT_FD_SEL || (fd > A7R3_LUT_FD_CATALOG && fd != A7R3_LUT_FD_ABI))
+    if (fd < A7R3_LUT_FD_SEL || (fd > A7R3_LUT_FD_BULB14 && fd != A7R3_LUT_FD_ABI))
         return ((long (*)(unsigned int, const void *, unsigned long))(uintptr_t)orig_write)(fd, buf, count);
     if (!try_lock_writer())
         return -16;
