@@ -115,3 +115,4 @@ WEAK void a7r3_lut_view_set_s1_exit(int enable) { (void)enable; }
 WEAK void a7r3_lut_view_reset(void) {}
 WEAK void a7r3_lut_view_tick(void) {}
 WEAK int  a7r3_lut_get_abi(void) { return 1; }
+WEAK int  a7r3_lut_strength_max(void) { return 9; }

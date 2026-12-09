@@ -19,4 +19,21 @@ static const uint32_t FL4_STOCK_GAMMA[96] = {
 
 static const uint32_t FL4_ZERO_GRID_1620[405] __attribute__((aligned(16))) = { 0u };
 
+/* Recognized standard Creative-Style 9-segment exponent axes.
+ *
+ * The image pipeline hands the gamma hook a 9-word axis in front of the 96
+ * ordinates.  Picture Profiles (S-Log2/S-Log3, HLG) use a different axis, and
+ * applying a LUT on top of a log curve produces a wrong, double-transformed
+ * image.  When the observed axis matches none of these rows the module treats
+ * Picture Profile as active and leaves every pipeline untouched (pass-through).
+ *
+ * Row 0 is the axis measured on this body (A7R3A fw1.00): pseg=cseg=2,2,4,3,4,4,3,3,4. */
+static const uint32_t FL4_KNOWN_SEGS[5][9] = {
+    { 2u, 2u, 4u, 3u, 4u, 4u, 3u, 3u, 4u },
+    { 2u, 2u, 4u, 3u, 4u, 4u, 3u, 4u, 3u },
+    { 2u, 2u, 3u, 4u, 4u, 4u, 4u, 3u, 3u },
+    { 3u, 3u, 4u, 4u, 3u, 3u, 3u, 4u, 3u },
+    { 4u, 3u, 3u, 4u, 3u, 3u, 3u, 4u, 3u },
+};
+
 #endif /* FL4_DATA_H */

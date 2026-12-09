@@ -360,9 +360,34 @@ static long kmod_write(unsigned fd, unsigned long buf_arg, unsigned long count)
     return a7r3_sys3(A7R3_SYS_WRITE, (long)fd, (long)buf_arg, (long)count);
 }
 
+/* Kernel ABI reported by the module: 2 = 20-step strength + matrix flags.
+ * An older module (or none) answers -22/-1: keep the legacy 10-step behaviour
+ * and log the mismatch once instead of disabling LUT. */
+static int g_kmod_abi = 1;
+
+static int kmod_query_abi(void)
+{
+    long rc = kmod_write(A7R3_LUT_FD_ABI, 0UL, 0UL);
+
+    if (rc >= 1L && rc <= 16L)
+        return (int)rc;
+    return 1;
+}
+
 static int kmod_check_ready(void)
 {
-    return kmod_write(A7R3_LUT_FD_STAT, 0UL, 0UL) == 0L;
+    if (kmod_write(A7R3_LUT_FD_STAT, 0UL, 0UL) != 0L)
+        return 0;
+    g_kmod_abi = kmod_query_abi();
+    a7r3_log_hex("SDK_LUT_ABI=", (unsigned long)g_kmod_abi);
+    if (g_kmod_abi < (int)A7R3_LUT_ABI_CURRENT)
+        a7r3_log_hex("SDK_LUT_ABI_MISMATCH=", (unsigned long)A7R3_LUT_ABI_CURRENT);
+    return 1;
+}
+
+static int lut_strength_max(void)
+{
+    return (g_kmod_abi >= 2) ? (int)A7R3_LUT_STRENGTH_MAX - 1 : 9;
 }
 
 static A7r3LookAdjust current_adjust(void)
@@ -1097,7 +1122,7 @@ int a7r3_lut_count(void)
 
 int a7r3_lut_get_abi(void)
 {
-    return A7R3_LUT_ABI_CURRENT;
+    return g_kmod_abi;
 }
 
 const char *a7r3_lut_get_name(int idx)
@@ -1171,10 +1196,17 @@ void a7r3_lut_set_pack(int idx)
 
 int a7r3_lut_get_strength(void) { return g_strength_idx; }
 
+int a7r3_lut_strength_max(void)
+{
+    return lut_strength_max();
+}
+
 void a7r3_lut_set_strength(int idx)
 {
+    int max_i = lut_strength_max();
+
     if (idx < 0) idx = 0;
-    if (idx > 9) idx = 9;
+    if (idx > max_i) idx = max_i;
     g_strength_idx = idx;
     push_live_apply();
 }

@@ -100,6 +100,29 @@ static volatile uint32_t obs_preview_seg[9];
 static volatile uint32_t obs_photo_seg[9];
 static volatile uint32_t obs_preview_ok;
 static volatile uint32_t obs_photo_ok;
+/* 1 = Picture Profile (S-Log/HLG) detected: every pipeline passes through. */
+static volatile uint32_t pp_active;
+
+static int known_segments(const uint32_t *segment)
+{
+    unsigned r, i;
+    unsigned rows = (unsigned)(sizeof(FL4_KNOWN_SEGS) / sizeof(FL4_KNOWN_SEGS[0]));
+
+    if (!segment)
+        return 0;
+    for (r = 0u; r < rows; r++) {
+        int match = 1;
+        for (i = 0u; i < 9u; i++) {
+            if (segment[i] != FL4_KNOWN_SEGS[r][i]) {
+                match = 0;
+                break;
+            }
+        }
+        if (match)
+            return 1;
+    }
+    return 0;
+}
 
 /* kernel functions resolved through kallsyms */
 static unsigned long (*fn_copy_from_user)(void *, const void *, unsigned long);
@@ -334,6 +357,9 @@ void fl4_coord_apply(uint32_t c, uint32_t b)
     mask = live.mask;
     if (!live.sel || !mask)
         return;
+    /* Picture Profile active: leave the native matrix/coef untouched. */
+    if (pp_active)
+        return;
 
     blk = *(volatile uint32_t *)(uintptr_t)(b + 0x0cu);
     if (!blk)
@@ -391,7 +417,9 @@ void fl4_grid_adapter(uint8_t *dest, const uint8_t *compact)
                  ((uint32_t)compact[0xaf] << 24);
     pointer = native_ptr;
     enabled = compact[0xb0u];
-    if (live.sel && (live.mask & 8u)) {
+    if (pp_active) {
+        /* S-Log/HLG: keep the native 3D grid. */
+    } else if (live.sel && (live.mask & 8u)) {
         pointer = (uint32_t)(uintptr_t)live.grid;
         enabled = 1u;
     } else if (live.restore_grid) {
@@ -408,6 +436,7 @@ static void gamma_copy(uint32_t *dest, const uint32_t *native, int is_photo, int
     const uint32_t *seg = native ? (native + 96) : 0;
     const uint32_t *src;
     unsigned i;
+    int known = 1;
 
     if (!dest)
         return;
@@ -419,13 +448,17 @@ static void gamma_copy(uint32_t *dest, const uint32_t *native, int is_photo, int
             obs_photo_ok = 1u;
         else
             obs_preview_ok = 1u;
+        /* Picture Profile (S-Log/HLG) uses a non-standard axis: bypass. */
+        known = known_segments(seg);
+        pp_active = known ? 0u : 1u;
+        dmb_ish();
     }
 
     fl4_read_snapshot(&live);
     hook_calls[hook]++;
     hook_hits[hook] = live.generation;
 
-    if (live.sel && (live.mask & 4u)) {
+    if (live.sel && (live.mask & 4u) && known) {
         src = live.gamma;
         applied_count[is_photo ? 1u : 0u]++;
     } else {
@@ -797,8 +830,10 @@ static long control(unsigned int fd, const void *buf, unsigned long count)
         return -16;
 
     switch (fd) {
+    case A7R3_LUT_FD_ABI:
+        return (long)A7R3_FL4_ABI_VERSION;
     case A7R3_LUT_FD_APPLY:
-        if ((packed >> 28) || count > catalog_count)
+        if ((packed >> 29) || count > catalog_count)
             return -22;
         next = a7r3_lut_unpack_adjust(packed);
         sel = (uint32_t)count;
@@ -831,12 +866,12 @@ static long control(unsigned int fd, const void *buf, unsigned long count)
         mask = (uint32_t)count;
         break;
     case A7R3_LUT_FD_STAT:
-        printk("a7r3_fl4: gen=%u sel=%u mask=%x str=%u cat=%u en=%d%d%d%d%d app=%u,%u byp=%u,%u\n",
+        printk("a7r3_fl4: gen=%u sel=%u mask=%x str=%u cat=%u en=%d%d%d%d%d app=%u,%u byp=%u,%u pp=%u\n",
                generation, sel, mask, (unsigned int)adjust.strength10, catalog_count,
                sites[0].state == 1, sites[1].state == 1, sites[2].state == 1,
                sites[3].state == 1, sites[4].state == 1,
                applied_count[0], applied_count[1],
-               bypass_count[0], bypass_count[1]);
+               bypass_count[0], bypass_count[1], pp_active);
         printk("a7r3_fl4: calls=%u,%u,%u,%u,%u (coord,photoA,preview,grid,photoB) gen=%u,%u,%u,%u,%u\n",
                hook_calls[A7R3_HOOK_COORD], hook_calls[A7R3_HOOK_PHOTO_GAMMA_A],
                hook_calls[A7R3_HOOK_PREVIEW_GAMMA], hook_calls[A7R3_HOOK_GRID],
@@ -872,7 +907,7 @@ long fl4_write_hook(unsigned int fd, const void *buf, unsigned long count)
 {
     long result;
 
-    if (fd < A7R3_LUT_FD_SEL || fd > A7R3_LUT_FD_CATALOG)
+    if (fd < A7R3_LUT_FD_SEL || (fd > A7R3_LUT_FD_CATALOG && fd != A7R3_LUT_FD_ABI))
         return ((long (*)(unsigned int, const void *, unsigned long))(uintptr_t)orig_write)(fd, buf, count);
     if (!try_lock_writer())
         return -16;

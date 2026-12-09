@@ -12,6 +12,12 @@
 #define A7R3_LUT_MAX_DYN_LOOKS  64
 #define A7R3_LUT_VISIBLE_LOOKS  64u
 
+/* ABI version reported by the kernel module (query with A7R3_LUT_FD_ABI).
+ *   1 = legacy: strength 10 steps (10%..100%), ZVLOOK01 only
+ *   2 = V1.50:  strength 20 steps (10%..200%), per-look matrix flags        */
+#define A7R3_FL4_ABI_VERSION    2u
+#define A7R3_LUT_STRENGTH_MAX   20u
+
 #define A7R3_LUT_FD_SEL         0x7E57u
 #define A7R3_LUT_FD_MASK        0x7E58u
 #define A7R3_LUT_FD_STAT        0x7E59u
@@ -20,6 +26,7 @@
 #define A7R3_LUT_FD_LOAD        0x7E5Cu
 #define A7R3_LUT_FD_APPLY       0x7E5Du
 #define A7R3_LUT_FD_CATALOG     0x7E5Eu
+#define A7R3_LUT_FD_ABI         0x7E5Fu /* returns A7R3_FL4_ABI_VERSION */
 
 #define A7R3_LUT_CATALOG_COMMIT    0x100u
 #define A7R3_LUT_CATALOG_ABORT     0x101u
@@ -83,10 +90,11 @@ static inline int a7r3_lut_adjust_valid(A7r3LookAdjust a)
            a.saturation >= -9 && a.saturation <= 9 &&
            a.highlights >= -9 && a.highlights <= 9 &&
            a.shadows >= -9 && a.shadows <= 9 &&
-           a.fade <= 9 && a.strength10 >= 1 && a.strength10 <= 10;
+           a.fade <= 9 && a.strength10 >= 1 && a.strength10 <= A7R3_LUT_STRENGTH_MAX;
 }
 
-/* Packed scalar in the write buf argument; kernel never dereferences it for FD_APPLY. */
+/* Packed scalar in the write buf argument; kernel never dereferences it for FD_APPLY.
+ * strength10 is 5 bits (1..20) since ABI v2; bits 29..31 stay zero. */
 static inline uint32_t a7r3_lut_pack_adjust(A7r3LookAdjust a)
 {
     return (uint32_t)(a.contrast + 9) |
@@ -105,7 +113,7 @@ static inline A7r3LookAdjust a7r3_lut_unpack_adjust(uint32_t bits)
     a.highlights = (int8_t)((int)((bits >> 10) & 31u) - 9);
     a.shadows    = (int8_t)((int)((bits >> 15) & 31u) - 9);
     a.fade       = (uint8_t)((bits >> 20) & 15u);
-    a.strength10 = (uint8_t)((bits >> 24) & 15u);
+    a.strength10 = (uint8_t)((bits >> 24) & 31u);
     return a;
 }
 

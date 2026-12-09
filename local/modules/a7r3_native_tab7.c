@@ -149,7 +149,7 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_SFX_SUB_G         0x7f01003au
 #define STR_SYN_LUT_SUB_T         0x7f01003bu
 #define STR_SYN_LUT_SUB_G         0x7f01003cu
-#define STR_SYN_LUT_STR_BASE      0x7f010040u /* 10 items: 10%..100% */
+#define STR_SYN_LUT_STR_BASE      0x7f010180u /* 20 items: 10%..200% (V1.50) */
 #define STR_SYN_LUT_LVL_BASE      0x7f010050u /* 13 items: -6..+6 (all level axes) */
 #define STR_SYN_LUT_FADE_BASE     0x7f010060u /* 10 items: 0..9 */
 #define STR_SYN_SFX_ITEM_BASE     0x7f010080u /* up to 17 SFX items */
@@ -470,10 +470,10 @@ static struct cmn_setting_props g_lut_pack_props[A7R3_LUT_MAX_PACKS + 1];
 static struct cmn_setting_node g_lut_pack_nodes[A7R3_LUT_MAX_PACKS + 1];
 static void *g_lut_pack_ptrs[A7R3_LUT_MAX_PACKS + 1];
 
-static struct cmn_setting_prop_rec g_lut_str_recs[10][8];
-static struct cmn_setting_props g_lut_str_props[10];
-static struct cmn_setting_node g_lut_str_nodes[10];
-static void *g_lut_str_ptrs[10];
+static struct cmn_setting_prop_rec g_lut_str_recs[20][8];
+static struct cmn_setting_props g_lut_str_props[20];
+static struct cmn_setting_node g_lut_str_nodes[20];
+static void *g_lut_str_ptrs[20];
 
 static struct cmn_setting_prop_rec g_lut_con_recs[13][8];
 static struct cmn_setting_props g_lut_con_props[13];
@@ -703,7 +703,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
                        A7R3_LUT_MAX_PACKS + 1, STR_SYN_LUT_PACK_BASE, STR_SYN_LUT_PACK_G);
     init_seq_opt_table(node_vptr, g_lut_str_recs, g_lut_str_props,
                        g_lut_str_nodes, g_lut_str_ptrs,
-                       10u, STR_SYN_LUT_STR_BASE, STR_SYN_LUT_STR_G);
+                       20u, STR_SYN_LUT_STR_BASE, STR_SYN_LUT_STR_G);
     init_seq_opt_table(node_vptr, g_lut_con_recs, g_lut_con_props,
                        g_lut_con_nodes, g_lut_con_ptrs,
                        13u, STR_SYN_LUT_LVL_BASE, STR_SYN_LUT_CON_G);
@@ -750,7 +750,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_sfx_nodes[4], node_vptr, g_scan_opt_ptrs, 2, &g_p2_scan_props);
     zero_node(&g_sub_sfx_page, node_vptr, g_sub_sfx_ptrs, 5, &g_subpage_props);
 
-    zero_node(&g_sub_lut_nodes[0], node_vptr, g_lut_str_ptrs,  10, &g_p3_lut_str_props);
+    zero_node(&g_sub_lut_nodes[0], node_vptr, g_lut_str_ptrs,  20, &g_p3_lut_str_props);
     zero_node(&g_sub_lut_nodes[1], node_vptr, g_lut_con_ptrs,  13, &g_p3_lut_con_props);
     zero_node(&g_sub_lut_nodes[2], node_vptr, g_lut_sat_ptrs,  13, &g_p3_lut_sat_props);
     zero_node(&g_sub_lut_nodes[3], node_vptr, g_lut_hi_ptrs,   13, &g_p3_lut_hi_props);
@@ -878,7 +878,7 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     if (res_id >= STR_SYN_LUT_PACK_BASE &&
         res_id < STR_SYN_LUT_PACK_BASE + A7R3_LUT_MAX_PACKS + 1u)
         return a7r3_lut_pack_name((int)(res_id - STR_SYN_LUT_PACK_BASE));
-    if (res_id >= STR_SYN_LUT_STR_BASE && res_id < STR_SYN_LUT_STR_BASE + 10u)
+    if (res_id >= STR_SYN_LUT_STR_BASE && res_id < STR_SYN_LUT_STR_BASE + 20u)
         return lut_str_labels[res_id - STR_SYN_LUT_STR_BASE];
     if (res_id >= STR_SYN_LUT_LVL_BASE && res_id < STR_SYN_LUT_LVL_BASE + 13u)
         return lut_lvl_labels[res_id - STR_SYN_LUT_LVL_BASE];
@@ -1409,6 +1409,11 @@ static int mgr_is_disable_val_hook(void *mgr, int proc_id, int val)
         int cnt = a7r3_lut_count();
         int vis = (cnt < 2) ? 2 : cnt;
         return (val >= 0 && val < vis) ? 0 : 1;
+    }
+    if (proc_id == PROC_ID_EXT_LUT_STRENGTH) {
+        /* With an older kernel (ABI 1) 110%..200% cannot be applied: gray out. */
+        int max_i = a7r3_lut_strength_max();
+        return (val >= 0 && val <= max_i) ? 0 : 1;
     }
     if (is_ext_proc(proc_id))
         return 0;
