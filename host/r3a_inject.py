@@ -208,7 +208,12 @@ def main() -> int:
             time.sleep(1.0)
             print("\n[*] 卸载后的日志尾部:")
             print(sh("/bin/busybox tail -n 8 /tmp_bt/addon.log 2>/dev/null || echo '(无日志)'"))
-            print("\n[+] 现在可以安全关机 / 重新注入了。")
+            # 标记文件必须一起清掉。addon_live 是模块自己写的，只有真正断电才消失；
+            # 留着它，下一次注入会被 test.ps1 的 "still has a live module" 拦住，
+            # 用户只能拔电池 —— 而实际上钩子已经全部 remove 干净了。
+            print("\n[*] 清理注入标记（addon_live / addon_quit / addon_off）...")
+            print(sh("rm -f /tmp_bt/addon_live /tmp_bt/addon_quit /tmp_bt/addon_off; echo CLEAN_RC_$?"))
+            print("\n[+] 现在可以安全关机 / 重新注入了（不必拔电池）。")
         return 0
 
     # ---- 只读：看模块自己的日志 ----

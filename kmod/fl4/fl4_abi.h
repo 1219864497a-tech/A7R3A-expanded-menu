@@ -34,6 +34,14 @@
 #define A7R3_BULB14_CMD_ON      1u
 #define A7R3_BULB14_CMD_OFF     2u
 
+/* BT -> STAPLE 追踪 AF（纯 RAM）。count 传命令：
+ *   0 = 关闭   1 = 开启   2 = 查询(返回 0/1)   3 = 读取累计命中数 */
+#define A7R3_LUT_FD_STAPLE      0x7E63u
+#define A7R3_STAPLE_CMD_OFF     0u
+#define A7R3_STAPLE_CMD_ON      1u
+#define A7R3_STAPLE_CMD_QUERY   2u
+#define A7R3_STAPLE_CMD_HITS    3u
+
 #define A7R3_LUT_CATALOG_COMMIT    0x100u
 #define A7R3_LUT_CATALOG_ABORT     0x101u
 #define A7R3_LUT_CATALOG_MATCH     0x102u

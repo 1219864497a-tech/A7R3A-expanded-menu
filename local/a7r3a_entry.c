@@ -29,6 +29,7 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #include "a7r3_lut.h"
 #include "a7r3_lut_view.h"
 #include "a7r3_bulb14.h"
+#include "a7r3_staple_track.h"
 #include "a7r3_perf_fix.h"
 #include "a7r3_native_tab7.h"
 #include "a7r3a_offsets.h"
@@ -508,6 +509,8 @@ static void *port_worker(void *arg)
     /* 14-bit BULB RAW: the user-space half only caches state; the kernel module
      * verifies the running image before touching the 96-byte block. */
     a7r3_bulb14_install();
+    /* STAPLE 追踪 AF：内核侧才真正改内存，这里只登记状态（默认关）。 */
+    a7r3_staple_track_install();
     /* frame mask still has 8 unverified offsets; it fails closed on its own
      * (SDK_MASK_MISMATCH) but we keep it behind its own gate anyway. */
     /* Touch and gesture share one tap stream: enabling touch also enables
@@ -565,6 +568,7 @@ static void *port_worker(void *arg)
                     if (want_lview)
                         a7r3_lut_view_remove();
                     a7r3_bulb14_remove();
+                    a7r3_staple_track_remove();
                     a7r3_native_tab7_remove();
                     a7r3_lut_remove();
                     a7r3_gesture_remove();

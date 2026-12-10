@@ -8,9 +8,17 @@
 #   .\test.ps1 -Quit       unload the module (driver stays bound)
 #   .\test.ps1 -Arm        (once) bind libusb-win32 to MSC + service PIDs
 #   .\test.ps1 -Restore    hand the driver back to Windows
+#
+#   -Build picks the module by name instead of hunting for a file:
+#     lut      build\addon_lut.so      full build (LUT + touch + STAPLE)
+#     release  build\addon_release.so  device-proven set without LUT
+#     core     build\addon_core.so     original 6 modules only
+#     v11-lut  prebuilt\addon_lut_v1.1.so  known-good V1.1 LUT build
+#   Both -OneClick and the plain path honour it; an explicit -So always wins.
 
 param(
-    [string]$So = "build\addon_core.so",
+    [string]$So = "",
+    [ValidateSet('', 'lut', 'release', 'core', 'all', 'v11-lut')][string]$Build = "",
     [string]$Kmod = "",
     [string]$Gates = "",
     [switch]$Status,
@@ -38,6 +46,72 @@ function Test-PyExe([string]$exe) {
         if ($LASTEXITCODE -ne 0) { return $false }
         return ("$out".Trim() -eq "1")
     } catch { return $false }
+}
+
+# 嵌入式 CPython 目录里有 pythonXY._pth 时，解释器**忽略 PYTHONPATH**，
+# 于是 "import usb" 直接 ModuleNotFoundError。检测到便携版就把三处依赖路径
+# 写进 _pth（幂等；首次改动前留 .bak）。
+function Update-EmbeddedPth([string]$exe) {
+    if (-not $exe -or $exe -notmatch '\\') { return }
+    $dir = Split-Path $exe -Parent
+    if (-not (Test-Path -LiteralPath $dir)) { return }
+    $pth = @(Get-ChildItem -LiteralPath $dir -Filter 'python*._pth' -File -ErrorAction SilentlyContinue |
+             Select-Object -First 1)
+    if ($pth.Count -eq 0) { return }
+    $file = $pth[0].FullName
+    $want = @(
+        (Join-Path $root '.toolchain'),
+        (Join-Path $root 'host'),
+        (Join-Path $root 'host\vendor')
+    )
+    try {
+        $lines = @(Get-Content -LiteralPath $file -Encoding ASCII -ErrorAction Stop)
+        $missing = @($want | Where-Object {
+            $w = $_; -not ($lines | Where-Object { $_.Trim() -eq $w })
+        })
+        if ($missing.Count -eq 0) { return }
+        Copy-Item -LiteralPath $file -Destination ($file + '.bak') -Force -ErrorAction Stop
+        # _pth 是"每行一个路径，最后才是 import site"，所以插在 import site 之前。
+        $out = New-Object 'System.Collections.Generic.List[string]'
+        $done = $false
+        foreach ($l in $lines) {
+            if (-not $done -and $l.Trim() -eq 'import site') {
+                foreach ($m in $missing) { $out.Add($m) }
+                $done = $true
+            }
+            $out.Add($l)
+        }
+        if (-not $done) { foreach ($m in $missing) { $out.Add($m) } }
+        Set-Content -LiteralPath $file -Value $out -Encoding ASCII -ErrorAction Stop
+        Write-Host ("[*] 已写入 " + (Split-Path $file -Leaf) + "：嵌入式版不读 PYTHONPATH，只能改这里") -ForegroundColor DarkGray
+    } catch {
+        Write-Host ("[!] 无法更新 " + (Split-Path $file -Leaf) + "：" + $_.Exception.Message) -ForegroundColor DarkYellow
+        Write-Host "    若之后报 ModuleNotFoundError，请手动把 .toolchain / host / host\vendor 三行加进该文件。" -ForegroundColor DarkYellow
+    }
+}
+
+# -Build / -So 归一化：显式 -So 优先；其次 -Build；最后是历史默认值。
+# 找不到构建产物时按 dist\ 的发布副本回退（build\ 不入库）。
+function Resolve-ModulePath([string]$explicitSo, [string]$buildName, [switch]$DefaultLut) {
+    if ($explicitSo) {
+        if ([System.IO.Path]::IsPathRooted($explicitSo)) { return $explicitSo }
+        return (Join-Path $root $explicitSo)
+    }
+    $name = $buildName
+    if (-not $name) { if ($DefaultLut) { $name = 'lut' } else { $name = 'core' } }
+    $cands = switch ($name) {
+        'lut'     { @('build\addon_lut.so', 'dist\addon_lut.so') }
+        'all'     { @('build\addon_all.so', 'dist\addon_lut.so') }
+        'release' { @('build\addon_release.so', 'dist\addon_release.so') }
+        'core'    { @('build\addon_core.so') }
+        'v11-lut' { @('prebuilt\addon_lut_v1.1.so', 'build\addon_lut.so.bak-v11') }
+        default   { @('build\addon_lut.so') }
+    }
+    foreach ($c in $cands) {
+        $p = Join-Path $root $c
+        if (Test-Path -LiteralPath $p) { return $p }
+    }
+    return (Join-Path $root $cands[0])
 }
 
 function Resolve-Py {
@@ -80,13 +154,14 @@ if (-not $py) {
     exit 5
 }
 Write-Host ("[*] python : " + $py) -ForegroundColor DarkGray
+Update-EmbeddedPth $py
 
 # ---------------------------------------------------------------- one-click
 # Everything the desktop launcher needs lives here (PowerShell is far more
 # reliable than a .cmd with Chinese paths and escaped quotes).
 if ($OneClick) {
     try { Start-Transcript -Path (Join-Path $root "inject-log.txt") -Append -Force | Out-Null } catch { }
-    Write-Host "=== A7R3A 拓展菜单 V1.70（实时浮窗 · LUT 200% · .zplook） ===" -ForegroundColor Cyan
+    Write-Host "=== A7R3A 拓展菜单 V1.71（STAPLE · 实时浮窗 · LUT 200% · .zplook） ===" -ForegroundColor Cyan
     Write-Host "    纯 RAM 注入 · 低风险 · 未固化（拔电池即恢复）" -ForegroundColor DarkGray
     Write-Host ""
 
@@ -147,7 +222,16 @@ if ($OneClick) {
         Write-Host ""
         Write-Host "[X] 型号校验失败：本工具只支持 ILCE-7RM3A（A7R3A）。" -ForegroundColor Red
         Write-Host "    检测到的型号：$($models -join ', ')" -ForegroundColor Red
-        Write-Host "    A7R3 / A7M3 / 其它机型请勿注入（偏移完全不同，会异常）。" -ForegroundColor Yellow
+        # 名字里有 ILCE 却没有 A：要么是过期的临时驱动名，要么真是 A7R3。
+        # 注入器的在线校验只要求 "ILCE-7RM3"（A7R3 也过），所以这一道门不能放宽 ——
+        # 只能把话说明白，让用户知道下一步是"重绑"而不是"拔电池"。
+        if (@($models | Where-Object { $_ -match 'ILCE' }).Count -gt 0) {
+            Write-Host "    名字里有 ILCE 但没有机型后缀 A：可能是过期的临时驱动名（少了 A）。" -ForegroundColor Yellow
+            Write-Host "    以管理员身份重跑一次（一键注入.cmd），脚本会按 ILCE-7RM3A 重绑驱动。" -ForegroundColor Yellow
+            Write-Host "    如果重绑后仍是 ILCE-7RM3，那就是 A7R3 而不是 A7R3A —— 请勿注入。" -ForegroundColor Yellow
+        } else {
+            Write-Host "    A7R3 / A7M3 / 其它机型请勿注入（偏移完全不同，会异常）。" -ForegroundColor Yellow
+        }
         try { Read-Host "按回车退出" | Out-Null } catch { }
         exit 4
     }
@@ -174,11 +258,11 @@ if ($OneClick) {
     try { [void][Console]::ReadKey($true) } catch { Start-Sleep -Seconds 2 }
     Write-Host ""
     # V1.1：LUT 版 .so + FL4 内核模块（顺序：先内核模块，再 .so）
-    # build\ 是构建产物（不入库）；没构建过时退回 dist\ 里的发布副本。
-    $So = Join-Path $root "build\addon_lut.so"
-    if (-not (Test-Path $So)) { $So = Join-Path $root "dist\addon_lut.so" }
-    $Kmod = Join-Path $root "prebuilt\a7r3_fl4_r3a.ko"
-    $Gates = "lut"
+    # 显式给的 -So / -Kmod / -Gates 一律优先；-Build 用来在各构建之间切换，
+    # 这样“换一份 .so 再注入”不需要去覆盖 build\ 里的文件。
+    $So = Resolve-ModulePath $So $Build -DefaultLut
+    if (-not $Kmod) { $Kmod = Join-Path $root "prebuilt\a7r3_fl4_r3a.ko" }
+    if (-not $Gates) { $Gates = "lut" }
 }
 
 # $py 已在文件开头解析（找不到时会提示自动下载嵌入式版）
@@ -241,16 +325,25 @@ if ($Restore) {
 }
 
 if ($Arm) {
-    Write-Host "`n[*] binding libusb-win32 to MSC + service PIDs (UAC once) ..." -ForegroundColor Yellow
-    Invoke-Py @("$root\host\win_usb_driver.py", "install-msc") -Elevated | Out-Null
-    Invoke-Py @("$root\host\win_usb_driver.py", "install-senser") -Elevated | Out-Null
+    $zadig = Join-Path $root "host\win_driver\zadig-2.8.exe"
+    Write-Host "`n[*] 用随包的 Zadig 2.8 绑定相机（只需一次）..." -ForegroundColor Yellow
+    if (-not (Test-Path $zadig)) {
+        Write-Host "[X] 找不到 $zadig" -ForegroundColor Red
+        Write-Host "    可从 https://github.com/pbatard/libwdi/releases/download/v1.5.0/zadig-2.8.exe 取" -ForegroundColor Yellow
+        return
+    }
+    Write-Host "    Zadig 里：Options → List All Devices → 选 Sony 相机（VID 054C / PID 0D99）" -ForegroundColor Gray
+    Write-Host "              驱动栏切到 libusb-win32 → Replace Driver" -ForegroundColor Gray
+    Start-Process -FilePath $zadig -Verb RunAs -Wait 2>$null
     & $py "$root\host\win_usb_driver.py" status
     return
 }
 
 if ($Quit) {
     Write-Host "`n[*] unloading module ..." -ForegroundColor Cyan
-    Invoke-Py @("$root\host\r3a_inject.py", "--quit") | Out-Null
+    # --quit 现在会顺手删掉 addon_live/addon_quit/addon_off 三个标记，
+    # 所以卸载完可以直接再 -OneClick，不需要拔电池。
+    Invoke-Py @("$root\host\r3a_inject.py", "--quit") | Out-Host
     return
 }
 
@@ -282,21 +375,33 @@ if ($OneClick) {
             [Security.Principal.WindowsBuiltInRole]::Administrator)
     } catch { }
     if ($isAdmin) {
-        Write-Host "`n[*] 绑定临时 libusb-win32（MSC；Service Mode 由注入器等待时补绑）..." -ForegroundColor Yellow
-        $bindRc = Invoke-Py @("$root\host\win_usb_driver.py", "install-msc")
-        if ($bindRc -eq 0) {
-            $driverBoundHere = $true
-        } else {
-            Write-Host "[!] 自动绑定失败（见上），可先手动 .\test.ps1 -Arm 再重试。" -ForegroundColor Yellow
+        Write-Host "`n[*] 检查相机驱动（应为 Zadig 2.8 绑定的 libusb-win32）..." -ForegroundColor Yellow
+        $chkRc = Invoke-Py @("$root\host\win_usb_driver.py", "check-camera")
+        if ($chkRc -ne 0) {
+            Write-Host ""
+            Write-Host "[X] 相机还没绑定 libusb 驱动，注入中止。" -ForegroundColor Red
+            Write-Host "    一键注入不再替你装驱动：项目自带的是 libusb-win32 1.4.0，" -ForegroundColor Yellow
+            Write-Host "    在这台机器上打不开设备，必须用随包的 Zadig 2.8 绑一次。" -ForegroundColor Yellow
+            Write-Host "    一句话版：双击 host\win_driver\zadig-2.8.exe → 选 Sony 相机 → libusb-win32 → Replace Driver" -ForegroundColor Gray
+            return
         }
     } else {
-        Write-Host "`n[!] 当前窗口不是管理员：无法自动绑驱动。" -ForegroundColor Yellow
-        Write-Host "    请用 一键注入.cmd（它会自己提权），或先手动 .\test.ps1 -Arm" -ForegroundColor Yellow
+        Write-Host "`n[!] 当前窗口不是管理员：无法检查/绑定驱动。" -ForegroundColor Yellow
+        Write-Host "    请用 一键注入.cmd（它会自己提权）。" -ForegroundColor Yellow
     }
 }
 
 # ---------------------------------------------------------------- 3. inject
-if (-not (Test-Path $So)) { throw "module not found: $So" }
+if (-not $So) { $So = Resolve-ModulePath $So $Build }
+if (-not (Test-Path -LiteralPath $So)) {
+    Write-Host ("[X] 找不到模块文件：" + $So) -ForegroundColor Red
+    if ($Build) {
+        Write-Host ("    -Build " + $Build + " 对应的构建还没生成？先跑 .\build.ps1，或用 -So 指定路径。") -ForegroundColor Yellow
+    } else {
+        Write-Host "    先跑 .\build.ps1，或用 -So / -Build 指定。" -ForegroundColor Yellow
+    }
+    throw "module not found: $So"
+}
 
 # One injection per boot. The module cannot be dlclose'd, so a second injection
 # in the same boot is refused by the module itself and the camera keeps running
@@ -323,6 +428,8 @@ if ($probe -match 'addon_live') {
         Write-Host "[STOP] the camera still has a live module (addon_live)." -ForegroundColor Red
         Write-Host "       Soft power-off keeps RAM. Pull the battery 10 s, boot," -ForegroundColor Yellow
         Write-Host "       set USB = Mass Storage, then run again." -ForegroundColor Yellow
+        Write-Host "       (if you just ran -Quit: the marker is now removed by --quit," -ForegroundColor DarkGray
+        Write-Host "        so re-run this script instead of pulling the battery)" -ForegroundColor DarkGray
         Write-Host "       (Add -Force only if you really power-cycled.)" -ForegroundColor DarkGray
         Restore-DriverIfBound
         return

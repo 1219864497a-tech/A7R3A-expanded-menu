@@ -25,13 +25,20 @@ from pathlib import Path
 TOOLS_DIR = Path(__file__).resolve().parent
 SDK_DIR = TOOLS_DIR.parent
 WDI_SIMPLE_EXE = TOOLS_DIR / "win_driver" / "wdi-simple.exe"
+# Zadig 2.8（libwdi v1.5.0 资产）。MSC 节点必须用它绑：项目自带的 wdi-simple 1.5.1
+# 会装 libusb-win32 1.4.0，在本机实测打不开（libusb_open -> ACCESS）。
+ZADIG_EXE = TOOLS_DIR / "win_driver" / "zadig-2.8.exe"
+ZADIG_SHA256 = "20E4CD7B6768718848F603FE928F36E207DC5CA96FC9DB7085D841410D0ABAE4"
+ZADIG_URL = "https://github.com/pbatard/libwdi/releases/download/v1.5.0/zadig-2.8.exe"
 BACKUP_FILE = SDK_DIR / "build" / "driver_backup.json"
 WINDOWS_INF_DIR = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "INF"
 
 SONY_VID = 0x054C
-A7R3_MSC_PID = 0x0BFF
+A7R3_MSC_PID = 0x0BFF      # ILCE-7RM3（非 A）。A7R3A 的 0x0D99 不参与这里的选择逻辑：
+                           # msc_devs 是按 class/service 匹配的，这个常量只用于多设备时的排序。
 SENSER_PIDS = (0x0336, 0x02A9)
 KNOWN_LIBUSB_PROVIDERS = ("libusb-win32", "libusb0", "libusbk", "libwdi")
+LIBUSB_SERVICES = ("libusb0", "libusbk", "winusb")
 LIBUSB_WIN32_CLASS_GUID = "{EB781AAF-9C70-4523-A5DF-642A87ECA567}"
 LIBUSBK_CLASS_GUID = "{ECFB0CFD-74C4-4F52-BBF7-343461CD72AC}"
 _NON_CAMERA_CLASSES = ("wpd", "hidclass", "media", "audioendpoint", "bluetooth", "net", "ports")
@@ -300,9 +307,38 @@ def install_libusb0_for_pid(
     print(f"[+] 0x{vid:04x}:0x{pid:04x} 已绑定临时 libusb-win32 驱动。")
 
 
+def zadig_hint(pid: int | None = None) -> str:
+    """用户该怎么做：用随包的 Zadig 2.8 手动绑一次（本项目不再自动装驱动）。"""
+    exe = ZADIG_EXE
+    pidtxt = f"0x{pid:04X}" if pid else "0x0D99"
+    lines = [
+        "相机还没有绑定 libusb 驱动，一键注入不会替你装（项目自带的是 libusb-win32 1.4.0，",
+        "在这台机器上打不开设备；必须用 Zadig 2.8 那一版）。请手动做一次：",
+        "",
+        f"  1) 双击（右键 → 以管理员身份运行）: {exe}",
+        "  2) 菜单 Options → 勾选 List All Devices",
+        f"  3) 下拉选 Sony 相机（VID 054C / PID {pidtxt}）",
+        "  4) 驱动栏切到 libusb-win32，点 Replace Driver",
+        "  5) 回到这里重新双击 一键注入.cmd",
+        "",
+        "装好后相机不会出现在「我的电脑」里，属正常；想读卡再运行  test.ps1 -Restore。",
+    ]
+    if not exe.is_file():
+        lines.insert(1, f"[!] 找不到随包的 Zadig：{exe}")
+        lines.insert(2, f"    可从 {ZADIG_URL} 下载，SHA256 应为 {ZADIG_SHA256}")
+    return "\n".join(lines)
+
+
+def verify_zadig_binary() -> bool:
+    """随包的 Zadig 是否在、且大小正确（不做签名校验，离线环境无法验）。"""
+    if not ZADIG_EXE.is_file():
+        return False
+    return abs(ZADIG_EXE.stat().st_size - 5256264) < 65536
+
+
 def ensure_camera_driver_for_entry() -> dict:
-    """Ensure the currently connected Sony A7R3 (MSC or Service Mode) uses libusb0."""
-    require_admin("自动切换相机 USB 驱动")
+    """只检查、不安装：MSC 节点必须已经由用户用 Zadig 2.8 绑好 libusb。"""
+    require_admin("检查相机 USB 驱动")
     present = [d for d in list_sony_pnp_devices() if d["present"]]
     if not present:
         raise RuntimeError(
@@ -328,7 +364,7 @@ def ensure_camera_driver_for_entry() -> dict:
         and d["service_lower"] not in _NON_CAMERA_SERVICES
         and "mtp" not in d["service_lower"]
         and (
-            d["service_lower"] in ("usbstor", "libusb0", "libusbk", "winusb")
+            d["service_lower"] in ("usbstor",) + LIBUSB_SERVICES
             or d["class_name"].lower() in ("usb", "libusb-win32 devices", "libusbk usb devices", "usbdevice")
             or (d["pid"] == A7R3_MSC_PID and not d["service_lower"])
         )
@@ -337,14 +373,14 @@ def ensure_camera_driver_for_entry() -> dict:
     if msc_devs:
         d = msc_devs[0]
         status_up = d.get("status_upper", str(d["status"]).upper())
-        if d["service_lower"] == "libusb0" and status_up == "OK":
-            print(f"[*] 大容量存储设备 0x054C:0x{d['pid']:04X} 已使用 libusb-win32。")
-        else:
-            if d["service_lower"] in ("libusbk", "winusb") or not d["service_lower"]:
-                cur_drv = d["service"] or "无驱动"
-                print(f"[*] 检测到 0x054C:0x{d['pid']:04X} 当前使用 {cur_drv} (Status={d['status']})，正在切换为临时 libusb-win32...")
-            install_libusb0_for_pid(SONY_VID, d["pid"], "Sony ILCE-7RM3A MSC (Temp libusb)")
-        return {"mode": "msc", "pid": d["pid"]}
+        if d["service_lower"] in LIBUSB_SERVICES and status_up == "OK":
+            print(f"[*] 大容量存储设备 0x054C:0x{d['pid']:04X} 已绑定 {d['service']}（Zadig）。")
+            return {"mode": "msc", "pid": d["pid"], "driver": d["service_lower"]}
+        cur_drv = d["service"] or "无驱动"
+        raise RuntimeError(
+            f"大容量存储设备 0x054C:0x{d['pid']:04X} 当前驱动为 {cur_drv}"
+            f"（Status={d['status']}），不是 libusb。\n\n" + zadig_hint(d["pid"])
+        )
 
     if any("mtp" in d["service_lower"] or d["class_name"].upper() == "WPD" for d in present):
         raise RuntimeError(
@@ -363,7 +399,7 @@ def ensure_service_mode_driver_ready(seen_pids: set[int] | None = None) -> bool:
     present = [d for d in list_sony_pnp_devices() if d["present"] and d["pid"] in SENSER_PIDS]
     for d in present:
         status_up = d.get("status_upper", str(d["status"]).upper())
-        if d["service_lower"] == "libusb0" and status_up == "OK":
+        if d["service_lower"] in LIBUSB_SERVICES and status_up == "OK":
             return True
         if seen_pids is not None and d["pid"] in seen_pids:
             continue
@@ -500,15 +536,25 @@ def format_status_lines() -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Sony A7R3 Windows USB driver manager")
-    ap.add_argument("action", choices=("status", "install-msc", "install-senser", "restore"))
+    ap.add_argument("action",
+                    choices=("status", "check-camera", "install-msc", "install-senser",
+                             "restore", "zadig-path"))
     args = ap.parse_args()
 
     if args.action == "status":
         for line in format_status_lines():
             print(line)
         return 0
-    if args.action == "install-msc":
-        info = ensure_camera_driver_for_entry()
+    if args.action == "zadig-path":
+        print(ZADIG_EXE)
+        print(f"present={ZADIG_EXE.is_file()} verified={verify_zadig_binary()}")
+        return 0 if verify_zadig_binary() else 1
+    if args.action in ("check-camera", "install-msc"):
+        try:
+            info = ensure_camera_driver_for_entry()
+        except RuntimeError as exc:
+            print(str(exc))
+            return 2
         print(f"OK: {info}")
         return 0
     if args.action == "install-senser":

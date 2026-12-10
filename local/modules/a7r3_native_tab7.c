@@ -8,6 +8,7 @@
 #include "a7r3_lut.h"
 #include "a7r3_lut_view.h"
 #include "a7r3_bulb14.h"
+#include "a7r3_staple_track.h"
 #include "a7r3_perf_fix.h"
 #include "a7r3_sys.h"
 
@@ -87,7 +88,8 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_LUTVIEW_SIDE     0x7f1b
 #define PROC_ID_EXT_LUTVIEW_S1       0x7f1c
 #define PROC_ID_EXT_BULB14           0x7f1d  /* V1.50: 14-bit BULB RAW */
-#define PROC_ID_EXT_MAX              0x7f1d
+#define PROC_ID_EXT_STAPLE           0x7f1e  /* STAPLE 追踪 AF */
+#define PROC_ID_EXT_MAX              0x7f1e
 
 /* Custom synthetic string resource IDs */
 #define STR_SYN_BASE              0x7f010000u
@@ -177,6 +179,10 @@ extern volatile unsigned long g_a7r3a_res;
 /* V1.50: 14-bit BULB RAW */
 #define STR_SYN_BULB_T            0x7f010158u
 #define STR_SYN_BULB_G            0x7f010159u
+
+/* STAPLE 追踪 AF */
+#define STR_SYN_STAPLE_T          0x7f01015au
+#define STR_SYN_STAPLE_G          0x7f01015bu
 
 /* V1.50: live-view LUT sidebar rows (keep clear of 0x100..0x140 and 0x1a0+) */
 #define STR_SYN_LUTVIEW_OPEN_T    0x7f010160u
@@ -366,6 +372,7 @@ DECL_TOGGLE_ITEM(g_p1_pb,   STR_SYN_PB_FOCUS_T,  STR_SYN_PB_FOCUS_G,  PROC_ID_EX
 DECL_TOGGLE_ITEM(g_p1_tch,  STR_SYN_TOUCH_T,     STR_SYN_TOUCH_G,     PROC_ID_EXT_MENU_TOUCH)
 DECL_TOGGLE_ITEM(g_p1_perf, STR_SYN_PERF_T,      STR_SYN_PERF_G,      PROC_ID_EXT_PERF_FIX)
 DECL_TOGGLE_ITEM(g_p1_bulb, STR_SYN_BULB_T,      STR_SYN_BULB_G,      PROC_ID_EXT_BULB14)
+DECL_TOGGLE_ITEM(g_p2_staple, STR_SYN_STAPLE_T,  STR_SYN_STAPLE_G,    PROC_ID_EXT_STAPLE)
 DECL_TOGGLE_ITEM(g_p1_sfx,  STR_SYN_SFX_EN_T,    STR_SYN_SFX_EN_G,    PROC_ID_EXT_SFX_ENABLE)
 DECL_TOGGLE_ITEM(g_p1_vol,  STR_SYN_SFX_VOL_T,   STR_SYN_SFX_VOL_G,   PROC_ID_EXT_SFX_VOL)
 
@@ -421,6 +428,8 @@ DECL_OPT_REC(g_opt_on_perf,  SONY_STR_ON,  STR_SYN_PERF_G,      SONY_ICON_ON,  S
 DECL_OPT_REC(g_opt_off_perf, SONY_STR_OFF, STR_SYN_PERF_G,      SONY_ICON_OFF, SONY_STAT_OFF, 1u)
 DECL_OPT_REC(g_opt_on_bulb,  SONY_STR_ON,  STR_SYN_BULB_G,      SONY_ICON_ON,  SONY_STAT_ON,  0u)
 DECL_OPT_REC(g_opt_off_bulb, SONY_STR_OFF, STR_SYN_BULB_G,      SONY_ICON_OFF, SONY_STAT_OFF, 1u)
+DECL_OPT_REC(g_opt_on_staple,  SONY_STR_ON,  STR_SYN_STAPLE_G,  SONY_ICON_ON,  SONY_STAT_ON,  0u)
+DECL_OPT_REC(g_opt_off_staple, SONY_STR_OFF, STR_SYN_STAPLE_G,  SONY_ICON_OFF, SONY_STAT_OFF, 1u)
 /* 恢复全部默认的确认弹窗：0 = 取消（默认光标位），1 = 执行 */
 DECL_OPT_REC(g_opt_reset_no, STR_SYN_RESET_NO, STR_SYN_RESET_G, 0u, 0u, 0u)
 DECL_OPT_REC(g_opt_reset_ok, STR_SYN_RESET_OK, STR_SYN_RESET_G, 0u, 0u, 1u)
@@ -516,6 +525,8 @@ static void *g_tch_opt_ptrs[2]   = { &g_opt_nodes_onoff[4], &g_opt_nodes_onoff[5
 static void *g_perf_opt_ptrs[2]  = { &g_opt_nodes_onoff[6], &g_opt_nodes_onoff[7] };
 static struct cmn_setting_node g_bulb_opt_nodes[2];
 static void *g_bulb_opt_ptrs[2] = { &g_bulb_opt_nodes[0], &g_bulb_opt_nodes[1] };
+static struct cmn_setting_node g_staple_opt_nodes[2];
+static void *g_staple_opt_ptrs[2] = { &g_staple_opt_nodes[0], &g_staple_opt_nodes[1] };
 static struct cmn_setting_node g_reset_opt_nodes[2];
 static void *g_reset_opt_ptrs[2] = { &g_reset_opt_nodes[0], &g_reset_opt_nodes[1] };
 
@@ -560,10 +571,15 @@ static void *g_p1_ptrs[6] = {
     &g_p1_nodes[3], &g_p1_nodes[4], &g_p1_nodes[5]
 };
 
-static struct cmn_setting_node g_p2_nodes[6];
-static void *g_p2_ptrs[6] = {
-    &g_p2_nodes[0], &g_p2_nodes[1], &g_p2_nodes[2],
-    &g_p2_nodes[3], &g_p2_nodes[4], &g_p2_nodes[5]
+static struct cmn_setting_node g_p2_nodes[3];
+static void *g_p2_ptrs[3] = {
+    &g_p2_nodes[0], &g_p2_nodes[1], &g_p2_nodes[2]
+};
+
+/* 第 3 页：LUT 四项（子菜单 / SD 卡包 / 风格 / 刷新） */
+static struct cmn_setting_node g_p3_nodes[4];
+static void *g_p3_ptrs[4] = {
+    &g_p3_nodes[0], &g_p3_nodes[1], &g_p3_nodes[2], &g_p3_nodes[3]
 };
 
 /* sub-menu rows: SFX (5) and LUT parameters (4) */
@@ -608,13 +624,13 @@ static void *g_lutv_s1_ptrs[2] = { &g_lutv_s1_nodes[0], &g_lutv_s1_nodes[1] };
 /* stable names used by the popup hook */
 #define NODE_SFX_SEL   (&g_sub_sfx_nodes[1])
 #define NODE_SFX_SCAN  (&g_sub_sfx_nodes[4])
-#define NODE_LUT_PACK  (&g_p2_nodes[2])
-#define NODE_LUT_SEL   (&g_p2_nodes[3])
-#define NODE_LUT_SCAN  (&g_p2_nodes[4])
+#define NODE_LUT_PACK  (&g_p3_nodes[1])
+#define NODE_LUT_SEL   (&g_p3_nodes[2])
+#define NODE_LUT_SCAN  (&g_p3_nodes[3])
 
-static struct cmn_setting_node g_page_nodes[2];
-static void *g_tab7_page_ptrs[2] = {
-    &g_page_nodes[0], &g_page_nodes[1]
+static struct cmn_setting_node g_page_nodes[3];
+static void *g_tab7_page_ptrs[3] = {
+    &g_page_nodes[0], &g_page_nodes[1], &g_page_nodes[2]
 };
 
 static struct cmn_setting_node g_tab7_node;
@@ -748,13 +764,18 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_p1_nodes[5], node_vptr, g_bulb_opt_ptrs,   2, &g_p1_bulb_props);
     /* V1.3: frame mask + mask style are gone until the kernel side exists. */
 
-    /* page 2 */
+    /* page 2: 快门音效子菜单 / STAPLE 增强 / 恢复全部默认 */
+    zero_node(&g_staple_opt_nodes[0], node_vptr, NULL, 0, &g_opt_on_staple_props);
+    zero_node(&g_staple_opt_nodes[1], node_vptr, NULL, 0, &g_opt_off_staple_props);
     zero_node(&g_p2_nodes[0], node_vptr, g_sub_sfx_page_ptrs, 1, &g_sub_sfx_root_props);
-    zero_node(&g_p2_nodes[1], node_vptr, g_sub_lut_page_ptrs, 2, &g_sub_lut_root_props);
-    zero_node(&g_p2_nodes[2], node_vptr, g_lut_pack_ptrs, A7R3_LUT_MAX_PACKS + 1, &g_p3_lut_pack_props);
-    zero_node(&g_p2_nodes[3], node_vptr, g_lut_opt_ptrs, A7R3_LUT_MAX_TOTAL, &g_p3_lut_sel_props);
-    zero_node(&g_p2_nodes[4], node_vptr, g_lut_scan_opt_ptrs, 2, &g_p3_lut_scan_props);
-    zero_node(&g_p2_nodes[5], node_vptr, g_reset_opt_ptrs, 2, &g_p2_rst_props);
+    zero_node(&g_p2_nodes[1], node_vptr, g_staple_opt_ptrs, 2, &g_p2_staple_props);
+    zero_node(&g_p2_nodes[2], node_vptr, g_reset_opt_ptrs, 2, &g_p2_rst_props);
+
+    /* page 3: LUT 参数与浮窗子菜单 / SD 卡 LUT 包 / LUT 风格 / 刷新 SD 卡 LUT 包 */
+    zero_node(&g_p3_nodes[0], node_vptr, g_sub_lut_page_ptrs, 2, &g_sub_lut_root_props);
+    zero_node(&g_p3_nodes[1], node_vptr, g_lut_pack_ptrs, A7R3_LUT_MAX_PACKS + 1, &g_p3_lut_pack_props);
+    zero_node(&g_p3_nodes[2], node_vptr, g_lut_opt_ptrs, A7R3_LUT_MAX_TOTAL, &g_p3_lut_sel_props);
+    zero_node(&g_p3_nodes[3], node_vptr, g_lut_scan_opt_ptrs, 2, &g_p3_lut_scan_props);
 
     /* sub-menu rows */
     zero_node(&g_sub_sfx_nodes[0], node_vptr, g_sfx_mode_ptrs, 4, &g_p1_sfx_props);
@@ -782,9 +803,10 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_lut_pages[0], node_vptr, g_sub_lut_p1_ptrs, 4, &g_subpage_props);
 
     zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 6, &g_page1_props);
-    zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 6, &g_page2_props);
+    zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 3, &g_page2_props);
+    zero_node(&g_page_nodes[2], node_vptr, g_p3_ptrs, 4, &g_page3_props);
 
-    zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 2, &g_tab7_props);
+    zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 3, &g_tab7_props);
 }
 
 /* =========================================================================
@@ -1006,6 +1028,11 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         return a7r3_bulb14_is_ready()
             ? "纯内存解锁 B 门 14-bit RAW；开启长曝降噪时自动回落 12-bit"
             : "内核模块未就绪或站点不匹配，当前不可用";
+    case STR_SYN_STAPLE_T:    return "STAPLE 增强";
+    case STR_SYN_STAPLE_G:
+        return a7r3_staple_track_is_ready()
+            ? "用 STAPLE 替换 Bayes Tracker 做主体跟踪（纯内存，关闭即还原）"
+            : "内核模块未就绪或站点不匹配，当前不可用";
     case STR_SYN_PERF_T:      return "UI 60fps 加速";
     case STR_SYN_PERF_G:
         return a7r3_perf_fix_is_ready()
@@ -1210,6 +1237,9 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
         case PROC_ID_EXT_BULB14:
             *out_val = a7r3_bulb14_get_enabled() ? 0 : 1;
             return 1;
+        case PROC_ID_EXT_STAPLE:
+            *out_val = a7r3_staple_track_get_enabled() ? 0 : 1;
+            return 1;
         case PROC_ID_EXT_SFX_ENABLE:
             *out_val = a7r3_shutter_sfx_get_mode();
             return 1;
@@ -1304,6 +1334,9 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
         case PROC_ID_EXT_BULB14:
             a7r3_bulb14_set_enabled(val == 0 ? 1 : 0);
             return 1;
+        case PROC_ID_EXT_STAPLE:
+            a7r3_staple_track_set_enabled(val == 0 ? 1 : 0);
+            return 1;
         case PROC_ID_EXT_RESET_ALL:
             if (val == 1)
                 do_reset_all();
@@ -1391,6 +1424,8 @@ static int mgr_is_grayout_hook(void *mgr, int proc_id)
         return 1;
     if (proc_id == PROC_ID_EXT_PERF_FIX && !a7r3_perf_fix_is_ready())
         return 1;
+    if (proc_id == PROC_ID_EXT_STAPLE && !a7r3_staple_track_is_ready())
+        return 0;
     if (proc_id == PROC_ID_EXT_BULB14 && !a7r3_bulb14_is_ready())
         return 1;
     if (is_lutview_proc(proc_id) && !a7r3_lut_view_is_ready())
@@ -1409,6 +1444,8 @@ static int mgr_is_grayout_val_hook(void *mgr, int proc_id, int val)
         return 1;
     if (proc_id == PROC_ID_EXT_PERF_FIX && !a7r3_perf_fix_is_ready())
         return 1;
+    if (proc_id == PROC_ID_EXT_STAPLE && !a7r3_staple_track_is_ready())
+        return 0;
     if (proc_id == PROC_ID_EXT_BULB14 && !a7r3_bulb14_is_ready())
         return 1;
     if (is_lutview_proc(proc_id) && !a7r3_lut_view_is_ready())
@@ -1460,6 +1497,7 @@ static void do_reset_all(void)
     a7r3_lut_reset();
     a7r3_lut_view_reset();
     a7r3_bulb14_reset();
+    a7r3_staple_track_reset();
     a7r3_shutter_sfx_reset();
     a7r3_perf_fix_reset();
     /* V1.50: UI 60 fps is the default state, so "restore all defaults" turns it

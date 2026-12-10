@@ -124,3 +124,12 @@ WEAK int  a7r3_bulb14_is_ready(void) { return 0; }
 WEAK int  a7r3_bulb14_get_enabled(void) { return 0; }
 WEAK void a7r3_bulb14_set_enabled(int on) { (void)on; }
 WEAK void a7r3_bulb14_reset(void) {}
+
+/* ---- STAPLE 追踪 AF ---------------------------------------------------- */
+WEAK int  a7r3_staple_track_install(void) { return -1; }
+WEAK void a7r3_staple_track_remove(void) {}
+WEAK void a7r3_staple_track_reset(void) {}
+WEAK int  a7r3_staple_track_is_ready(void) { return 0; }
+WEAK int  a7r3_staple_track_get_enabled(void) { return 0; }
+WEAK void a7r3_staple_track_set_enabled(int on) { (void)on; }
+WEAK unsigned long a7r3_staple_track_get_hits(void) { return 0UL; }

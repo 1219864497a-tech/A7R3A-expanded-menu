@@ -29,6 +29,7 @@
 
 #include "fl4_abi.h"
 #include "fl4_data.h"
+#include "a7r3_staple_data.h"
 
 /* ------------------------------------------------------------------ */
 /* A7R3A av-cam.bin (base 0x635C6000) hook addresses                  */
@@ -991,6 +992,113 @@ static int bulb14_apply(int on)
     return rc;
 }
 
+/* ------------------------------------------------------------------ */
+/* BT -> STAPLE tracking AF (pure RAM)                                 */
+/*                                                                     */
+/* 站点表/地址换算与安全逻辑来自 C:\dsh workspace\staple：              */
+/*   P0 离线校验 PASS，P1 只读探针真机逐字节一致，                      */
+/*   P2/P3 实机启用：human=70 animal=1216，人⇄动物切换不崩，rmmod 可还原。 */
+/* 宿主是固件自己的静态对象（guard/face/animal），不是我们分配的内存。  */
+/* ------------------------------------------------------------------ */
+long (*a7r3_staple_pw)(void *, const void *, unsigned long);
+
+static unsigned char staple_feat_patch[A7R3_STAPLE_FEAT_LEN];
+static volatile uint32_t staple_human_hits;
+static volatile uint32_t staple_animal_hits;
+static volatile int staple_state;      /* -1 unknown, 0 off, 1 on */
+
+void fl4_staple_feat_c(uint32_t fc_top, uint32_t msg)
+{
+    a7r3_staple_bind_feature_c(fc_top, msg, &staple_human_hits, &staple_animal_hits);
+}
+
+/* 16 字节补丁跳到这里；恢复点 = 钩子口 + 0x10 | 1（Thumb）。 */
+__attribute__((naked, noinline)) void fl4_staple_feat_entry(void)
+{
+    __asm__ volatile(
+        "push {r0-r3, r12, lr}\n"
+        "mov  r0, r5\n"
+        "mov  r1, r4\n"
+        "bl   fl4_staple_feat_c\n"
+        "pop  {r0-r3, r12, lr}\n"
+        "mov  r0, sp\n"
+        "ldr  r12, =0x63b12b35\n"
+        "bx   r12\n"
+        ".ltorg\n"
+    );
+}
+
+struct staple_job { int on; };
+
+static int do_staple_switch(void *arg)
+{
+    struct staple_job *job = (struct staple_job *)arg;
+    int cur = a7r3_staple_probe_all(staple_feat_patch);
+    int want = job->on ? 1 : 0;
+
+    if (cur < 0)
+        return -22;
+    if (cur == want)
+        return 0;
+
+    a7r3_staple_write_all_raw(staple_feat_patch, want);
+    a7r3_staple_flush_caches();
+    if (a7r3_staple_probe_all(staple_feat_patch) != want) {
+        a7r3_staple_write_all_raw(staple_feat_patch, cur);
+        a7r3_staple_flush_caches();
+        return -5;
+    }
+    return 0;
+}
+
+/* 每次操作前刷新：钩子地址依赖模块加载地址，必须在运行时生成。
+ * 与上游一致，这里**不**检查宿主对象是否已构造 —— guard 只在钩子里用于惰性构造。 */
+static int staple_prepare(void)
+{
+    a7r3_staple_pw =
+        (long (*)(void *, const void *, unsigned long))(uintptr_t)fn_probe_kernel_write;
+    a7r3_staple_build_feat_patch(staple_feat_patch,
+                                 (uint32_t)(uintptr_t)&fl4_staple_feat_entry);
+    return 0;
+}
+
+static int staple_apply(int on)
+{
+    struct staple_job job;
+    int rc;
+
+    staple_prepare();
+    job.on = on ? 1 : 0;
+    rc = stop_machine(do_staple_switch, &job, 0);
+    if (rc == 0) {
+        on_each_cpu(invalidate_instructions, 0, 1);
+        staple_state = job.on;
+        printk("a7r3_fl4: staple %s (human=%u animal=%u)\n",
+               job.on ? "on" : "off", staple_human_hits, staple_animal_hits);
+    }
+    return rc;
+}
+
+static long staple_control(unsigned long cmd)
+{
+    int st;
+
+    if (cmd == A7R3_STAPLE_CMD_HITS)
+        return (long)(staple_human_hits + staple_animal_hits);
+    staple_prepare();
+    st = a7r3_staple_probe_all(staple_feat_patch);
+    if (st < 0)
+        return -22;                       /* 运行镜像与站点表不符：拒绝 */
+    staple_state = st;
+    if (cmd == A7R3_STAPLE_CMD_QUERY)
+        return (long)st;
+    if (cmd == A7R3_STAPLE_CMD_ON)
+        return (long)staple_apply(1);
+    if (cmd == A7R3_STAPLE_CMD_OFF)
+        return (long)staple_apply(0);
+    return -22;
+}
+
 static long control(unsigned int fd, const void *buf, unsigned long count)
 {
     uint32_t sel = snapshots[generation & 1u].sel;
@@ -1019,6 +1127,8 @@ static long control(unsigned int fd, const void *buf, unsigned long count)
             return -22;
         return rc;
     }
+    if (fd == A7R3_LUT_FD_STAPLE)
+        return staple_control(count);
     if (hot_staging && fd != A7R3_LUT_FD_STAT)
         return -16;
 
@@ -1060,12 +1170,13 @@ static long control(unsigned int fd, const void *buf, unsigned long count)
         break;
     case A7R3_LUT_FD_STAT:
         bulb14_note_state();
-        printk("a7r3_fl4: gen=%u sel=%u mask=%x str=%u cat=%u en=%d%d%d%d%d app=%u,%u byp=%u,%u pp=%u bulb=%d\n",
+        printk("a7r3_fl4: gen=%u sel=%u mask=%x str=%u cat=%u en=%d%d%d%d%d app=%u,%u byp=%u,%u pp=%u bulb=%d staple=%d hits=%u,%u\n",
                generation, sel, mask, (unsigned int)adjust.strength10, catalog_count,
                sites[0].state == 1, sites[1].state == 1, sites[2].state == 1,
                sites[3].state == 1, sites[4].state == 1,
                applied_count[0], applied_count[1],
-               bypass_count[0], bypass_count[1], pp_active, bulb14_state);
+               bypass_count[0], bypass_count[1], pp_active, bulb14_state,
+               staple_state, staple_human_hits, staple_animal_hits);
         printk("a7r3_fl4: calls=%u,%u,%u,%u,%u (coord,photoA,preview,grid,photoB) gen=%u,%u,%u,%u,%u\n",
                hook_calls[A7R3_HOOK_COORD], hook_calls[A7R3_HOOK_PHOTO_GAMMA_A],
                hook_calls[A7R3_HOOK_PREVIEW_GAMMA], hook_calls[A7R3_HOOK_GRID],
@@ -1101,7 +1212,7 @@ long fl4_write_hook(unsigned int fd, const void *buf, unsigned long count)
 {
     long result;
 
-    if (fd < A7R3_LUT_FD_SEL || (fd > A7R3_LUT_FD_BULB14 && fd != A7R3_LUT_FD_ABI))
+    if (fd < A7R3_LUT_FD_SEL || (fd > A7R3_LUT_FD_STAPLE && fd != A7R3_LUT_FD_ABI))
         return ((long (*)(unsigned int, const void *, unsigned long))(uintptr_t)orig_write)(fd, buf, count);
     if (!try_lock_writer())
         return -16;

@@ -1,10 +1,26 @@
 A7R3A 拓展菜单
-版本：V1.70
+版本：V1.71
 项目名：A7R3A-拓展菜单（A7R3A Expanded Menu）
 性质：纯 RAM 注入 · 低风险 · 未固化（不写 Flash，拔电池即完全恢复）
 适用：ILCE-7RM3A（A7R3A），fw 1.00 / build 37161_01.2021032401
-日期：2026-12-09（V1.70）
+日期：2026-12-09（V1.71）
 作者：A7R3A port（基于 Kevin2651486613/a7r3-ram-extension-menu，MIT/GPL-3.0）
+
+V1.71 变更（2026-12-09）——STAPLE 追踪 AF + 菜单三页 + 驱动政策调整
+  一、新增 STAPLE 增强（第 2 页开关）
+  - 主体跟踪从固件 Bayes Tracker 切到 STAPLE，人像与动物两条路径都生效
+  - 纯内存：11 处写入共 52 字节；关闭即逐字节还原，不需要断电
+  - 站点表 A7R3A 重新定位并实机验证；细节见 docs/STAPLE-R3A.md
+  二、菜单改三页
+  - 第 1 页不变；第 2 页 = 快门音效 / STAPLE 增强 / 恢复全部默认
+  - 第 3 页 = LUT 参数与浮窗 / SD 卡 LUT 包 / LUT 风格 / 刷新 SD 卡 LUT 包
+  三、驱动政策调整（重要）
+  - 一键注入不再自动安装 USB 驱动：随包附 Zadig 2.8，首次由用户手动绑一次
+  - 一键注入结束时也不再自动还驱动；想读卡运行 test.ps1 -Restore
+  - 原因：项目自带 wdi-simple 装的 libusb-win32 1.4.0 在部分机器上 libusb_open 失败
+  四、文档重构
+  - README 只保留功能 / 使用 / 版本 / 许可；开发日志与复盘移入 docs/
+  - 新增 docs/DEVLOG.md、docs/LESSONS.md、docs/STAPLE-R3A.md、docs/FAQ.md、docs/CHANGELOG.md
 
 V1.70 变更（2026-12-09）——一键注入稳定化（4:3 实验下线）
   一、一键注入按上游逻辑重做（对应上游 action_one_click 的结构）

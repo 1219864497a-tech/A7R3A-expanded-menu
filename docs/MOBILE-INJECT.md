@@ -92,4 +92,4 @@ sync_r3a.py 会把桌面 `dist/addon_lut.so`（以及 `prebuilt/` 的 `.ko`、�
 `--dry` 可以先看差异；
 elease_a7r3a.py 会自动把 versionCode +1、
 改 APK 里显示的版本号、构建 out/A7R3A-INJECTOR.apk、建 release 并上传。
-详细说明见 fork 的 ndroid/A7R3Probe/README.md。
+详细说明见 fork 的 android/A7R3Probe/README.md。
