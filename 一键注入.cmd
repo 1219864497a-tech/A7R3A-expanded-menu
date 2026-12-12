@@ -21,6 +21,7 @@ color 0A
 cd /d "%~dp0"
 title A7R3A Expanded Menu V1.80 (playback waveform / 5GHz WiFi / STAPLE)
 echo Starting... (log: inject-log.txt)
+echo   driver : auto-bind libusb-win32 1.2.7.3, restore Windows driver when done
 echo   [1/2] FL4 kernel module  (RAM only, enables the LUT page)
 echo   [2/2] menu module .so
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0test.ps1" -OneClick

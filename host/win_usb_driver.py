@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Windows temporary libusb-win32 driver manager for Sony A7R3 (GPL-3.0).
+"""Windows libusb-win32 driver manager for Sony A7R3A (GPL-3.0).
 
-Temporarily binds `libusb-win32` (`libusb0`) to Sony Mass Storage (`054C:0BFF`)
-and Service Mode (`054C:0336` / `054C:02A9`) using bundled `wdi-simple.exe`
-(pbatard/libwdi, LGPL-3.0), then restores native Windows `USBSTOR` and removes
-all temporary Sony `libusb-win32` INF packages via `pnputil` when done.
+One-click flow: bind `libusb-win32` to Sony Mass Storage (`054C:0D99`) with the
+bundled Zadig 2.8 package (libusb-win32 **1.2.7.3**), inject, then restore native
+Windows `USBSTOR` and remove every temporary Sony `libusb-win32` INF package
+via `pnputil`.  The Service Mode node (`054C:0336` / `054C:02A9`) is bound from
+inside the injector's wait loop with bundled `wdi-simple.exe` (libwdi, 1.4.0) —
+that path is the only one where 1.4.0 works; binding MSC with 1.4.0 makes
+`libusb_open` fail with Access denied on this machine.
 
 All device and driver store detection is locale-independent (JSON / INF text).
 """
@@ -30,6 +33,14 @@ WDI_SIMPLE_EXE = TOOLS_DIR / "win_driver" / "wdi-simple.exe"
 ZADIG_EXE = TOOLS_DIR / "win_driver" / "zadig-2.8.exe"
 ZADIG_SHA256 = "20E4CD7B6768718848F603FE928F36E207DC5CA96FC9DB7085D841410D0ABAE4"
 ZADIG_URL = "https://github.com/pbatard/libwdi/releases/download/v1.5.0/zadig-2.8.exe"
+# Zadig 2.8（libwdi 1.5.0）带的是 libusb-win32 **1.2.7.3**；这份包是在已经用 Zadig 绑过一次的
+# 机器上从驱动库导出的（INF+CAT+SYS+DLL），一键注入用它自动绑 MSC 节点。
+# libwdi 1.5.1 自带的 1.4.0 在本机 libusb_open 恒为 Access denied（见 docs/LESSONS.md），
+# 只用于 Service Mode(0336) 的补绑——那条路实测可用。
+LIBUSB1273_DIR = TOOLS_DIR / "win_driver" / "drv" / "libusb-win32-1.2.7.3"
+LIBUSB1273_INF = LIBUSB1273_DIR / "ilce-7rm3a.inf"
+LIBUSB1273_VERSION = "1.2.7.3"
+A7R3A_MSC_PID = 0x0D99
 BACKUP_FILE = SDK_DIR / "build" / "driver_backup.json"
 WINDOWS_INF_DIR = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "INF"
 
@@ -215,6 +226,105 @@ def find_sony_libusb_infs(pids: set[int] | None = None) -> list[dict]:
     return found
 
 
+def _sony_inf_driver_versions() -> list[tuple[dict, str]]:
+    """已安装的 Sony libusb INF 及其 DriverVer 版本串（用于区分 1.2.7.3 / 1.4.0）。"""
+    out: list[tuple[dict, str]] = []
+    for info in find_sony_libusb_infs():
+        try:
+            text = _decode_inf_text(Path(info["path"]).read_bytes())
+        except OSError:
+            out.append((info, ""))
+            continue
+        m = re.search(r"(?im)^\s*DriverVer\s*=\s*[^,\r\n]+,\s*([0-9][0-9.]*)", text)
+        out.append((info, m.group(1) if m else ""))
+    return out
+
+
+def probe_libusb_device(pid: int, vid: int = SONY_VID) -> tuple[bool, str]:
+    """用注入器同一条 pyusb 路径打开设备（Windows 上最终走 libusb0 后端）。
+
+    这是唯一能证明“驱动版本真的能用”的检查：libusb-win32 1.4.0 装得上、设备也显示
+    OK，但 libusb_open 会 Access denied —— 只看 PnP 状态会漏掉这种情况。
+    """
+    try:
+        import usb.core
+    except Exception as exc:  # pyusb 缺失（.toolchain 不在 sys.path 等）
+        return False, f"pyusb 不可用: {exc}"
+    try:
+        dev = usb.core.find(idVendor=vid, idProduct=pid)
+    except Exception as exc:
+        return False, f"libusb 枚举失败: {exc}"
+    if dev is None:
+        return False, "libusb 看不到设备"
+    try:
+        dev.set_configuration()
+    except Exception as exc:
+        text = str(exc).lower()
+        if "already" not in text and "busy" not in text:
+            return False, f"libusb 打开失败: {exc}"
+    return True, f"bus {dev.bus} / addr {dev.address}"
+
+
+def install_libusb_1273(pid: int = A7R3A_MSC_PID, timeout: int = 180) -> None:
+    """安装随包的 libusb-win32 1.2.7.3（Zadig 2.8 同款），并确认 libusb 真的能打开设备。"""
+    require_admin("安装临时 libusb-win32 1.2.7.3 驱动")
+    if not LIBUSB1273_INF.is_file():
+        raise FileNotFoundError(
+            f"缺少随包的 libusb-win32 1.2.7.3 驱动包: {LIBUSB1273_INF}\n"
+            "首次使用请用 host\\win_driver\\zadig-2.8.exe 手动绑一次（它会登记驱动签名证书），"
+            "之后本工具就能全自动。"
+        )
+
+    print(f"[*] 安装随包 libusb-win32 {LIBUSB1273_VERSION} 到 0x{SONY_VID:04X}:0x{pid:04X} ...")
+    res = subprocess.run(
+        ["pnputil", "/add-driver", str(LIBUSB1273_INF), "/install"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        **_HIDDEN_SUBPROCESS_KW,
+    )
+    if res.returncode != 0:
+        detail = (res.stdout + "\n" + res.stderr).strip()
+        raise RuntimeError(
+            f"pnputil 安装 libusb-win32 {LIBUSB1273_VERSION} 失败 (exit={res.returncode})。\n"
+            "若这台机器从未用 Zadig 绑过，请先用随包 Zadig 2.8 手动绑一次"
+            "（它会登记驱动签名证书），之后就能全自动。\n"
+            + detail
+        )
+
+    deadline = time.time() + 20.0
+    bound = False
+    while time.time() < deadline:
+        for d in list_sony_pnp_devices():
+            if (
+                d["present"]
+                and d["vid"] == SONY_VID
+                and d["pid"] == pid
+                and d["service_lower"] == "libusb0"
+                and d.get("status_upper", str(d["status"]).upper()) == "OK"
+            ):
+                bound = True
+                break
+        if bound:
+            break
+        time.sleep(0.5)
+    if not bound:
+        raise RuntimeError(
+            f"驱动包装好了，但 0x{pid:04X} 没有变成 libusb0（Status 不是 OK）。"
+            "拔插一次相机或跑 test.ps1 -Status 看当前状态。"
+        )
+
+    ok, why = probe_libusb_device(pid)
+    if not ok:
+        raise RuntimeError(
+            f"驱动已绑定，但 libusb 打不开 0x{pid:04X}：{why}\n"
+            "这通常说明绑上去的不是 1.2.7.3。用随包 Zadig 2.8 手动 Replace Driver 一次即可。"
+        )
+    print(f"[+] 0x{SONY_VID:04X}:0x{pid:04X} 已绑定 libusb-win32 {LIBUSB1273_VERSION}（{why}）")
+
+
 def snapshot_driver_state() -> dict:
     return {
         "timestamp": int(time.time()),
@@ -244,7 +354,11 @@ def install_libusb0_for_pid(
     device_name: str,
     timeout: int = 120,
 ) -> None:
-    """Install temporary libusb-win32 driver for a connected USB device via bundled wdi-simple.exe."""
+    """用随包 wdi-simple.exe（libwdi 1.5.1，libusb-win32 1.4.0）补绑 **Service Mode** 节点。
+
+    仅用于相机切到 0x0336 之后：这条路上 1.4.0 实测可用；MSC 节点不走这里，
+    走 install_libusb_1273()（1.4.0 绑 MSC 会 libusb_open Access denied）。
+    """
     require_admin("安装临时 libusb-win32 驱动")
     if not WDI_SIMPLE_EXE.is_file():
         raise FileNotFoundError(f"缺少 Windows 驱动工具: {WDI_SIMPLE_EXE}")
@@ -308,20 +422,20 @@ def install_libusb0_for_pid(
 
 
 def zadig_hint(pid: int | None = None) -> str:
-    """用户该怎么做：用随包的 Zadig 2.8 手动绑一次（本项目不再自动装驱动）。"""
+    """自动绑定失败时的兜底：用随包 Zadig 2.8 手动绑一次（只需一次）。"""
     exe = ZADIG_EXE
     pidtxt = f"0x{pid:04X}" if pid else "0x0D99"
     lines = [
-        "相机还没有绑定 libusb 驱动，一键注入不会替你装（项目自带的是 libusb-win32 1.4.0，",
-        "在这台机器上打不开设备；必须用 Zadig 2.8 那一版）。请手动做一次：",
+        "自动绑定驱动失败。第一次在这台机器上用（或系统重装过）时，需要先用 Zadig 2.8",
+        f"手动绑一次 libusb-win32 {LIBUSB1273_VERSION}（它会登记驱动签名证书），之后就能全自动。",
         "",
         f"  1) 双击（右键 → 以管理员身份运行）: {exe}",
         "  2) 菜单 Options → 勾选 List All Devices",
         f"  3) 下拉选 Sony 相机（VID 054C / PID {pidtxt}）",
-        "  4) 驱动栏切到 libusb-win32，点 Replace Driver",
+        f"  4) 驱动栏选 libusb-win32 (v{LIBUSB1273_VERSION})，点 Replace Driver",
         "  5) 回到这里重新双击 一键注入.cmd",
         "",
-        "装好后相机不会出现在「我的电脑」里，属正常；想读卡再运行  test.ps1 -Restore。",
+        "装好后相机不会出现在「我的电脑」里，属正常；注入结束会自动还原成原生驱动。",
     ]
     if not exe.is_file():
         lines.insert(1, f"[!] 找不到随包的 Zadig：{exe}")
@@ -337,8 +451,12 @@ def verify_zadig_binary() -> bool:
 
 
 def ensure_camera_driver_for_entry() -> dict:
-    """只检查、不安装：MSC 节点必须已经由用户用 Zadig 2.8 绑好 libusb。"""
-    require_admin("检查相机 USB 驱动")
+    """确保相机当前 USB 节点被 libusb 接管（不够就自动装驱动）。
+
+    - MSC（0x0D99）：没绑、或绑的不是 1.2.7.3 → 装随包 libusb-win32 1.2.7.3；
+    - Service Mode（0x0336 / 0x02A9）：没绑 → 用随包 wdi-simple 补绑（1.4.0，实测可用）。
+    """
+    require_admin("检查/自动绑定相机 USB 驱动")
     present = [d for d in list_sony_pnp_devices() if d["present"]]
     if not present:
         raise RuntimeError(
@@ -350,8 +468,11 @@ def ensure_camera_driver_for_entry() -> dict:
     for d in present:
         if d["pid"] in SENSER_PIDS:
             status_up = d.get("status_upper", str(d["status"]).upper())
-            if d["service_lower"] == "libusb0" and status_up == "OK":
-                print(f"[*] 服务模式设备 0x054C:0x{d['pid']:04X} 已使用 libusb-win32。")
+            if d["service_lower"] in LIBUSB_SERVICES and status_up == "OK":
+                print(f"[*] 服务模式设备 0x054C:0x{d['pid']:04X} 已使用 {d['service']}。")
+                ok, why = probe_libusb_device(d["pid"])
+                print(("[+] 服务模式 libusb 可用（" + why + "）") if ok
+                      else ("[!] 服务模式 libusb 打不开：" + why))
             else:
                 cur_drv = d["service"] or "无驱动"
                 print(f"[*] 服务模式设备 0x054C:0x{d['pid']:04X} 当前驱动为 {cur_drv} (Status={d['status']})，正在切换为 libusb-win32...")
@@ -372,15 +493,27 @@ def ensure_camera_driver_for_entry() -> dict:
     msc_devs.sort(key=lambda d: 0 if d["pid"] == A7R3_MSC_PID else 1)
     if msc_devs:
         d = msc_devs[0]
+        pid = d["pid"]
         status_up = d.get("status_upper", str(d["status"]).upper())
-        if d["service_lower"] in LIBUSB_SERVICES and status_up == "OK":
-            print(f"[*] 大容量存储设备 0x054C:0x{d['pid']:04X} 已绑定 {d['service']}（Zadig）。")
-            return {"mode": "msc", "pid": d["pid"], "driver": d["service_lower"]}
+
+        if d["service_lower"] == "libusb0" and status_up == "OK":
+            ok, why = probe_libusb_device(pid)
+            if ok:
+                print(f"[*] 大容量存储 0x054C:0x{pid:04X} 已绑定 libusb-win32（{why}）。")
+                return {"mode": "msc", "pid": pid, "driver": "libusb0"}
+            # 装的是旧版/坏版本（典型是 libwdi 1.5.1 的 1.4.0）：删掉重装 1.2.7.3
+            print(f"[!] 已绑定 libusb，但打不开设备（{why}）；改绑 {LIBUSB1273_VERSION} ...", file=sys.stderr)
+            restore_all_sony_drivers(verbose=False)
+            time.sleep(1.5)
+
         cur_drv = d["service"] or "无驱动"
-        raise RuntimeError(
-            f"大容量存储设备 0x054C:0x{d['pid']:04X} 当前驱动为 {cur_drv}"
-            f"（Status={d['status']}），不是 libusb。\n\n" + zadig_hint(d["pid"])
-        )
+        print(f"[*] 大容量存储 0x054C:0x{pid:04X} 当前驱动为 {cur_drv}（Status={d['status']}），"
+              f"自动绑定 libusb-win32 {LIBUSB1273_VERSION} ...")
+        try:
+            install_libusb_1273(pid)
+        except Exception as exc:
+            raise RuntimeError(f"{exc}\n\n{zadig_hint(pid)}") from exc
+        return {"mode": "msc", "pid": pid, "driver": "libusb0"}
 
     if any("mtp" in d["service_lower"] or d["class_name"].upper() == "WPD" for d in present):
         raise RuntimeError(
@@ -535,9 +668,9 @@ def format_status_lines() -> list[str]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Sony A7R3 Windows USB driver manager")
+    ap = argparse.ArgumentParser(description="Sony A7R3A Windows USB driver manager")
     ap.add_argument("action",
-                    choices=("status", "check-camera", "install-msc", "install-senser",
+                    choices=("status", "auto-bind", "check-camera", "install-msc", "install-senser",
                              "restore", "zadig-path"))
     args = ap.parse_args()
 
@@ -549,11 +682,11 @@ def main() -> int:
         print(ZADIG_EXE)
         print(f"present={ZADIG_EXE.is_file()} verified={verify_zadig_binary()}")
         return 0 if verify_zadig_binary() else 1
-    if args.action in ("check-camera", "install-msc"):
+    if args.action in ("auto-bind", "check-camera", "install-msc"):
         try:
             info = ensure_camera_driver_for_entry()
-        except RuntimeError as exc:
-            print(str(exc))
+        except (RuntimeError, FileNotFoundError, PermissionError) as exc:
+            print(str(exc), file=sys.stderr)
             return 2
         print(f"OK: {info}")
         return 0
