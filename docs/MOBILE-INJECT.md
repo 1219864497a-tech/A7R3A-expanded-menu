@@ -12,10 +12,9 @@
 - 单 APK 下载：<https://github.com/1219864497a-tech/a7r3-toolkit/releases>
 - 源码分支：`feat/a7r3a`（上游 PR：<https://github.com/YN-error/a7r3-toolkit/pull/1>）
 - **v1.6.0 起改名 A7R3A INJECTOR、包名 `com.a7r3a.injector`**：独立应用，不再覆盖旧版/上游；
-  只支持 A7R3A；SO / KO 固定使用内置资源（GitHub 同步与本地覆盖入口已删除）
-- SO / KO 三种来源：**内置**（随 APK）/ **GitHub 同步**（拉本仓库最新 Release 的
-  zip，失败回退 raw/main）/ **本地选择**（系统文件选择器，导入前校验 ELF/vermagic）；
-  覆盖文件在 App 私有目录，不改 APK、不写卡，「恢复内置」一键还原
+  只支持 A7R3A；SO / KO **只用内置资源**（随 APK 的 `prebuilt/r3a/`），GitHub 同步与本地覆盖入口已删除
+- 当前 **v1.80**：随包 `addon_lut.so` / `a7r3_fl4_r3a.ko` / 探针与桌面 **V1.80** 逐字节一致
+  （6 包 LUT 不变，60 looks），校验见 fork 根目录 `SHA256SUMS`
 
 ---
 
@@ -27,19 +26,19 @@
 | 服务模式 PID | `0x0336` | `0x0336` |
 | libdl `dlopen` / `dlerror` | `0xBC9` / `0xE05` | **`0xBB1` / `0xDED`** |
 | libc `svc` | `0x24F78` | `0x24F78` |
-| 随包菜单 SO | `demo_native_tab7_ram.so` | **`addon_lut.so`（本项目 V1.40 构建）** |
+| 随包菜单 SO | `demo_native_tab7_ram.so` | **`addon_lut.so`（本项目 V1.80 构建）** |
 | 随包内核模块 | `a7r3_fl4.ko` | **`a7r3_fl4_r3a.ko`** |
 | RAM 里 LUT 上限 | 18 | **64**（随包 6 包 60 look） |
 
-> **A7R3A 必须手选机型**：机身的 USB 型号串不区分 R3A，自动识别会落到 A7R3 档，
-> 于是装上 A7R3 的内核模块，`insmod` 直接 `patch or rollback failed: -22`。
-> APK 里在注入页选「A7R3A」；Termux 用 `--model A7R3A`。
+> **机型固定 A7R3A**（v1.5.2 起注入页只有 A7R3A 一档）：机身的 USB 型号串不区分 R3A，
+> 自动识别会落到 A7R3 档，于是装上 A7R3 的内核模块，`insmod` 直接
+> `patch or rollback failed: -22`。App 里写死 A7R3A；`m2_deploy.py` 拒绝其它 `--model`。
 
 ## 二、APK 用法
 
-1. 安装 `A7R3A-INJECTOR-v1.6.0.apk`（debug 签名；新包名，可与旧版并存）；
+1. 安装 `A7R3A-INJECTOR-v1.80.apk`（debug 签名；新包名，可与旧版并存）；
 2. 相机 `MENU → 设置 → USB连接 → 大容量存储`，OTG 接到手机；
-3. 注入页「机型」选 **A7R3A**，按需勾选「启用 LUT」；
+3. 注入页机型固定 **A7R3A**，按需勾选「启用 LUT」；
 4. 点「一键注入」，**两次授权弹窗都点允许**（MSC 一次、切换后的 `0336` 一次）；
 5. 看到 `DEPLOY_RC 0` 后拔线，相机按 MENU → 第 7 大类。
 
