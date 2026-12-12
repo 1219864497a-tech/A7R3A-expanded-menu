@@ -4,6 +4,64 @@
 
 ---
 
+## 2026-12-13 · Fn 选择栏点击生效（V1.74，本地累计版，未推送）
+
+### 实机日志（`test.ps1 -Log`，V1.73 注入后）
+
+```
+SDK_FNTOUCH_HOOKED=0x1        ← 4 个槽都挂上
+SDK_FNTOUCH_HOOK=0x1
+SDK_FNTOUCH_VIEW=0x2808da60   ← 视图对象确实出现（0x2813e7a8 / 0x89dd030 是重建后的）
+SDK_FNTOUCH_STATE=0x1
+SDK_FNTOUCH_STATE=0x2         ← 状态门槛能过
+SDK_FNTOUCH_VALID=0x0
+SDK_FNTOUCH_VALID=0x1         ← fn_view_valid() 至少一次为真
+SDK_FNTOUCH_SUB=0x0
+SDK_FNTOUCH_SUB=0x1           ← 从来没有 2 / 3
+SDK_MTOUCH_TAPS=0x1 … 0x26    ← 点击确实进到轮询
+（没有任何一条 SDK_FNTOUCH_TAP / _RES）
+```
+
+结论：钩子、视图、state 全对，**唯一不成立的是 `sub`（`+0x360`）**。
+
+### 根因：`+0x360` 的语义
+
+施工单 §3.4-5 让用 `fn_belt_open()`（`sub == 2 || 3`）做点击闸门。但原生 select 体
+`0x1942C6` 里可以看到：
+
+```
+ldr.w r3,[r4,#0x360] ; cmp r3,#2 ; bne …   ← 2 表示"上层面板已经打开"
+…（打开完全部东西后）
+movs  r3,#1 ; str.w r3,[r4,#0x360]          ← 收尾时自己写成 1
+```
+
+即 **1 = 选择栏显示中，2 = 上层面板已打开**。所以 `sub==2/3` 是"上层开着"，不是"栏在屏上"，
+闸门永远为假 → 点击被漏到最后那道 `process_one_tap()`（设置菜单未打开，什么都不做）。
+
+上游真正的 tap 路径用的是 `fn_view_valid()`（vptr + `state==2`），`fn_belt_open()` 只给
+"上半屏滑动模拟后拨轮"（A5）用。
+
+### 改动
+
+- `a7r3_menu_touch_tick()`：闸门 `a7r3_menu_touch_fn_belt_open()` → `fn_view_valid(&fn_vp)`，
+  `handle_fn_tap()` 直接用这个指针；注释写清 `+0x360` 的真实语义。
+- `a7r3_menu_touch_fn_belt_open()`：保留（A5 用），注释改为"上层面板已打开"。
+- `try_hook_fn()`：`SDK_FNTOUCH_NO_VU4` 只打一次（tick 每 250 ms 探测，原来会刷屏）。
+- 版本行：实测 **exec 行不渲染高亮说明行**（V1.73 的"高亮了没出现"就是这个），
+  所以第 2 页新增第 5 行 **「Fn 触摸：已装载 / 未装载」**，状态写在标题里（每次渲染现拼）。
+
+### 结构核对
+
+`g_p2_nodes` 大小 `0xC8 = 5×40`、`g_p2_ptrs` `0x14 = 5 ptr`、`g_p2_fnstat_recs` `0x48 = 6×12`、
+`g_fn_title` 32 B —— 版本行/状态行都在树里。
+
+### 产物
+
+`addon_lut.so` **657,332 B**、`addon_release.so` **510,552 B**、`addon_core.so` 514,840 B，
+三者强未定义均 0；内核模块未改（仍 V1.71.2 / 22,836 B）。
+
+---
+
 ## 2026-12-12 · 菜单显示插件版本号 + Fn 触摸诊断（V1.73，本地累计版，未推送）
 
 ### 起因

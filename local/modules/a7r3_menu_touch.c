@@ -699,12 +699,16 @@ static int fn_view_valid(const uint8_t **out_vp)
 static int try_hook_fn(void)
 {
     unsigned long fn_base;
+    static int no_vu4_logged;
 
     if (g_fn_hooked)
         return 0;
     fn_base = a7r3_mod_base("/viewUnified4.so");
     if (!fn_base) {
-        a7r3_log_str("SDK_FNTOUCH_NO_VU4\n");
+        if (!no_vu4_logged) {
+            no_vu4_logged = 1;      /* the tick polls every 250 ms; log once */
+            a7r3_log_str("SDK_FNTOUCH_NO_VU4\n");
+        }
         return -1;
     }
     if (hook_vtable_slot(fn_base, VU4_VIEW_FN_D1_SLOT, VU4_VIEW_FN_D1_REAL,
@@ -771,6 +775,10 @@ static int handle_fn_tap(const uint8_t *fn, int x, int y)
     return 1;
 }
 
+/* 1 = the Fn upper panel has been opened out of the tile strip (+0x360 == 2/3).
+ * Note this is NOT "the tile strip is visible": while the strip is on screen
+ * +0x360 is 1.  The tap path uses fn_view_valid() instead; this query exists for
+ * the rear-dial gesture (A5) and for diagnostics. */
 int a7r3_menu_touch_fn_belt_open(void)
 {
     const uint8_t *fn = NULL;
@@ -1478,16 +1486,25 @@ void a7r3_menu_touch_tick(void)
         int ax = sx < 0 ? -sx : sx;
         int ay = sy < 0 ? -sy : sy;
         const uint8_t *setting_vp = NULL;
+        const uint8_t *fn_vp = NULL;
 
         now = a7r3_now_ms();
         g_mt_taps++;
 
         /* Fn belt has the focus: handle the tap here and never fall through into
-         * the settings-menu / swipe logic, otherwise one tap acts twice. */
-        if (!setting_view_valid(&setting_vp) && a7r3_menu_touch_fn_belt_open()) {
+         * the settings-menu / swipe logic, otherwise one tap acts twice.
+         *
+         * The gate is fn_view_valid() (vptr + state==2), exactly like upstream's
+         * tap path.  It is deliberately NOT fn_belt_open(): on this firmware
+         * +0x360 is 1 while the tile strip is on screen and 2 once the upper
+         * panel has been opened (the native select body at 0x1942C6 writes 1
+         * after opening it), so sub==2/3 means "upper panel open", not "belt
+         * visible" -- gating on it dropped every tap (measured: SUB only ever
+         * 0 or 1 while the strip was up). */
+        if (!setting_view_valid(&setting_vp) && fn_view_valid(&fn_vp)) {
             int acted;
             MT_MARK(0x55);
-            acted = handle_fn_tap((const uint8_t *)g_cur_fn_view, x, y);
+            acted = handle_fn_tap(fn_vp, x, y);
             if (acted) {
                 g_mt_actions++;
                 g_fn_hits++;

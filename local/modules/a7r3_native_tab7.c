@@ -90,7 +90,8 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_BULB14           0x7f1d  /* V1.50: 14-bit BULB RAW */
 #define PROC_ID_EXT_STAPLE           0x7f1e  /* STAPLE 追踪 AF */
 #define PROC_ID_EXT_VERSION          0x7f1f  /* V1.73: read-only plugin version row */
-#define PROC_ID_EXT_MAX              0x7f1f
+#define PROC_ID_EXT_FNSTAT           0x7f20  /* V1.74: read-only Fn-touch status row */
+#define PROC_ID_EXT_MAX              0x7f20
 
 /* Custom synthetic string resource IDs */
 #define STR_SYN_BASE              0x7f010000u
@@ -201,9 +202,10 @@ extern volatile unsigned long g_a7r3a_res;
  * LUT row block at 0x100..0x140 and of 0x1a0+). */
 #define STR_SYN_VER_T             0x7f010172u
 #define STR_SYN_VER_G             0x7f010173u
+#define STR_SYN_FN_T              0x7f010174u  /* V1.74: dynamic Fn-touch status */
 
 /* Shown by that row; keep in sync with VERSION.txt. */
-#define A7R3A_BUILD_VERSION       "V1.73"
+#define A7R3A_BUILD_VERSION       "V1.74"
 
 /* Exact 40-byte A7R3 CmnViewSettingNode layout */
 struct cmn_setting_prop_rec {
@@ -293,6 +295,7 @@ static char g_lut_scan_row_msg[32];
 /* V1.73: plugin version row (title / status line) */
 static char g_ver_title[40];
 static char g_ver_guide[96];
+static char g_fn_title[32];
 
 static volatile unsigned g_mlt_hits;
 static volatile unsigned g_mgr_hits;
@@ -399,6 +402,10 @@ DECL_TOGGLE_ITEM(g_p2_rst,    STR_SYN_RESET_T,      STR_SYN_RESET_G,      PROC_I
  * has a `default: return 1;` for extension ids, so pressing it does nothing
  * except log SDK_TAB7_EXEC. */
 DECL_EXEC_ITEM  (g_p2_ver,    STR_SYN_VER_T,        STR_SYN_VER_G,        PROC_ID_EXT_VERSION)
+/* V1.74: read-only Fn-touch status row.  Exec rows do not render their guide
+ * line on this firmware, so the status has to live in the *title* string
+ * (lookup_synthetic_utf8 rebuilds it on every frame). */
+DECL_EXEC_ITEM  (g_p2_fnstat, STR_SYN_FN_T,         STR_SYN_FN_T,         PROC_ID_EXT_FNSTAT)
 
 /* A7R3A: style-3 sub-menu roots (native PAS_MenuListCategorizedItem). */
 DECL_SUBMENU_ITEM(g_sub_sfx_root, STR_SYN_SFX_SUB_T, STR_SYN_SFX_SUB_G, PROC_ID_EXT_SFX_SUBMENU)
@@ -587,9 +594,9 @@ static void *g_p1_ptrs[6] = {
     &g_p1_nodes[3], &g_p1_nodes[4], &g_p1_nodes[5]
 };
 
-static struct cmn_setting_node g_p2_nodes[4];
-static void *g_p2_ptrs[4] = {
-    &g_p2_nodes[0], &g_p2_nodes[1], &g_p2_nodes[2], &g_p2_nodes[3]
+static struct cmn_setting_node g_p2_nodes[5];
+static void *g_p2_ptrs[5] = {
+    &g_p2_nodes[0], &g_p2_nodes[1], &g_p2_nodes[2], &g_p2_nodes[3], &g_p2_nodes[4]
 };
 
 /* 第 3 页：LUT 四项（子菜单 / SD 卡包 / 风格 / 刷新） */
@@ -786,8 +793,9 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_p2_nodes[0], node_vptr, g_sub_sfx_page_ptrs, 1, &g_sub_sfx_root_props);
     zero_node(&g_p2_nodes[1], node_vptr, g_staple_opt_ptrs, 2, &g_p2_staple_props);
     zero_node(&g_p2_nodes[2], node_vptr, g_reset_opt_ptrs, 2, &g_p2_rst_props);
-    /* V1.73: read-only version row (no child options) */
+    /* V1.73/V1.74: read-only version + Fn-status rows (no child options) */
     zero_node(&g_p2_nodes[3], node_vptr, NULL, 0, &g_p2_ver_props);
+    zero_node(&g_p2_nodes[4], node_vptr, NULL, 0, &g_p2_fnstat_props);
 
     /* page 3: LUT 参数与浮窗子菜单 / SD 卡 LUT 包 / LUT 风格 / 刷新 SD 卡 LUT 包 */
     zero_node(&g_p3_nodes[0], node_vptr, g_sub_lut_page_ptrs, 2, &g_sub_lut_root_props);
@@ -821,7 +829,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_lut_pages[0], node_vptr, g_sub_lut_p1_ptrs, 4, &g_subpage_props);
 
     zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 6, &g_page1_props);
-    zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 4, &g_page2_props);
+    zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 5, &g_page2_props);
     zero_node(&g_page_nodes[2], node_vptr, g_p3_ptrs, 4, &g_page3_props);
 
     zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 3, &g_tab7_props);
@@ -1064,6 +1072,14 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         append_cstr(g_ver_guide, pos, (unsigned)sizeof(g_ver_guide),
                     a7r3_menu_touch_get_enabled() ? "开" : "关");
         return g_ver_guide;
+    }
+    /* V1.74: exec rows do not render the guide line on this firmware, so the
+     * Fn-touch state is put into its own row's title instead. */
+    case STR_SYN_FN_T: {
+        unsigned pos = append_cstr(g_fn_title, 0u, (unsigned)sizeof(g_fn_title), "Fn 触摸：");
+        append_cstr(g_fn_title, pos, (unsigned)sizeof(g_fn_title),
+                    a7r3_menu_touch_fn_hooked() ? "已装载" : "未装载");
+        return g_fn_title;
     }
     case STR_SYN_BULB_T:      return "B门 14-bit RAW";
     case STR_SYN_BULB_G:
