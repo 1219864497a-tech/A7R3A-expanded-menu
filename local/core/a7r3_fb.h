@@ -87,6 +87,14 @@ int  a7r3_fb_panel_is_active(void);
 /* Transient centred status box.  Only compiled when A7R3_FB_ENABLE_TOAST=1
  * (off by default: it costs ~136 KB of BSS).  The no-op stubs below keep the
  * API linkable either way. */
+/* Persistent bitmap overlay (V1.80, upstream v3.10): a small RGBA4444
+ * bitmap repainted after every GPU present, transparent where 0. */
+#define A7R3_FB_OVL_MAX_W 256u
+#define A7R3_FB_OVL_MAX_H 128u
+int  a7r3_fb_overlay_set(int x, int y, int w, int h, const uint16_t *pix);
+void a7r3_fb_overlay_hide(void);
+void a7r3_fb_overlay_pump(void);
+
 void a7r3_fb_toast_show(const char *text, unsigned ms);
 void a7r3_fb_toast_hide(void);
 

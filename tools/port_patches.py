@@ -522,6 +522,50 @@ PATCHES = [
      "                g_fn_swiped = 0;\n"
      "                g_state = (active_slot_count() == 0) ? GES_IDLE : GES_WAIT_ALL_UP;\n"
      "            } else if (g_state == GES_PINCH) {"),
+
+    # --- playback waveform (V1.80) -----------------------------------------
+    # pb_wave needs the PlayStillSingle callback's photo geometry, and the
+    # layout/DISP hook in dual_hud is what tells it "we are on the info page".
+    ("modules/a7r3_pb_focus.c",
+     "#include \"a7r3_pb_focus.h\"\n#include \"a7r3_fb.h\"",
+     "#include \"a7r3_pb_focus.h\"\n#include \"a7r3_fb.h\"\n"
+     "#include \"a7r3_pb_wave.h\"   /* V1.80: burst cover -> hide waveform */"),
+    ("modules/a7r3_pb_focus.c",
+     "    return g_real_send_cb(self, cb_id, cb_data, cb_len);\n}",
+     "    return g_real_send_cb(self, cb_id, cb_data, cb_len);\n}\n"
+     "\n"
+     "/* V1.80: main-image geometry from the last PlayStillSingle callback, plus the\n"
+     " * callback sequence number (bumped once per new photo).  Read-only getter. */\n"
+     "unsigned a7r3_pb_focus_main_info(unsigned *w, unsigned *h, unsigned *rot,\n"
+     "                                 unsigned *orient)\n"
+     "{\n"
+     "    if (w) *w = g_last_main_w;\n"
+     "    if (h) *h = g_last_main_h;\n"
+     "    if (rot) *rot = g_last_main_rot;\n"
+     "    if (orient) *orient = g_exif_orient;\n"
+     "    return g_cb_seq;\n"
+     "}"),
+    ("modules/a7r3_pb_focus.c",
+     "    int t = g_real_get_disp_type();\n    g_pb_group_type = t;\n    a7r3_dsb();\n",
+     "    int t = g_real_get_disp_type();\n    g_pb_group_type = t;\n    a7r3_dsb();\n"
+     "    a7r3_pb_wave_note_group_type(t);   /* V1.80: burst cover -> hide waveform */\n"),
+    ("modules/a7r3_pb_focus.h",
+     "int  a7r3_pb_focus_in_group_inside(void);",
+     "int  a7r3_pb_focus_in_group_inside(void);\n"
+     "\n"
+     "/* V1.80: main-image geometry of the last PlayStillSingle callback; returns the\n"
+     " * callback sequence number (increments once per new photo). */\n"
+     "unsigned a7r3_pb_focus_main_info(unsigned *w, unsigned *h, unsigned *rot,\n"
+     "                                 unsigned *orient);"),
+    ("modules/a7r3_dual_hud.c",
+     "#include \"a7r3_pb_focus.h\"",
+     "#include \"a7r3_pb_focus.h\"\n#include \"a7r3_pb_wave.h\"   /* V1.80: DISP page for the waveform */"),
+    ("modules/a7r3_dual_hud.c",
+     "    if (dev == 2)\n        a7r3_pb_focus_on_disp_mode(mode);",
+     "    if (dev == 2) {\n"
+     "        a7r3_pb_focus_on_disp_mode(mode);\n"
+     "        a7r3_pb_wave_note_layout(self, dev, mode);   /* V1.80: info page = 0 */\n"
+     "    }"),
 ]
 
 # Patches whose absence must FAIL the rebase. Everything in PATCHES is
@@ -536,6 +580,12 @@ STRICT = [
     ("modules/a7r3_gesture.c", "a7r3_menu_touch_fn_belt_open()) {"),
     ("modules/a7r3_gesture.c", "case GES_FN_SWIPE:"),
     ("modules/a7r3_gesture.c", "g_state == GES_FN_SWIPE"),
+    ("modules/a7r3_pb_focus.c", "unsigned a7r3_pb_focus_main_info(unsigned *w"),
+    ("modules/a7r3_pb_focus.c", "#include \"a7r3_pb_wave.h\""),
+    ("modules/a7r3_pb_focus.c", "a7r3_pb_wave_note_group_type(t);"),
+    ("modules/a7r3_pb_focus.h", "a7r3_pb_focus_main_info(unsigned *w, unsigned *h"),
+    ("modules/a7r3_dual_hud.c", "#include \"a7r3_pb_wave.h\""),
+    ("modules/a7r3_dual_hud.c", "a7r3_pb_wave_note_layout(self, dev, mode);"),
 ]
 
 # Markers that must appear EXACTLY once after patching. A text patch is applied

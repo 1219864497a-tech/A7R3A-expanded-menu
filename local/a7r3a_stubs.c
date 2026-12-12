@@ -74,6 +74,16 @@ WEAK int  a7r3_pb_focus_get_mode(void) { return 0; }
 WEAK void a7r3_pb_focus_set_mode(int m) { (void)m; }
 WEAK void a7r3_pb_focus_on_disp_mode(int m) { (void)m; }
 
+/* ---- playback waveform (V1.80) ----------------------------------------- */
+WEAK int  a7r3_pb_wave_install(void) { return -1; }
+WEAK void a7r3_pb_wave_remove(void) {}
+WEAK void a7r3_pb_wave_tick(void) {}
+WEAK void a7r3_pb_wave_set_mode(int mode) { (void)mode; }
+WEAK int  a7r3_pb_wave_get_mode(void) { return 0; }
+WEAK void a7r3_pb_wave_note_layout(void *self, int dev, int mode)
+{ (void)self; (void)dev; (void)mode; }
+WEAK void a7r3_pb_wave_note_group_type(int t) { (void)t; }
+
 /* ---- shutter sfx API used by native_tab7 ------------------------------- */
 WEAK int  a7r3_shutter_sfx_count(void) { return 0; }
 WEAK int  a7r3_shutter_sfx_get_mode(void) { return 0; }

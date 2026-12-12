@@ -32,6 +32,7 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #include "a7r3_staple_track.h"
 #include "a7r3_perf_fix.h"
 #include "a7r3_wifi5g.h"
+#include "a7r3_pb_wave.h"
 #include "a7r3_native_tab7.h"
 #include "a7r3a_offsets.h"
 
@@ -364,6 +365,7 @@ static void *port_worker(void *arg)
     unsigned last_gate_ms = 0u;
     unsigned last_stat_ms = 0u;
     unsigned last_sfx_ms = 0u;
+    unsigned last_wave_ms = 0u;
     int new_features;
     int want_gesture = 0, want_lut = 0, want_grid = 0, want_lview = 0;
     unsigned mask;
@@ -430,6 +432,11 @@ static void *port_worker(void *arg)
         a7r3_dual_hud_install();
     if (mask == 0u || (mask & 8u))
         a7r3_pb_focus_install();
+    /* V1.80: 相册显示增强的波形图。只读映射 /dev/mem（回放缓冲 + VPH 页），
+     * 靠 fb 叠加层绘制；默认关闭，由菜单开启。需要 pb_focus 的回放状态与
+     * fb ioctl 钩子，所以放在两者之后。 */
+    if (mask == 0u || ((mask & 8u) && (mask & 1u)))
+        a7r3_pb_wave_install();
     if (mask == 0u || (mask & 16u)) {
         /* A7R3A: /tmp_bt/addon_nosfx keeps the whole menu but never installs
          * the shutter-sound module, so "menu/touch broken" and "sfx broken"
@@ -586,6 +593,7 @@ static void *port_worker(void *arg)
                 a7r3_menu_touch_remove();
                 a7r3_shutter_sfx_uninstall();
                 a7r3_pb_focus_remove();
+                a7r3_pb_wave_remove();
                 a7r3_dual_hud_remove();
                 a7r3_input_remove();
                 a7r3_fb_remove_ioctl_hook();
@@ -611,6 +619,11 @@ static void *port_worker(void *arg)
          * stops the 20 ms poll, to tell a bad hook apart from a bad poll. */
         if (!a7r3_file_exists("/tmp_bt/addon_notick"))
             a7r3_pb_focus_tick(0);
+        /* V1.80: playback waveform ~100 ms (upstream cadence). */
+        if ((unsigned)(now - last_wave_ms) >= 100u) {
+            last_wave_ms = now;
+            a7r3_pb_wave_tick();
+        }
 
         if (want_grid) {
             a7r3_log_hex("SDK_MASK_HITS=", a7r3_frame_mask_stat(0));
