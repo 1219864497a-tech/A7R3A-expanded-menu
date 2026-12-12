@@ -29,7 +29,7 @@
 | | **STAPLE 增强** | 主体跟踪从 Bayes Tracker 换成 STAPLE，人脸与动物都生效 |
 | | **5GHz WiFi** | 六档：关闭 / 自动 / 信道 36 / 44 / 149 / 161；纯内存切换，改完重开传输生效 |
 | | 恢复全部默认 | 二次确认弹窗 |
-| | **插件版本** | 只读显示：标题=版本号（当前 `V1.77`）；高亮时状态行显示 `内核 ABI · 菜单触摸开/关` |
+| | **插件版本** | 只读显示：标题=版本号（当前 `V1.80`）；高亮时状态行显示 `内核 ABI · 菜单触摸开/关` |
 | **第 3 页** | LUT 参数与浮窗 | 二级菜单 2 页：实时浮窗设置 + 强度/对比/饱和/高光/阴影/褪色 |
 | | SD 卡 LUT 包 | 选 `全部` 或单个包（`.bin` / `.zplook` 可混放） |
 | | LUT 风格 | 选一个 look 即生效；「关闭」恢复原生色彩 |
@@ -115,7 +115,8 @@ a7r3_fl4: installed 5/5 hooks ...
 常见问题（检测不到相机 / 驱动无效 / LUT 列表空 / 已经注入过等）见 [docs/FAQ.md](docs/FAQ.md)。
 
 > 出门不想带电脑：手机端（安卓 + OTG）也能完成同样的纯内存注入，
-> 见 [docs/MOBILE-INJECT.md](docs/MOBILE-INJECT.md)（**本版未同步手机端**）。
+> 见 [docs/MOBILE-INJECT.md](docs/MOBILE-INJECT.md)。**手机端 v1.80 已同步本版 SO/KO**
+> （[a7r3-toolkit](https://github.com/1219864497a-tech/a7r3-toolkit) `feat/a7r3a`）。
 
 ---
 
