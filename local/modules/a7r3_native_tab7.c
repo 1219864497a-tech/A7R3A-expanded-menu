@@ -89,7 +89,8 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_LUTVIEW_S1       0x7f1c
 #define PROC_ID_EXT_BULB14           0x7f1d  /* V1.50: 14-bit BULB RAW */
 #define PROC_ID_EXT_STAPLE           0x7f1e  /* STAPLE 追踪 AF */
-#define PROC_ID_EXT_MAX              0x7f1e
+#define PROC_ID_EXT_VERSION          0x7f1f  /* V1.73: read-only plugin version row */
+#define PROC_ID_EXT_MAX              0x7f1f
 
 /* Custom synthetic string resource IDs */
 #define STR_SYN_BASE              0x7f010000u
@@ -196,6 +197,14 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_LUTVIEW_KEY_BASE  0x7f010168u /* 7 items */
 #define STR_SYN_LUTVIEW_SIDE_BASE 0x7f010170u /* 2 items */
 
+/* V1.73: read-only plugin version row (0x172..0x19f is free; keep clear of the
+ * LUT row block at 0x100..0x140 and of 0x1a0+). */
+#define STR_SYN_VER_T             0x7f010172u
+#define STR_SYN_VER_G             0x7f010173u
+
+/* Shown by that row; keep in sync with VERSION.txt. */
+#define A7R3A_BUILD_VERSION       "V1.73"
+
 /* Exact 40-byte A7R3 CmnViewSettingNode layout */
 struct cmn_setting_prop_rec {
     int32_t key;
@@ -281,6 +290,9 @@ static char g_scan_popup_msg[64];
 static char g_scan_row_msg[32];
 static char g_lut_scan_popup_msg[64];
 static char g_lut_scan_row_msg[32];
+/* V1.73: plugin version row (title / status line) */
+static char g_ver_title[40];
+static char g_ver_guide[96];
 
 static volatile unsigned g_mlt_hits;
 static volatile unsigned g_mgr_hits;
@@ -383,6 +395,10 @@ DECL_TOGGLE_ITEM(g_p2_mask,   STR_SYN_MASK_T,       STR_SYN_MASK_G,       PROC_I
 DECL_TOGGLE_ITEM(g_p2_mstyle, STR_SYN_MASK_STYLE_T, STR_SYN_MASK_STYLE_G, PROC_ID_EXT_FRAME_MASK_STYLE)
 /* V1.40: 恢复全部默认 -> style 0 选项弹窗（取消 / 确定恢复），防误触 */
 DECL_TOGGLE_ITEM(g_p2_rst,    STR_SYN_RESET_T,      STR_SYN_RESET_G,      PROC_ID_EXT_RESET_ALL)
+/* V1.73: read-only version row.  Style 4 = exec action item, but the exec hook
+ * has a `default: return 1;` for extension ids, so pressing it does nothing
+ * except log SDK_TAB7_EXEC. */
+DECL_EXEC_ITEM  (g_p2_ver,    STR_SYN_VER_T,        STR_SYN_VER_G,        PROC_ID_EXT_VERSION)
 
 /* A7R3A: style-3 sub-menu roots (native PAS_MenuListCategorizedItem). */
 DECL_SUBMENU_ITEM(g_sub_sfx_root, STR_SYN_SFX_SUB_T, STR_SYN_SFX_SUB_G, PROC_ID_EXT_SFX_SUBMENU)
@@ -571,9 +587,9 @@ static void *g_p1_ptrs[6] = {
     &g_p1_nodes[3], &g_p1_nodes[4], &g_p1_nodes[5]
 };
 
-static struct cmn_setting_node g_p2_nodes[3];
-static void *g_p2_ptrs[3] = {
-    &g_p2_nodes[0], &g_p2_nodes[1], &g_p2_nodes[2]
+static struct cmn_setting_node g_p2_nodes[4];
+static void *g_p2_ptrs[4] = {
+    &g_p2_nodes[0], &g_p2_nodes[1], &g_p2_nodes[2], &g_p2_nodes[3]
 };
 
 /* 第 3 页：LUT 四项（子菜单 / SD 卡包 / 风格 / 刷新） */
@@ -770,6 +786,8 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_p2_nodes[0], node_vptr, g_sub_sfx_page_ptrs, 1, &g_sub_sfx_root_props);
     zero_node(&g_p2_nodes[1], node_vptr, g_staple_opt_ptrs, 2, &g_p2_staple_props);
     zero_node(&g_p2_nodes[2], node_vptr, g_reset_opt_ptrs, 2, &g_p2_rst_props);
+    /* V1.73: read-only version row (no child options) */
+    zero_node(&g_p2_nodes[3], node_vptr, NULL, 0, &g_p2_ver_props);
 
     /* page 3: LUT 参数与浮窗子菜单 / SD 卡 LUT 包 / LUT 风格 / 刷新 SD 卡 LUT 包 */
     zero_node(&g_p3_nodes[0], node_vptr, g_sub_lut_page_ptrs, 2, &g_sub_lut_root_props);
@@ -803,7 +821,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_lut_pages[0], node_vptr, g_sub_lut_p1_ptrs, 4, &g_subpage_props);
 
     zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 6, &g_page1_props);
-    zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 3, &g_page2_props);
+    zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 4, &g_page2_props);
     zero_node(&g_page_nodes[2], node_vptr, g_p3_ptrs, 4, &g_page3_props);
 
     zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 3, &g_tab7_props);
@@ -1027,6 +1045,26 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_LUTVIEW_KEY_BASE + 6u: return "长按 C4";
     case STR_SYN_LUTVIEW_SIDE_BASE + 0u: return "左侧";
     case STR_SYN_LUTVIEW_SIDE_BASE + 1u: return "右侧";
+    /* V1.73: read-only version row.  The title is always visible; the guide line
+     * is what the row shows when highlighted, so it doubles as a status readout
+     * (kernel ABI + whether the Fn-touch sub-feature actually installed). */
+    case STR_SYN_VER_T: {
+        unsigned pos = append_cstr(g_ver_title, 0u, (unsigned)sizeof(g_ver_title), "插件版本 ");
+        append_cstr(g_ver_title, pos, (unsigned)sizeof(g_ver_title), A7R3A_BUILD_VERSION);
+        return g_ver_title;
+    }
+    case STR_SYN_VER_G: {
+        unsigned pos = append_cstr(g_ver_guide, 0u, (unsigned)sizeof(g_ver_guide), "内核 ABI ");
+        pos = append_uint(g_ver_guide, pos, (unsigned)sizeof(g_ver_guide),
+                          (unsigned)a7r3_lut_get_abi());
+        pos = append_cstr(g_ver_guide, pos, (unsigned)sizeof(g_ver_guide), " · Fn 触摸");
+        pos = append_cstr(g_ver_guide, pos, (unsigned)sizeof(g_ver_guide),
+                          a7r3_menu_touch_fn_hooked() ? "已装载" : "未装载");
+        pos = append_cstr(g_ver_guide, pos, (unsigned)sizeof(g_ver_guide), " · 菜单触摸");
+        append_cstr(g_ver_guide, pos, (unsigned)sizeof(g_ver_guide),
+                    a7r3_menu_touch_get_enabled() ? "开" : "关");
+        return g_ver_guide;
+    }
     case STR_SYN_BULB_T:      return "B门 14-bit RAW";
     case STR_SYN_BULB_G:
         return a7r3_bulb14_is_ready()

@@ -5,6 +5,33 @@
 
 ---
 
+## V1.73（2026-12-12，本地累计版，未推送）
+
+**新增：菜单里显示插件版本号（第 7 大类 → 第 2 页，第 4 行）**
+
+- 行标题固定显示版本号（本例 **V1.73**）；高亮时的说明行显示运行状态：
+  `内核 ABI x · Fn 触摸已装载/未装载 · 菜单触摸开/关`。
+- 只读：按下去只在日志留一条 `SDK_TAB7_EXEC=0x7f1f`，不改任何设置（style 4 扩展项走
+  `mgr_exec_hook` 的 `default: return 1`）。
+- 实现：新合成串 `STR_SYN_VER_T/G = 0x7f010172/173`（避开 LUT 行块 0x100..0x140）、
+  新 proc `PROC_ID_EXT_VERSION = 0x7f1f`（`PROC_ID_EXT_MAX` 同步）、
+  `DECL_EXEC_ITEM(g_p2_ver, …)`、`g_p2_nodes[4]` / `g_p2_ptrs[4]`、页节点子数 3→4；
+  `lookup_synthetic_utf8` 用两个静态缓冲每次重新拼串，版本号来自 `A7R3A_BUILD_VERSION`。
+
+**新增：Fn 触摸诊断日志**（每秒一次；只有"尚未 hook"或"Fn 视图存在"时才输出）
+
+| 日志 | 含义 |
+|---|---|
+| `SDK_FNTOUCH_VIEW` | Fn 视图指针（一直为 0 ⇒ 事件钩子一次都没进过） |
+| `SDK_FNTOUCH_STATE` | 对象 `+0x04` 状态（必须 `=2` 才被认作 Fn 视图） |
+| `SDK_FNTOUCH_SUB` | 对象 `+0x360` 子状态（必须 `=2/3` 才接管点选） |
+| `SDK_FNTOUCH_VALID` | 综合判定 |
+
+**产物** — `addon_lut.so` / `addon_release.so` / `addon_core.so` 全部重建（强未定义 0）；
+内核模块未改（仍 V1.71.2 / 22,836 B）。
+
+---
+
 ## V1.72（2026-12-12，本地累计版，未推送）
 
 **新增：取景页 Fn 菜单 2×6 触摸点选**

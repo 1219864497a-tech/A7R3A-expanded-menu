@@ -28,6 +28,8 @@ int  a7r3_menu_touch_fn_belt_open(void);   /* 1 = Fn belt has focus right now */
 int  a7r3_menu_touch_fn_dial_step(int dir);/* simulate rear dial on the belt (A5) */
 int  a7r3_menu_touch_fn_hooked(void);      /* 1 = the four Fn slots are ours */
 unsigned a7r3_menu_touch_fn_hits(void);    /* accepted Fn tile taps */
+/* STAT diagnostic: view pointer / state / sub-state / valid, once per call. */
+void a7r3_menu_touch_fn_report(void);
 
 /* Non-blocking state machine to dismiss Sony's settings menu back to live view
  * (120ms debounce -> S1 -> REMOTE_S1 -> up to 3x MENU -> 200ms live-view settle).

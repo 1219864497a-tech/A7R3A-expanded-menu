@@ -802,6 +802,25 @@ int a7r3_menu_touch_fn_dial_step(int dir)
 int a7r3_menu_touch_fn_hooked(void) { return g_fn_hooked; }
 unsigned a7r3_menu_touch_fn_hits(void) { return g_fn_hits; }
 
+/* One-line-per-second diagnostic for the STAT block: the pointer proves the EV
+ * hook fired; STATE (+0x04) gates fn_view_valid(); SUB (+0x360) gates
+ * fn_belt_open().  Silent once the hooks are in and no Fn view is up. */
+void a7r3_menu_touch_fn_report(void)
+{
+    const void *v = g_cur_fn_view;
+
+    if (!v && g_fn_hooked)
+        return;
+    a7r3_log_hex("SDK_FNTOUCH_VIEW=", (unsigned long)(uintptr_t)v);
+    if (!v || !a7r3_pm_readable(v, 0x398u))
+        return;
+    a7r3_log_hex("SDK_FNTOUCH_STATE=",
+                 (unsigned long)*(const int *)((const uint8_t *)v + 0x04u));
+    a7r3_log_hex("SDK_FNTOUCH_SUB=",
+                 (unsigned long)*(const int *)((const uint8_t *)v + 0x360u));
+    a7r3_log_hex("SDK_FNTOUCH_VALID=", (unsigned long)fn_view_valid(NULL));
+}
+
 static int is_bottom_right_back(int x, int y)
 {
     /* A7R3A: upstream's touch-back corner (same 640x480 panel). */
