@@ -6,6 +6,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+INC = HERE.parent / "include"          # 唯一的头文件落点（build.ps1 用 -I include）
 rows = json.loads((HERE / "offsets_r3a.json").read_text(encoding="utf-8"))
 
 ORDER = ["libObj.so", "vu2", "vu4", "vu7", "libmpr.so", "libBizFw.so", "libInfraFsys.so",
@@ -61,5 +62,6 @@ for lib, items in groups.items():
         out.append(f"#define {r['k']:<30} 0x{val:08X}u{flag}")
 
 out += ["", "#endif /* A7R3A_OFFSETS_H */", ""]
-(HERE / "a7r3a_offsets.h").write_text("\n".join(out), encoding="utf-8")
-print("wrote a7r3a_offsets.h:", len(rows), "entries")
+INC.mkdir(exist_ok=True)
+(INC / "a7r3a_offsets.h").write_text("\n".join(out), encoding="utf-8")
+print("wrote include/a7r3a_offsets.h:", len(rows), "entries")

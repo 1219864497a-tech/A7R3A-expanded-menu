@@ -6,11 +6,14 @@
 | `addon_release.so` | 保守发布版（无 LUT / 无浮窗），历史备份 |
 | `a7r3_fl4_r3a.ko` | FL4 内核模块（LUT 内核侧 + **STAPLE 段**，实机验证版） |
 | `a7r3_fl4_r3a_probe.ko` | 只读探针：核对 5 个挂钩点，不写任何内存 |
-| `zadig-2.8.exe` | **首次使用必须**：给相机绑 `libusb-win32`（见根目录 README 第 2 步）。官方来源 pbatard/libwdi v1.5.0，Akeo 签名 |
 
-校验：`SHA256SUMS.txt`（与本目录文件一一对应）。
+校验：`SHA256SUMS.txt`（与本目录的 4 个产物一一对应）。
 
-## V1.80（2026-12-13，本地累计版，未推送）
+> 驱动工具 Zadig 2.8 不重复放一份，随包位置 `host\win_driver\zadig-2.8.exe`
+> （见根目录 README 第 2 步；官方来源 pbatard/libwdi v1.5.0，Akeo 签名，
+> SHA256 `20E4CD7B…ABAE4`）。
+
+## V1.80（2026-12-13）
 
 - **新增「相册显示增强」二级菜单**（移植上游 v3.10 `pb_wave`）：第 1 页第 3 行由
   「回放对焦」改成二级菜单，内含 **相册显示焦点位置** + **相册显示波形图**。

@@ -24,10 +24,10 @@
 | `resolve_table.py` | 78 条挂钩点的解析 + 判定，产出 JSON 与矩阵 |
 | `offsets_r3a.json` | 机器可读结果（含 r3 / port / resolved / verdict / evidence） |
 | `verify_matrix.md` | 人读的核对矩阵 |
-| `gen_header.py` → `a7r3a_offsets.h` | 生成 C 头文件 |
+| `gen_header.py` → `../include/a7r3a_offsets.h` | 生成 C 头文件（唯一落点；构建用 `-I include`） |
 | `apply_rebase.py` | 把结论打到某一版源码树；`--check` 只报告，`--audit` 列出未重定基的 define |
 | `merge_port.py` | **换底座**：HEAD 源码 × A7R3A 偏移 × 旧移植的已验证值 |
-| `hook_guard.h` | 运行时护栏：坏偏移 → 跳过并记日志，而不是崩 |
+| `../include/hook_guard.h` | 运行时护栏：坏偏移 → 跳过并记日志，而不是崩（构建时随 `-I include` 引入） |
 
 ## 前置
 
