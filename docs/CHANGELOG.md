@@ -5,6 +5,42 @@
 
 ---
 
+## V1.72（2026-12-12，本地累计版，未推送）
+
+**新增：取景页 Fn 菜单 2×6 触摸点选**
+
+移植上游 v3.10 `84d19d1`（`src/modules/a7r3_menu_touch.c` +356 行），偏移全部按本机 ELF 重解：
+
+- 取景按 Fn 后，上半屏 12 格（2 行 × 6 列）可直接点选；点中即"选中并收起"；
+  点空格（`item_id = -0xe1`）不动作。
+- 与菜单触摸共用「菜单触摸控制」总开关：关掉后 Fn 触摸一起失效。
+- 设置菜单（7 大类直达 / 左右翻页 / 行项点选 / 二级弹窗 / 右下角返回）**逻辑一行未改**：
+  只在"原生设置菜单不是当前视图"时接管点击，点完立刻 `drain_taps()`，不会一次点击走两行。
+
+**偏移解析（16 条，全部 PASS/STRUCT_OK，无 CARRIED）**
+
+| 组 | 值 |
+|---|---|
+| `VU4_VIEW_FN_VPTR` | `0x00294120`（RTTI 名称 `10ViewFnMenu`，构造器 `0x18B2FC` 交叉验证） |
+| 4 个槽 | `0x294140` / `0x294144` / `0x29420C` / `0x294218`（相对重定位 + in-RX + vtable-run + `word[slot] == REAL`） |
+| 4 个 REAL | `0x1895F1` / `0x18966D` / `0x18FB61` / `0x19447B`（ACT/EV 还要求带 `TBH` 分派） |
+| 4 个匿名函数 | `CHECKER1 0x18BD13` / `UNHLT 0x18BEF5` / `OPEN_UPP 0x192091` / `UPD_ARW 0x18CCF5`（in-RX + Thumb 位 + 同 TU 内确有 BL 调用者） |
+| vu2 belt 三个 | `0x554F87` / `0x554FAD` / `0x55569D`（dynsym 精确） |
+
+`tools/resolve_table.py` 为此新增了 `vptr` 与 `code` 两类断言，并把 `vslot` 扩展为
+"槽值必须等于给定 REAL"；`gen_header.py` / `include/a7r3a_offsets.h` 增加 `vu4` 分组。
+
+**对象布局**（用原生代码而不是探针确认）——`+0x298` 起 2×6 项表、项距 8 字节、空位 `-0xe1`、
+`+0x360` 子状态、`+0x14C` 当前格、`+0x1C4` belt id、`+0x1F1/1F2/1F3` 标志、`+0x130` 管理器、
+`+0x148` belt：原生 select 体 `0x1942C6` 用的是同一组偏移，与 R3 同构。
+
+**产物** — `addon_lut.so` **652,348 B**、`addon_release.so` **505,592 B**（两者都含 Fn 触摸）、
+`addon_core.so` 509,860 B（回归构建，不随包）；`a7r3_fl4_r3a.ko` 本轮未改（仍 22,836 B）。
+
+**新增日志** — `SDK_FNTOUCH_HOOK` / `_NO_VU4` / `_MISMATCH` / `_TAP` / `_RES` / `_HOOKED` / `_HITS` / `_REMOVED`。
+
+---
+
 ## V1.71.2（2026-12-12，本地累计版，未推送）
 
 **修复：强度 >100% 把绝对 look"推出去"了**

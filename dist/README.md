@@ -1,4 +1,4 @@
-# dist — A7R3A 拓展菜单 V1.71.2
+# dist — A7R3A 拓展菜单 V1.72
 
 | 文件 | 用途 |
 |---|---|
@@ -9,6 +9,21 @@
 | `zadig-2.8.exe` | **首次使用必须**：给相机绑 `libusb-win32`（见根目录 README 第 2 步）。官方来源 pbatard/libwdi v1.5.0，Akeo 签名 |
 
 校验：`SHA256SUMS.txt`（与本目录文件一一对应）。
+
+## V1.72（2026-12-12，本地累计版，未推送）
+
+- **取景页 Fn 菜单 2×6 触摸点选**（移植上游 v3.10 `84d19d1`，偏移全部按本机 ELF 重解）：
+  取景按 Fn 后，上半屏 12 格用「菜单触摸控制」直接点选；点空格（`-0xe1`）不动作；
+  关掉「菜单触摸控制」Fn 触摸一起失效。设置菜单（7 大类/翻页/弹窗/右下角返回）逻辑一行未改。
+- 新增偏移 16 条（`tools/offsets_r3a.json` + `include/a7r3a_offsets.h` 的 `vu4` 段），
+  解析器新增 `vptr` / `code` 两类断言，最终 **16/16 PASS·STRUCT_OK，无 CARRIED**：
+  - `VU4_VIEW_FN_VPTR` = `0x00294120`（RTTI 名称 `10ViewFnMenu` + 构造器 `0x18B2FC` 交叉验证）
+  - 4 个 vtable 槽 + 4 个槽内真实地址（`word[slot] == REAL` 断言）
+  - 4 个匿名函数（`CHECKER1`/`UNHLT`/`OPEN_UPP`/`UPD_ARW`）：in-RX + Thumb 位 + 同 TU 内确有 BL 调用者
+- 新增日志：`SDK_FNTOUCH_HOOK` / `SDK_FNTOUCH_NO_VU4` / `SDK_FNTOUCH_MISMATCH` /
+  `SDK_FNTOUCH_TAP` / `SDK_FNTOUCH_RES` / `SDK_FNTOUCH_HOOKED` / `SDK_FNTOUCH_HITS`。
+- 产物（实测）：`addon_lut.so` **652,348 B**、`addon_release.so` **505,592 B**
+  （两者都含 Fn 触摸）、`a7r3_fl4_r3a.ko` **22,836 B**（本轮未改）。
 
 ## V1.71.2（2026-12-12，本地累计版，未推送）
 

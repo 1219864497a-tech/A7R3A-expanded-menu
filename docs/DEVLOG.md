@@ -4,6 +4,98 @@
 
 ---
 
+## 2026-12-12 · 取景页 Fn 菜单 2×6 触摸点选（V1.72，本地累计版，未推送）
+
+### 来源
+
+上游 v3.10 的 `84d19d1`（`src/modules/a7r3_menu_touch.c` +356 行 / `.h` +4 行）。
+同一 commit 还改了 `a7r3_gesture.c`（上半屏滑动模拟后拨轮）——属 A5，**本轮不做**。
+克隆到 `C:\dsh workspace\kevin-upstream`（`main` = `64ef59a`，`2deb2b4` 含该 commit）。
+
+### 集成策略：追加块
+
+`local/modules/a7r3_menu_touch.c`（本仓是上游老版本的分叉，1225 行）与上游新版差 600 行左右，
+其中大量是 A7R3A 专有逻辑（categorized 二级弹窗、`handle_custom_cat_step`、`popup_scroll`、
+`VU2_POPUP_ROWS` 修正、右下角返回）。整体替换会把这些全推掉（前两次返工就是这么来的），
+所以：
+
+- 顶部加 16 条 `#define` + 5 个函数指针 typedef + `FN_CMD_*` + 一整套 `g_fn_*` 状态；
+- 在 `wait_int_eq()` 之后插入一个独立块：`clear_fn_refs` / `fn_sync_upper_label` /
+  `hook_fn_d1,d0,ev,action` / `fn_view_valid` / `try_hook_fn` / `handle_fn_tap` /
+  `a7r3_menu_touch_fn_belt_open` / `_fn_dial_step` / `_fn_hooked` / `_fn_hits`；
+- `install()` 末尾调用 `try_hook_fn()`（**失败不影响既有菜单触摸**，Fn 只是子功能）；
+- `remove()` 先解 4 个 Fn 槽；
+- `tick()` 每 250 ms 探一次，并在**点击循环最前面**加互斥分支：
+  `!setting_view_valid(&vp) && fn_belt_open()` → 走 `handle_fn_tap` → `drain_taps()` → `continue`。
+
+### 偏移解析（16 条，`tools/resolve_table.py`）
+
+解析器新增两类断言，避免"用 delta 推算"：
+
+- `vptr`：对象 vptr → `[vptr-8] offset_to_top`、`[vptr-4] typeinfo*`、`[ti+4] 名称串`，
+  要求 `offset_to_top == 0` 且名称等于期望类名；
+- `code`：in-RX + Thumb 位 + （可选）槽值等于该地址 + （可选）角色特征（TBH 分派、
+  指定区间内确有调用者）+ （可选）同 TU 内确有 BL/B.W 调用者；
+- `vslot` 扩展 `real=`：槽值必须等于给定的 REAL，把 `*_REAL` 从"断言"变成"派生"。
+
+定位链（全部落在本机 `rootfs_n15/lib` 上）：
+
+1. 字符串表里有 typeinfo 名 `10ViewFnMenu` ⇒ 反查 typeinfo `0x2942A0` ⇒ 持有它的 vtable 组 `0x294118`；
+2. `ViewFnMenu` 构造器 `0x18B2FC`（由工厂 `ViewFnMenuToInstance 0x18B8CD` 调 `operator new(0x398)` 后进入）
+   把 `_ZTV+8 = 0x294120` 写进 `obj[0]`、把 `_ZTV+0x180 = 0x294298` 写进 `obj+0x28`
+   ⇒ 对象 vptr = `0x294120`，且 `0x189680` 的 `sub r0,#0x28` 调整 thunk 与副 vptr 吻合；
+3. 槽：`vptr+0x20/0x24` 是析构对（`0x1895F1` / `0x18966D`）、`+0xec` 事件（`0x18FB61`）、
+   `+0xf8` action（`0x19447B`）——与 R3 的相对位置逐条相同，且每个目标都用代码特征复核：
+   - `0x1895F0`：完整对象析构（重写 vptr 对、销毁 `+0x27C/+0x26C/+0x25C/+0x1C8`、调基类 dtor）；
+   - `0x18966C`：调 D1 后 `operator delete`；
+   - `0x18FB60`：`(self, ev, arg)`，`getEventId(ev)` + `switch(getState(self))` 的 TBH 分派；
+   - `0x19447A`：`TBH [pc,r1]` 按 `action_id` 0..0x21 分派 34 个分支，id 0 汇入 `0x1942C6`；
+4. 4 个匿名函数用"同 TU 内确有调用者"定案（R3 相对位置只做交叉检查）：
+   `CHECKER1 0x18BD13`（调用者 `0x18FAEE`）、`UNHLT 0x18BEF5`（`0x193DDC` 等 4 处）、
+   `OPEN_UPP 0x192091`（`0x193766`）、`UPD_ARW 0x18CCF5`（`0x18F3F8` 等 13 处）。
+
+最终 `verify_matrix.md`：**16/16 PASS 或 STRUCT_OK，无 CARRIED / SUSPECT**。
+
+### 对象布局（用原生代码确认，不靠探针猜）
+
+原生 select 体 `0x1942C6` 直接可见：
+`ldr.w r3,[r4,#0x14C]` → `add.w r2,r4,r3,lsl #3` → `ldr.w r2,[r2,#0x298]` → `cmn.w r2,#0xe1`。
+⇒ 2×6 项表基址 `+0x298`、项距 **8 字节**、空位 **`-0xe1`**，与上游 `handle_fn_tap` 完全一致；
+同一函数还读 `+0x360`（子状态）、`+0x1C4`（belt id）、`+0x1F1/1F2/1F3`（标志）、
+`+0x1FC`（item_id）、`+0x130`（管理器）、`+0x148`（belt）⇒ 与 R3 对象布局同构。
+
+### 构建
+
+| 配置 | 大小 | 强未定义 |
+|---|---|---|
+| `-Out build\addon_lut.so` | **652,348 B** | 0 |
+| `-Release` → `addon_release.so` | **505,592 B** | 0 |
+| `-Core` → `addon_core.so` | 509,860 B | 0 |
+
+`.so` 里已确认 8 条 `SDK_FNTOUCH_*` 字符串与 `hook_fn_action` 等符号。
+内核模块本轮未改（`.ko` 仍 V1.71.2 / 22,836 B）。
+
+> `-Release` 与 `-Core` 也编译 `a7r3_menu_touch.c`，所以 Fn 代码在这两个产物里同样存在，
+> 不存在"需要补弱桩才能链接"的问题（实测两个配置都是 0 强未定义）。
+
+### 上机验收（施工单 §3.7）
+
+1. 取景按 Fn → 上半屏出现 2×6 栏；点某格 → 该格被选中并收起；点空格不动作；
+2. 关掉「菜单触摸控制」→ Fn 触摸一起失效；
+3. **回归必查**：7 大类直达、左右滑动翻页、行项点选、二级菜单弹窗、右下角返回照旧；
+4. `STAT` 里 `SDK_FNTOUCH_HITS` 增长（`SDK_FNTOUCH_TAP` / `_RES` 也可看）；不崩、不误触、不跳行
+   （崩溃有 `SDK_FAULT_MARK`，Fn 块的 mark 是 `0x51..0x55`）；
+5. 拔电池重注入后仍正常。
+
+### 已知风险
+
+- `VU4_FN_UNHLT_REAL` 的语义证据弱于其余三条（代码形态是"按当前格复位显示"）。
+  若上机看到"点新格后旧格仍高亮"，优先复查该键；解析器已用 `code` 断言 + 调用者证据把关。
+- 命中框沿用上游 `viewFnMenu.uxc` 的 640×480 标定（y `304..428`、列宽 107）。
+  若 R3A 的 Fn 栏位置不同，第一张实机截图即可判定，按截图微调常量（不动逻辑）。
+
+---
+
 ## 2026-12-12 · LUT 强度 200% 端到端修复（V1.71.1，本地累计版，未推送）
 
 ### 现象

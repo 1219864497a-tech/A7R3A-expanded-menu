@@ -8,10 +8,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 rows = json.loads((HERE / "offsets_r3a.json").read_text(encoding="utf-8"))
 
-ORDER = ["libObj.so", "vu2", "vu7", "libmpr.so", "libBizFw.so", "libInfraFsys.so"]
+ORDER = ["libObj.so", "vu2", "vu4", "vu7", "libmpr.so", "libBizFw.so", "libInfraFsys.so"]
 LIBDOC = {
     "libObj.so": "libObj.so        -> /lib/libObj.so        (n15)",
     "vu2": "viewUnified2.so  -> /lib/viewUnified2.so  (n15)",
+    "vu4": "viewUnified4.so  -> /lib/viewUnified4.so  (n15)",
     "vu7": "viewUnified7.so  -> /lib/viewUnified7.so  (n15)",
     "libmpr.so": "libmpr.so        -> /lib/libmpr.so        (n15)",
     "libBizFw.so": "libBizFw.so      -> /lib/libBizFw.so      (n15)",

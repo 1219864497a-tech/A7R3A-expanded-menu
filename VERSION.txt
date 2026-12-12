@@ -1,10 +1,37 @@
 A7R3A 拓展菜单
-版本：V1.71.2（本地累计版，未推送远端）
+版本：V1.72（本地累计版，未推送远端）
 项目名：A7R3A-拓展菜单（A7R3A Expanded Menu）
 性质：纯 RAM 注入 · 低风险 · 未固化（不写 Flash，拔电池即完全恢复）
 适用：ILCE-7RM3A（A7R3A），fw 1.00 / build 37161_01.2021032401
-日期：2026-12-12（V1.71.2）
+日期：2026-12-12（V1.72）
 作者：A7R3A port（基于 Kevin2651486613/a7r3-ram-extension-menu，MIT/GPL-3.0）
+
+V1.72 补丁（2026-12-12）——取景页 Fn 菜单 2×6 触摸点选
+  一、功能
+  - 取景按 Fn 后，上半屏 12 格（2 行 × 6 列）可直接点选；点中即选中并收起；
+    点空格（item_id = -0xe1）不动作
+  - 受「菜单触摸控制」总开关约束：关掉后 Fn 触摸一起失效
+  - 设置菜单（7 大类直达 / 左右翻页 / 行项点选 / 二级弹窗 / 右下角返回）逻辑一行未改，
+    点选只在"原生设置菜单不是当前视图"时接管
+  二、来源与偏移
+  - 移植上游 v3.10 commit 84d19d1（src/modules/a7r3_menu_touch.c +356 行）
+  - 16 条偏移全部按本机 rootfs_n15/lib 重解（tools/resolve_table.py）：
+    RTTI（typeinfo 名称 10ViewFnMenu）-> vtable 组 0x294118 -> 对象 vptr 0x294120
+    -> 4 个槽（word[slot] == REAL 断言）-> 4 个匿名函数（in-RX + Thumb + 同 TU 内有 BL 调用者）
+  - 验收：16/16 PASS 或 STRUCT_OK，无 CARRIED / SUSPECT
+  三、对象布局
+  - +0x298 起 2×6 项表（项距 8 字节）、空位 -0xe1、+0x360 子状态、+0x14C 当前格、
+    +0x1C4 belt id、+0x1F1/1F2/1F3 标志、+0x130 管理器、+0x148 belt：
+    原生 select 体 0x1942C6 用的是同一组偏移，与 R3 同构
+  四、产物（实测）
+  - addon_lut.so 652,348 B（强未定义 0）
+  - addon_release.so 505,592 B（强未定义 0，同样含 Fn 触摸）
+  - a7r3_fl4_r3a.ko 22,836 B / probe 20,912 B（本轮未改，仍 V1.71.2）
+  - addon_core.so 509,860 B（-Core 回归构建，强未定义 0，不随包发布）
+  五、新增日志
+  - SDK_FNTOUCH_HOOK / SDK_FNTOUCH_NO_VU4 / SDK_FNTOUCH_MISMATCH
+  - SDK_FNTOUCH_TAP / SDK_FNTOUCH_RES / SDK_FNTOUCH_HOOKED / SDK_FNTOUCH_HITS / SDK_FNTOUCH_REMOVED
+  本轮仍只做本地提交，未推送远端。
 
 V1.71.2 补丁（2026-12-12）——强度 >100% 按 look 类型处理
   一、背景

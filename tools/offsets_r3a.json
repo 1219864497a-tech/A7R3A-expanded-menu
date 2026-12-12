@@ -1101,5 +1101,216 @@
     "resolved": 5523420,
     "verdict": "STRUCT_OK",
     "evidence": "stores w/h to +0x1c8/+0x1cc then clamps; sits in PAS_Grid TU next to cast 0x544739"
+  },
+  {
+    "k": "VU4_VIEW_FN_VPTR",
+    "lib": "vu4",
+    "kind": "vptr",
+    "port": 2703648,
+    "type": "ViewFnMenu",
+    "r3": 2703352,
+    "note": "object vptr; ViewFnMenu ctor 0x18B2FC stores _ZTV+8 here and _ZTV+0x180 at obj+0x28",
+    "resolved": 2703648,
+    "verdict": "STRUCT_OK",
+    "evidence": "vptr=0x00294120; offset_to_top=0; typeinfo=0x002942a0; name='10ViewFnMenu' (want '10ViewFnMenu')"
+  },
+  {
+    "k": "VU4_VIEW_FN_D1_SLOT",
+    "lib": "vu4",
+    "kind": "vslot",
+    "port": 2703680,
+    "real": 1611249,
+    "r3": 2703384,
+    "note": "vptr+0x20; holds the complete-object destructor",
+    "resolved": 2703680,
+    "verdict": "STRUCT_OK",
+    "evidence": "slot=0x00294140 -> 0x001895f1; relative-reloc=True; in-rx=True; vtable-run=4; word==real 0x001895f1: True"
+  },
+  {
+    "k": "VU4_VIEW_FN_D0_SLOT",
+    "lib": "vu4",
+    "kind": "vslot",
+    "port": 2703684,
+    "real": 1611373,
+    "r3": 2703388,
+    "note": "vptr+0x24; holds the deleting destructor",
+    "resolved": 2703684,
+    "verdict": "STRUCT_OK",
+    "evidence": "slot=0x00294144 -> 0x0018966d; relative-reloc=True; in-rx=True; vtable-run=4; word==real 0x0018966d: True"
+  },
+  {
+    "k": "VU4_VIEW_FN_EV_SLOT",
+    "lib": "vu4",
+    "kind": "vslot",
+    "port": 2703884,
+    "real": 1637217,
+    "r3": 2703588,
+    "note": "vptr+0xec; holds event(self, ev, arg)",
+    "resolved": 2703884,
+    "verdict": "STRUCT_OK",
+    "evidence": "slot=0x0029420c -> 0x0018fb61; relative-reloc=True; in-rx=True; vtable-run=14; word==real 0x0018fb61: True"
+  },
+  {
+    "k": "VU4_VIEW_FN_ACT_SLOT",
+    "lib": "vu4",
+    "kind": "vslot",
+    "port": 2703896,
+    "real": 1655931,
+    "r3": 2703600,
+    "note": "vptr+0xf8; holds action(self, action_id, arg)",
+    "resolved": 2703896,
+    "verdict": "STRUCT_OK",
+    "evidence": "slot=0x00294218 -> 0x0019447b; relative-reloc=True; in-rx=True; vtable-run=14; word==real 0x0019447b: True"
+  },
+  {
+    "k": "VU4_VIEW_FN_D1_REAL",
+    "lib": "vu4",
+    "kind": "code",
+    "port": 1611249,
+    "slot": 2703680,
+    "called_from": [
+      1611372,
+      1611392
+    ],
+    "r3": 1611013,
+    "note": "complete-object dtor: restores vptr pair, destroys +0x27C/+0x26C/+0x25C/+0x1C8, calls base dtor",
+    "resolved": 1611249,
+    "verdict": "STRUCT_OK",
+    "evidence": "code=0x001895f0; thumb=True; hw=0xb5f8; slot 0x00294140 holds 0x001895f1; caller in [0x18966c,0x189680)=True; TU callers=none"
+  },
+  {
+    "k": "VU4_VIEW_FN_D0_REAL",
+    "lib": "vu4",
+    "kind": "code",
+    "port": 1611373,
+    "slot": 2703684,
+    "r3": 1611137,
+    "note": "deleting dtor: calls D1 then operator delete; 0x189680 is the sub r0,#0x28 adjustor thunk",
+    "resolved": 1611373,
+    "verdict": "STRUCT_OK",
+    "evidence": "code=0x0018966c; thumb=True; hw=0xb598; slot 0x00294144 holds 0x0018966d; TU callers=none"
+  },
+  {
+    "k": "VU4_VIEW_FN_EV_REAL",
+    "lib": "vu4",
+    "kind": "code",
+    "port": 1637217,
+    "slot": 2703884,
+    "tbh": 1,
+    "r3": 1636981,
+    "note": "event handler: getEventId(ev) + switch(getState(self)) via TBH",
+    "resolved": 1637217,
+    "verdict": "STRUCT_OK",
+    "evidence": "code=0x0018fb60; thumb=True; hw=0xe92d; slot 0x0029420c holds 0x0018fb61; tbh-dispatch=True; TU callers=none"
+  },
+  {
+    "k": "VU4_VIEW_FN_ACT_REAL",
+    "lib": "vu4",
+    "kind": "code",
+    "port": 1655931,
+    "slot": 2703896,
+    "tbh": 1,
+    "r3": 1655599,
+    "note": "action handler: TBH on action_id 0..0x21; id 0 -> 0x1942C6 (select/settle body)",
+    "resolved": 1655931,
+    "verdict": "STRUCT_OK",
+    "evidence": "code=0x0019447a; thumb=True; hw=0xb580; slot 0x00294218 holds 0x0019447b; tbh-dispatch=True; TU callers=none"
+  },
+  {
+    "k": "VU4_FN_CHECKER1_REAL",
+    "lib": "vu4",
+    "kind": "code",
+    "port": 1621267,
+    "needs_caller": 1,
+    "tu": [
+      1609728,
+      1656320
+    ],
+    "r3": 1621031,
+    "note": "anonymous checker: queries mgr vt[0x20] with the current tile's item_id",
+    "resolved": 1621267,
+    "verdict": "STRUCT_OK",
+    "evidence": "code=0x0018bd12; thumb=True; hw=0xb590; TU callers=0x18faee"
+  },
+  {
+    "k": "VU4_FN_UNHLT_REAL",
+    "lib": "vu4",
+    "kind": "code",
+    "port": 1621749,
+    "needs_caller": 1,
+    "tu": [
+      1609728,
+      1656320
+    ],
+    "r3": 1621513,
+    "note": "anonymous: resets the current tile's label/state (lookup table -> setString -> widget off)",
+    "resolved": 1621749,
+    "verdict": "STRUCT_OK",
+    "evidence": "code=0x0018bef4; thumb=True; hw=0xf8d0; TU callers=0x193ddc 0x193f90 0x19415a 0x19430c"
+  },
+  {
+    "k": "VU4_FN_OPEN_UPP_REAL",
+    "lib": "vu4",
+    "kind": "code",
+    "port": 1646737,
+    "needs_caller": 1,
+    "tu": [
+      1609728,
+      1656320
+    ],
+    "r3": 1646501,
+    "note": "anonymous: mgr vt[0x24] node lookup for the current item_id, then belt/label work",
+    "resolved": 1646737,
+    "verdict": "STRUCT_OK",
+    "evidence": "code=0x00192090; thumb=True; hw=0xb590; TU callers=0x193766"
+  },
+  {
+    "k": "VU4_FN_UPD_ARW_REAL",
+    "lib": "vu4",
+    "kind": "code",
+    "port": 1625333,
+    "needs_caller": 1,
+    "tu": [
+      1609728,
+      1656320
+    ],
+    "r3": 1625097,
+    "note": "anonymous: rebuilds the four arrow widget slots at +0x248..+0x254",
+    "resolved": 1625333,
+    "verdict": "STRUCT_OK",
+    "evidence": "code=0x0018ccf4; thumb=True; hw=0xe92d; TU callers=0x18f3f8 0x18f51a 0x192050 0x1923aa 0x193750"
+  },
+  {
+    "k": "VU2_BELTFN_GET_ID_REAL",
+    "lib": "vu2",
+    "kind": "func",
+    "sym": "_ZN20PAS_MenuSelectBeltFn20getCurrentItemMenuIDEN24PAS_MenuSelectBeltBaseFn6BeltIDE",
+    "r3": 5590611,
+    "port": 5590919,
+    "resolved": 5590919,
+    "verdict": "PASS",
+    "evidence": "dynsym _ZN20PAS_MenuSelectBeltFn20getCurrentItemMenuIDEN24PAS_MenuSelectBeltBaseFn6BeltIDE (thumb bit set)"
+  },
+  {
+    "k": "VU2_BELTFN_GET_ID1_REAL",
+    "lib": "vu2",
+    "kind": "func",
+    "sym": "_ZN20PAS_MenuSelectBeltFn21getCurrentItemMenuID1EN24PAS_MenuSelectBeltBaseFn6BeltIDE",
+    "r3": 5590649,
+    "port": 5590957,
+    "resolved": 5590957,
+    "verdict": "PASS",
+    "evidence": "dynsym _ZN20PAS_MenuSelectBeltFn21getCurrentItemMenuID1EN24PAS_MenuSelectBeltBaseFn6BeltIDE (thumb bit set)"
+  },
+  {
+    "k": "VU2_BELTFN_STOP_AN_REAL",
+    "lib": "vu2",
+    "kind": "func",
+    "sym": "_ZN20PAS_MenuSelectBeltFn13stopAnimationEv",
+    "r3": 5592433,
+    "port": 5592733,
+    "resolved": 5592733,
+    "verdict": "PASS",
+    "evidence": "dynsym _ZN20PAS_MenuSelectBeltFn13stopAnimationEv (thumb bit set)"
   }
 ]

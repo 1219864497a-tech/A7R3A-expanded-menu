@@ -100,3 +100,19 @@
 | LIBOBJ_PLT0_OFF | libObj.so | const | `0x000FC3DC` | `0x000FC3DC` | `0x000FC450` | **STRUCT_OK** | libObj .plt[0]; every unresolved JUMP_SLOT holds this value |
 | VU2_PLT0_OFF | vu2 | const | `0x00152C38` | `0x00152C38` | `0x00152C84` | **STRUCT_OK** | vu2 .plt[0]; same value as VU2_POPUP_OPEN_PLT0 |
 | VU2_PAS_GRID_SET_SIZE | vu2 | const | `0x00544C85` | `0x00544C85` | `0x005447DC` | **STRUCT_OK** | stores w/h to +0x1c8/+0x1cc then clamps; sits in PAS_Grid TU next to cast 0x544739 |
+| VU4_VIEW_FN_VPTR | vu4 | vptr | `0x00293FF8` | `0x00294120` | `0x00294120` | **STRUCT_OK** | vptr=0x00294120; offset_to_top=0; typeinfo=0x002942a0; name='10ViewFnMenu' (want '10ViewFnMenu') |
+| VU4_VIEW_FN_D1_SLOT | vu4 | vslot | `0x00294018` | `0x00294140` | `0x00294140` | **STRUCT_OK** | slot=0x00294140 -> 0x001895f1; relative-reloc=True; in-rx=True; vtable-run=4; word==real 0x001895f1: True |
+| VU4_VIEW_FN_D0_SLOT | vu4 | vslot | `0x0029401C` | `0x00294144` | `0x00294144` | **STRUCT_OK** | slot=0x00294144 -> 0x0018966d; relative-reloc=True; in-rx=True; vtable-run=4; word==real 0x0018966d: True |
+| VU4_VIEW_FN_EV_SLOT | vu4 | vslot | `0x002940E4` | `0x0029420C` | `0x0029420C` | **STRUCT_OK** | slot=0x0029420c -> 0x0018fb61; relative-reloc=True; in-rx=True; vtable-run=14; word==real 0x0018fb61: True |
+| VU4_VIEW_FN_ACT_SLOT | vu4 | vslot | `0x002940F0` | `0x00294218` | `0x00294218` | **STRUCT_OK** | slot=0x00294218 -> 0x0019447b; relative-reloc=True; in-rx=True; vtable-run=14; word==real 0x0019447b: True |
+| VU4_VIEW_FN_D1_REAL | vu4 | code | `0x00189505` | `0x001895F1` | `0x001895F1` | **STRUCT_OK** | code=0x001895f0; thumb=True; hw=0xb5f8; slot 0x00294140 holds 0x001895f1; caller in [0x18966c,0x189680)=True; TU callers=none |
+| VU4_VIEW_FN_D0_REAL | vu4 | code | `0x00189581` | `0x0018966D` | `0x0018966D` | **STRUCT_OK** | code=0x0018966c; thumb=True; hw=0xb598; slot 0x00294144 holds 0x0018966d; TU callers=none |
+| VU4_VIEW_FN_EV_REAL | vu4 | code | `0x0018FA75` | `0x0018FB61` | `0x0018FB61` | **STRUCT_OK** | code=0x0018fb60; thumb=True; hw=0xe92d; slot 0x0029420c holds 0x0018fb61; tbh-dispatch=True; TU callers=none |
+| VU4_VIEW_FN_ACT_REAL | vu4 | code | `0x0019432F` | `0x0019447B` | `0x0019447B` | **STRUCT_OK** | code=0x0019447a; thumb=True; hw=0xb580; slot 0x00294218 holds 0x0019447b; tbh-dispatch=True; TU callers=none |
+| VU4_FN_CHECKER1_REAL | vu4 | code | `0x0018BC27` | `0x0018BD13` | `0x0018BD13` | **STRUCT_OK** | code=0x0018bd12; thumb=True; hw=0xb590; TU callers=0x18faee |
+| VU4_FN_UNHLT_REAL | vu4 | code | `0x0018BE09` | `0x0018BEF5` | `0x0018BEF5` | **STRUCT_OK** | code=0x0018bef4; thumb=True; hw=0xf8d0; TU callers=0x193ddc 0x193f90 0x19415a 0x19430c |
+| VU4_FN_OPEN_UPP_REAL | vu4 | code | `0x00191FA5` | `0x00192091` | `0x00192091` | **STRUCT_OK** | code=0x00192090; thumb=True; hw=0xb590; TU callers=0x193766 |
+| VU4_FN_UPD_ARW_REAL | vu4 | code | `0x0018CC09` | `0x0018CCF5` | `0x0018CCF5` | **STRUCT_OK** | code=0x0018ccf4; thumb=True; hw=0xe92d; TU callers=0x18f3f8 0x18f51a 0x192050 0x1923aa 0x193750 |
+| VU2_BELTFN_GET_ID_REAL | vu2 | func | `0x00554E53` | `0x00554F87` | `0x00554F87` | **PASS** | dynsym _ZN20PAS_MenuSelectBeltFn20getCurrentItemMenuIDEN24PAS_MenuSelectBeltBaseFn6BeltIDE (thumb bit set) |
+| VU2_BELTFN_GET_ID1_REAL | vu2 | func | `0x00554E79` | `0x00554FAD` | `0x00554FAD` | **PASS** | dynsym _ZN20PAS_MenuSelectBeltFn21getCurrentItemMenuID1EN24PAS_MenuSelectBeltBaseFn6BeltIDE (thumb bit set) |
+| VU2_BELTFN_STOP_AN_REAL | vu2 | func | `0x00555571` | `0x0055569D` | `0x0055569D` | **PASS** | dynsym _ZN20PAS_MenuSelectBeltFn13stopAnimationEv (thumb bit set) |

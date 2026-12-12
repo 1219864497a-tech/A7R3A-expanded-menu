@@ -92,6 +92,25 @@
 #define VU2_GOT_GRID_SCROLL_IIB        0x008CC414u
 #define VU2_PLT0_OFF                   0x00152C84u
 #define VU2_PAS_GRID_SET_SIZE          0x005447DCu
+#define VU2_BELTFN_GET_ID_REAL         0x00554F87u
+#define VU2_BELTFN_GET_ID1_REAL        0x00554FADu
+#define VU2_BELTFN_STOP_AN_REAL        0x0055569Du
+
+/* ===== viewUnified4.so  -> /lib/viewUnified4.so  (n15) ===== */
+
+#define VU4_VIEW_FN_VPTR               0x00294120u
+#define VU4_VIEW_FN_D1_SLOT            0x00294140u
+#define VU4_VIEW_FN_D0_SLOT            0x00294144u
+#define VU4_VIEW_FN_EV_SLOT            0x0029420Cu
+#define VU4_VIEW_FN_ACT_SLOT           0x00294218u
+#define VU4_VIEW_FN_D1_REAL            0x001895F1u
+#define VU4_VIEW_FN_D0_REAL            0x0018966Du
+#define VU4_VIEW_FN_EV_REAL            0x0018FB61u
+#define VU4_VIEW_FN_ACT_REAL           0x0019447Bu
+#define VU4_FN_CHECKER1_REAL           0x0018BD13u
+#define VU4_FN_UNHLT_REAL              0x0018BEF5u
+#define VU4_FN_OPEN_UPP_REAL           0x00192091u
+#define VU4_FN_UPD_ARW_REAL            0x0018CCF5u
 
 /* ===== libmpr.so        -> /lib/libmpr.so        (n15) ===== */
 

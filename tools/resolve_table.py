@@ -30,6 +30,7 @@ LIB_DIR = Path(os.environ.get("A7R3A_LIB_DIR")
 LIBS = {
     "libObj.so": "libObj.so",
     "vu2": "viewUnified2.so",
+    "vu4": "viewUnified4.so",
     "vu7": "viewUnified7.so",
     "libmpr.so": "libmpr.so",
     "libBizFw.so": "libBizFw.so",
@@ -79,6 +80,78 @@ def vtable_slot(tag: str, base: int, index: int):
     rec = L.rel_by_addr.get(addr)
     kind = "rel-reloc" if (rec and rec[1] == "") else ("named" if rec else "plain")
     return addr, word, kind
+
+
+# ------------------------------------------------------------- V1.72 helpers
+def cstr(tag: str, addr: int, limit: int = 64):
+    """NUL-terminated ASCII string at `addr` (None when unreadable)."""
+    if not addr:
+        return None
+    b = lib(tag).read_vaddr(addr, limit)
+    if not b:
+        return None
+    end = b.find(b"\0")
+    if end < 0:
+        end = len(b)
+    return b[:end].decode("latin-1")
+
+
+def typeinfo_name(tag: str, vptr: int):
+    """Typeinfo name reached through ``vptr``'s vtable header.
+
+    ARM/Itanium layout: [vptr-8] offset_to_top, [vptr-4] typeinfo*, [ti+4]
+    name pointer -> length-prefixed type name ("10ViewFnMenu" for ViewFnMenu).
+    """
+    L = lib(tag)
+    top = L.word(vptr - 8)
+    ti = L.word(vptr - 4)
+    name_ptr = L.word(ti + 4) if ti else 0
+    return top, ti, cstr(tag, name_ptr)
+
+
+_BL_CACHE: dict[str, dict[int, list[int]]] = {}
+
+
+def bl_targets(tag: str):
+    """Every Thumb-2 BL / B.W / BLX target in the first PT_LOAD segment.
+
+    Byte-pattern scan on 2-byte boundaries (no linear disassembly), so data
+    islands inside .text cannot desync it.  Returns {target: [caller, ...]}.
+    """
+    if tag in _BL_CACHE:
+        return _BL_CACHE[tag]
+    L = lib(tag)
+    poff, pvaddr, filesz, _mem = L.segs[0]
+    buf = L.blob[poff:poff + filesz]
+    out: dict[int, list[int]] = {}
+    for i in range(0, len(buf) - 4, 2):
+        h1 = buf[i] | (buf[i + 1] << 8)
+        if (h1 & 0xF800) != 0xF000:
+            continue
+        h2 = buf[i + 2] | (buf[i + 3] << 8)
+        if (h2 & 0xD000) not in (0xD000, 0x9000, 0xC000):
+            continue
+        s = (h1 >> 10) & 1
+        imm10, imm11 = h1 & 0x3FF, h2 & 0x7FF
+        j1, j2 = (h2 >> 13) & 1, (h2 >> 11) & 1
+        i1 = 1 ^ (j1 ^ s)
+        i2 = 1 ^ (j2 ^ s)
+        imm = (s << 24) | (i1 << 23) | (i2 << 22) | (imm10 << 12) | (imm11 << 1)
+        if s:
+            imm -= (1 << 25)
+        va = pvaddr + i
+        out.setdefault((va + 4 + imm) & 0xFFFFFFFF, []).append(va)
+    _BL_CACHE[tag] = out
+    return out
+
+
+def in_rx(tag: str, addr: int) -> bool:
+    L = lib(tag)
+    for _poff, pvaddr, filesz, _memsz in L.segs:
+        if pvaddr <= addr < pvaddr + filesz:
+            return True
+    return False
+
 
 
 # ---------------------------------------------------------------- spec
@@ -295,6 +368,58 @@ SPEC = [
     dict(k="VU2_PAS_GRID_SET_SIZE", lib="vu2", kind="const", value=0x005447DC,
          r3=0x00544C85, port=0x00544C85,
          note="stores w/h to +0x1c8/+0x1cc then clamps; sits in PAS_Grid TU next to cast 0x544739"),
+
+    # ---- V1.72: Fn menu 2x6 touch (viewUnified4.so, class ViewFnMenu) --------
+    # R3 v3.10's ViewFnMenu vtable lived at base 0x293FF8; on A7R3A the RTTI
+    # header is at 0x294118 and the object vptr (= _ZTV + 8) is 0x294120.
+    dict(k="VU4_VIEW_FN_VPTR", lib="vu4", kind="vptr", port=0x00294120,
+         type="ViewFnMenu", r3=0x00293FF8,
+         note="object vptr; ViewFnMenu ctor 0x18B2FC stores _ZTV+8 here and _ZTV+0x180 at obj+0x28"),
+    dict(k="VU4_VIEW_FN_D1_SLOT", lib="vu4", kind="vslot", port=0x00294140,
+         real=0x001895F1, r3=0x00294018,
+         note="vptr+0x20; holds the complete-object destructor"),
+    dict(k="VU4_VIEW_FN_D0_SLOT", lib="vu4", kind="vslot", port=0x00294144,
+         real=0x0018966D, r3=0x0029401C,
+         note="vptr+0x24; holds the deleting destructor"),
+    dict(k="VU4_VIEW_FN_EV_SLOT", lib="vu4", kind="vslot", port=0x0029420C,
+         real=0x0018FB61, r3=0x002940E4,
+         note="vptr+0xec; holds event(self, ev, arg)"),
+    dict(k="VU4_VIEW_FN_ACT_SLOT", lib="vu4", kind="vslot", port=0x00294218,
+         real=0x0019447B, r3=0x002940F0,
+         note="vptr+0xf8; holds action(self, action_id, arg)"),
+    dict(k="VU4_VIEW_FN_D1_REAL", lib="vu4", kind="code", port=0x001895F1,
+         slot=0x00294140, called_from=(0x0018966C, 0x00189680), r3=0x00189505,
+         note="complete-object dtor: restores vptr pair, destroys +0x27C/+0x26C/+0x25C/+0x1C8, calls base dtor"),
+    dict(k="VU4_VIEW_FN_D0_REAL", lib="vu4", kind="code", port=0x0018966D,
+         slot=0x00294144, r3=0x00189581,
+         note="deleting dtor: calls D1 then operator delete; 0x189680 is the sub r0,#0x28 adjustor thunk"),
+    dict(k="VU4_VIEW_FN_EV_REAL", lib="vu4", kind="code", port=0x0018FB61,
+         slot=0x0029420C, tbh=1, r3=0x0018FA75,
+         note="event handler: getEventId(ev) + switch(getState(self)) via TBH"),
+    dict(k="VU4_VIEW_FN_ACT_REAL", lib="vu4", kind="code", port=0x0019447B,
+         slot=0x00294218, tbh=1, r3=0x0019432F,
+         note="action handler: TBH on action_id 0..0x21; id 0 -> 0x1942C6 (select/settle body)"),
+    dict(k="VU4_FN_CHECKER1_REAL", lib="vu4", kind="code", port=0x0018BD13,
+         needs_caller=1, tu=(0x00189000, 0x00194600), r3=0x0018BC27,
+         note="anonymous checker: queries mgr vt[0x20] with the current tile's item_id"),
+    dict(k="VU4_FN_UNHLT_REAL", lib="vu4", kind="code", port=0x0018BEF5,
+         needs_caller=1, tu=(0x00189000, 0x00194600), r3=0x0018BE09,
+         note="anonymous: resets the current tile's label/state (lookup table -> setString -> widget off)"),
+    dict(k="VU4_FN_OPEN_UPP_REAL", lib="vu4", kind="code", port=0x00192091,
+         needs_caller=1, tu=(0x00189000, 0x00194600), r3=0x00191FA5,
+         note="anonymous: mgr vt[0x24] node lookup for the current item_id, then belt/label work"),
+    dict(k="VU4_FN_UPD_ARW_REAL", lib="vu4", kind="code", port=0x0018CCF5,
+         needs_caller=1, tu=(0x00189000, 0x00194600), r3=0x0018CC09,
+         note="anonymous: rebuilds the four arrow widget slots at +0x248..+0x254"),
+    dict(k="VU2_BELTFN_GET_ID_REAL", lib="vu2", kind="func",
+         sym="_ZN20PAS_MenuSelectBeltFn20getCurrentItemMenuIDEN24PAS_MenuSelectBeltBaseFn6BeltIDE",
+         r3=0x00554E53, port=0x00554F87),
+    dict(k="VU2_BELTFN_GET_ID1_REAL", lib="vu2", kind="func",
+         sym="_ZN20PAS_MenuSelectBeltFn21getCurrentItemMenuID1EN24PAS_MenuSelectBeltBaseFn6BeltIDE",
+         r3=0x00554E79, port=0x00554FAD),
+    dict(k="VU2_BELTFN_STOP_AN_REAL", lib="vu2", kind="func",
+         sym="_ZN20PAS_MenuSelectBeltFn13stopAnimationEv",
+         r3=0x00555571, port=0x0055569D),
 ]
 
 
@@ -361,9 +486,70 @@ def classify(entry):
                 else:
                     break
         e["resolved"] = slot          # the slot address is what the port patches
+        extra = ""
+        ok_real = True
+        if e.get("real"):
+            ok_real = (word == e["real"])
+            extra = f"; word==real 0x{e['real']:08x}: {ok_real}"
         e["evidence"] = (f"slot=0x{slot:08x} -> 0x{word:08x}; relative-reloc={rel_ok}; "
-                         f"in-rx={in_text}; vtable-run={run}")
-        e["verdict"] = "STRUCT_OK" if (rel_ok and in_text and run >= 3) else "SUSPECT"
+                         f"in-rx={in_text}; vtable-run={run}" + extra)
+        e["verdict"] = ("STRUCT_OK" if (rel_ok and in_text and run >= 3 and ok_real)
+                        else "SUSPECT")
+
+    elif e["kind"] == "vptr":
+        # Object vptr -> vtable header -> typeinfo -> type name.  Proves that the
+        # address compared against object[0] really is this class's primary vtable.
+        top, ti, name = typeinfo_name(tag, e["port"])
+        want = e.get("type", "")
+        expect = f"{len(want)}{want}" if want else None
+        ok = (top == 0 and ti != 0 and name is not None and
+              (expect is None or name == expect))
+        e["resolved"] = e["port"]
+        e["evidence"] = (f"vptr=0x{e['port']:08x}; offset_to_top={top}; "
+                         f"typeinfo=0x{ti:08x}; name={name!r} (want {expect!r})")
+        e["verdict"] = "STRUCT_OK" if ok else "SUSPECT"
+
+    elif e["kind"] == "code":
+        # A function proved by structure instead of by symbol:
+        #   - lives in RX and carries the Thumb bit
+        #   - when it is reachable only through a vtable, the slot holds exactly
+        #     this address
+        #   - optional role features (TBH dispatch, vtable-group literal)
+        #   - optional: the enclosing TU really branches to it (BL/B.W)
+        addr = e["port"]
+        body = addr & ~1
+        rb = lib(tag).read_vaddr(body, 0x200) or b""
+        hw = (rb[0] | (rb[1] << 8)) if len(rb) >= 2 else 0
+        ok = in_rx(tag, body) and bool(addr & 1)
+        facts = [f"code=0x{body:08x}", f"thumb={bool(addr & 1)}", f"hw=0x{hw:04x}"]
+        if e.get("slot") is not None:
+            w = lib(tag).word(e["slot"])
+            ok = ok and (w == addr)
+            facts.append(f"slot 0x{e['slot']:08x} holds 0x{w:08x}")
+        if e.get("tbh"):
+            has = any((rb[i] | (rb[i + 1] << 8)) == 0xE8DF and
+                      ((rb[i + 2] | (rb[i + 3] << 8)) & 0xFFF0) == 0xF010
+                      for i in range(0, min(len(rb), 0x180), 2))
+            ok = ok and has
+            facts.append(f"tbh-dispatch={has}")
+        if e.get("refs") is not None:
+            has = struct.pack("<I", e["refs"]) in rb
+            ok = ok and has
+            facts.append(f"refs-vtable 0x{e['refs']:08x}={has}")
+        if e.get("called_from"):
+            c_lo, c_hi = e["called_from"]
+            all_targets = bl_targets(tag)
+            has = any(c_lo <= c < c_hi for c in all_targets.get(body, []))
+            ok = ok and has
+            facts.append(f"caller in [{c_lo:#x},{c_hi:#x})={has}")
+        lo, hi = e.get("tu", (0, 0))
+        callers = [c for c in bl_targets(tag).get(body, []) if lo <= c < hi]
+        if e.get("needs_caller"):
+            ok = ok and bool(callers)
+        facts.append("TU callers=" + (" ".join("0x%06x" % c for c in callers[:5]) or "none"))
+        e["resolved"] = addr
+        e["evidence"] = "; ".join(facts)
+        e["verdict"] = "STRUCT_OK" if ok else "SUSPECT"
     return e
 
 

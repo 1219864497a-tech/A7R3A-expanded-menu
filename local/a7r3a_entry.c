@@ -543,6 +543,8 @@ static void *port_worker(void *arg)
             unsigned taps = 0, acts = 0;
             last_stat_ms = now;
             a7r3_log_hex("SDK_MT_EN=", (unsigned long)a7r3_menu_touch_get_enabled());
+            a7r3_log_hex("SDK_FNTOUCH_HOOKED=", (unsigned long)a7r3_menu_touch_fn_hooked());
+            a7r3_log_hex("SDK_FNTOUCH_HITS=", (unsigned long)a7r3_menu_touch_fn_hits());
             if (a7r3_menu_touch_take_stats(&taps, &acts)) {
                 a7r3_log_hex("SDK_MTOUCH_TAPS=", (unsigned long)taps);
                 a7r3_log_hex("SDK_MTOUCH_ACTS=", (unsigned long)acts);
