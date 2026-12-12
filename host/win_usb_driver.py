@@ -659,9 +659,12 @@ def format_status_lines() -> list[str]:
     else:
         lines.append("当前连接: 未检测到在线的 Sony (0x054C) USB 设备")
     if infs:
-        for inf in infs:
-            pids_str = ",".join(f"0x{p:04X}" for p in inf["pids"])
-            lines.append(f"已安装 libusb-win32 驱动包: {inf['published_name']} (PID={pids_str}, {inf['device_name'] or inf['provider']})")
+        for info, ver in _sony_inf_driver_versions():
+            pids_str = ",".join(f"0x{p:04X}" for p in info["pids"])
+            lines.append(
+                f"已安装 libusb-win32 驱动包: {info['published_name']} "
+                f"(PID={pids_str}, v{ver or '?'}, {info['device_name'] or info['provider']})"
+            )
     else:
         lines.append("已安装 libusb-win32 驱动包: 无 (系统处于干净原生驱动状态)")
     return lines
