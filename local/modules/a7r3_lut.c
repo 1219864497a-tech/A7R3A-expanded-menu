@@ -527,7 +527,9 @@ static A7r3LookAdjust current_adjust(void)
     if (hi < 0) hi = 0; else if (hi > 12) hi = 12;
     if (sh < 0) sh = 0; else if (sh > 12) sh = 12;
     if (fi < 0) fi = 0; else if (fi > 9) fi = 9;
-    if (ti < 0) ti = 0; else if (ti > 9) ti = 9;
+    /* Strength index follows the loaded kernel's ABI (19 = 200%).  Clamping it
+     * to 9 here silently turned every 110%..200% step into 100%. */
+    if (ti < 0) ti = 0; else if (ti > lut_strength_max()) ti = lut_strength_max();
 
     a.contrast   = lvl13[ci];
     a.highlights = lvl13[hi];

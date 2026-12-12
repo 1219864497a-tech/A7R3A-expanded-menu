@@ -888,8 +888,12 @@ static void format_lut_scan_strings(int cnt)
 
 static const char *lookup_synthetic_utf8(unsigned res_id)
 {
-    static const char *const lut_str_labels[10] = {
-        "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"
+    /* ABI v2: 20 steps, 10%..200% (was 10 entries while the range check and the
+     * option table already used 20 -- lut_lvl_labels sits right behind this
+     * array in .rodata, so index 10..19 used to read back -6..+3). */
+    static const char *const lut_str_labels[20] = {
+        "10%",  "20%",  "30%",  "40%",  "50%",  "60%",  "70%",  "80%",  "90%",  "100%",
+        "110%", "120%", "130%", "140%", "150%", "160%", "170%", "180%", "190%", "200%"
     };
     static const char *const lut_lvl_labels[13] = {
         "-6", "-5", "-4", "-3", "-2", "-1", "0",
@@ -981,7 +985,7 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
             : "未加载 a7r3_fl4.ko 内核模块，当前不可用";
     case STR_SYN_LUT_STR_T:   return "LUT 强度";
     case STR_SYN_LUT_STR_G:
-        return a7r3_lut_is_ready() ? "调整当前 LUT 与原厂色彩的混合强度 (10%-100%)" : "未加载 a7r3_fl4.ko 内核模块，当前不可用";
+        return a7r3_lut_is_ready() ? "调整当前 LUT 与原厂色彩的混合强度 (10%-200%)" : "未加载 a7r3_fl4.ko 内核模块，当前不可用";
     case STR_SYN_LUT_CON_T:   return "LUT 对比度";
     case STR_SYN_LUT_CON_G:
         return a7r3_lut_is_ready() ? "调整 LUT 色调对比度微调 (-6 至 +6)" : "未加载 a7r3_fl4.ko 内核模块，当前不可用";

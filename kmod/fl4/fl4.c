@@ -44,7 +44,13 @@
 
 #define NR_WRITE     4u          /* __NR_write on ARM EABI */
 
-typedef uint32_t GridRow[10][405];
+typedef uint32_t GridRow[A7R3_LUT_STRENGTH_MAX][405];
+
+/* One publish_grid bank is A7R3_LUT_STRENGTH_MAX * 1620 B.  ABI v1 shipped
+ * 10 strength steps; ABI v2 widened the range to 1..20, so the strength slot
+ * count must follow the ABI or strength 11..20 overwrites the other bank. */
+_Static_assert(sizeof(GridRow) == A7R3_LUT_STRENGTH_MAX * 405u * 4u,
+               "publish_grid strength slot count");
 
 /* ------------------------------------------------------------------ */
 /* external kernel symbols                                            */
@@ -80,7 +86,7 @@ static A7r3LookAdjust adjust = { 0, 0, 0, 0, 0, 10 };
 
 /* One scaled 5x9x9 grid per published generation (double buffered, indexed by
  * the generation parity) so a hook still copying the previous generation is
- * never overwritten.  Recomputing 10x405 words per publish is negligible and
+ * never overwritten.  Recomputing 20x405 words per publish is negligible and
  * keeps the module small: no per-look x per-strength cache any more. */
 static GridRow publish_grid[2] __attribute__((aligned(16)));
 static uint32_t hot_staging;
@@ -310,12 +316,20 @@ static void publish(uint32_t sel, uint32_t mask)
     volatile A7r3LiveSnapshot *out = &snapshots[next & 1u];
     const A7r3LookSlotPacket *look = sel ? &catalog[sel - 1u] : 0;
     unsigned int strength = adjust.strength10;
-    int blend = (int)((strength * 52429u + 256u) >> 9);
+    int blend;
     int low = adjust.contrast - adjust.shadows;
     int high = adjust.contrast + adjust.highlights;
     unsigned int floor = (unsigned int)adjust.fade * 18u;
     uint32_t prev = 0u;
     unsigned int i;
+
+    /* The strength index also reaches publish_grid[][strength - 1]; clamp a bad
+     * packet here so no path can ever index outside the strength slots. */
+    if (strength < 1u)
+        strength = A7R3_LUT_STRENGTH_MAX / 2u;   /* 10 = 100% */
+    else if (strength > A7R3_LUT_STRENGTH_MAX)
+        strength = A7R3_LUT_STRENGTH_MAX;
+    blend = (int)((strength * 52429u + 256u) >> 9);
 
     out->generation = next;
     out->sel = sel;

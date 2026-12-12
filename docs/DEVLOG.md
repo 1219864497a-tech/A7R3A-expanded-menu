@@ -4,6 +4,77 @@
 
 ---
 
+## 2026-12-12 · LUT 强度 200% 端到端修复（V1.71.1，本地累计版，未推送）
+
+### 现象
+
+浮窗/菜单都能把 LUT 强度调到 200%，但 100% → 150% → 200% 画面没有可辨变化。
+
+### 三条根因与证据
+
+1. **菜单标签数组越界读（用户空间）**
+   `local/modules/a7r3_native_tab7.c` 的 `lut_str_labels` 只声明 10 条，而同文件的范围检查
+   （`res_id < STR_SYN_LUT_STR_BASE + 20u`）和选项表（`init_seq_opt_table(..., 20u, ...)`）
+   都是 20 条。`lut_lvl_labels[13]` 在 `.rodata` 里紧跟其后，所以 `lut_str_labels[10..19]`
+   读出的正是 `lut_lvl_labels[0..9]` = `-6,-5,-4,-3,-2,-1,0,+1,+2,+3`，与实机列表逐项吻合。
+   这是越界读，不是文案问题。
+
+2. **内核网格缓存每 bank 只有 10 档**
+   `kmod/fl4/fl4.c`：`typedef uint32_t GridRow[10][405]`、`publish_grid[2]`、
+   `publish_grid[next & 1u][strength - 1u]`。
+   「一行 = 一个网格」由三处独立事实确认：`fl4_data.h` 的 `FL4_ZERO_GRID_1620[405]`、
+   `scale_grid()` 的 `for (i = 0; i < 405; i++)`、`out->grid` 都指向 405 字。
+   于是 bank 大小 = 10 × 405 × 4 = **16,200 B**；ABI v2 的 strength 是 1..20，第 11..20 档
+   正好覆盖另一个 bank（或写出数组外，后面紧跟 `hot_staging`/`staged_catalog`/`snapshots`），
+   `out->grid` 因此指向"上一次算出来的网格"。
+   一条网格 look 的 200% 只能靠 `scale_s7()` 放大，而它按 7-bit 有符号钳到 ±64（硬件边界，
+   不是 bug），所以网格型 look 在 200% 的增量小于纯矩阵型 look —— 这一条也写进了 ACCEPTANCE。
+
+3. **用户态把强度索引夹到 9（=100%）— 本轮读代码新发现**
+   `local/modules/a7r3_lut.c` 的 `current_adjust()` 里 `else if (ti > 9) ti = 9;`。
+   `g_strength_idx` 是 0..19，`a7r3_lut_set_strength()` 也只夹到 `lut_strength_max()`（19），
+   但 `current_adjust()` 又夹回 9 → `strength10 = ti + 1 = 10`。
+   也就是说 **110%..200% 逐字节发出的都是 100%**；`SDK_LUT_ADJ2` 的末字节永远是 ≤ 10。
+   前两条修好但没有这一条，任务一的验收（100→150→200 逐级变化）仍会失败。
+
+### 改动
+
+| 侧 | 文件 | 改动 |
+|---|---|---|
+| 内核 | `kmod/fl4/fl4.c` | `GridRow[A7R3_LUT_STRENGTH_MAX][405]` + `_Static_assert(sizeof(GridRow) == 20*405*4)`；注释 `10x405`→`20x405`；`publish()` 夹住 `strength`（<1 回落 10，>20 取 20） |
+| 用户态 | `local/modules/a7r3_native_tab7.c` | `lut_str_labels[20]`（`10%..200%`）；强度描述 `(10%-200%)` |
+| 用户态 | `local/modules/a7r3_lut.h` | 注释 `0..9 → 10%..100%` 改为 `0..19 → 10%..200%`（ABI 1 仍 0..9） |
+| 用户态 | `local/modules/a7r3_lut.c` | `current_adjust()`：`ti > 9` 改为 `ti > lut_strength_max()` |
+
+### 离线自检（构建即证据）
+
+- 源码基线可复现：未改动源码重编的 `addon_lut.so` 与 V1.71 出货件 `.text/.data/.bss`
+  **完全相同**（170,272 / 1,968 / 5,071,693）；文件大小差 1,164 B 只在 `.debug_line`/`.debug_str`
+  （两次构建的 zig 补丁版本不同），与功能无关。
+- 内核：`.bss` 298,096 → **330,496 B**（+32,400 = 2×20×405×4）；
+  `arm-none-eabi-nm -S` 的 `publish_grid` 符号 size = **0xFD20 = 64,800 B**；
+  `.ko` 22,484 → **22,532 B**（多出的几十字节是 clamp 代码）。
+- 用户态：`.so` 636,592 → **635,864 B**，强未定义 0；`.rodata` 里 20 条标签字符串各出现 1 次，
+  且存在一幅 **20 项的标签指针数组**（文件偏移 0x29C8C，依次指向 `10%`..`200%`）；
+  旧文案 `(10%-100%)` 已消失。
+
+### 构建环境备忘（本机）
+
+- 本机 `zig.exe`（0.17.1）只能往 `C:\dsh workspace` 里写文件，往仓库（桌面）写会被拒
+  （`ld.lld: cannot open output file ...: Permission denied`）；`arm-none-eabi-gcc` 无此问题。
+  因此本轮 `addon_lut.so` 在 `C:\dsh workspace\a7r3a-build`（仓库镜像）里构建后拷回，
+  `.ko` 仍在仓库内直接构建。
+- `kmod\fl4\build.cmd` 里的 `python` 必须解析到真解释器：本机 PATH 上的
+  `WindowsApps\python.exe` 是商店占位程序（静默退出 1），会让 `fix_flags.py` 被跳过。
+  构建前把 `C:\Espressif\tools\python` 放到 PATH 前面。
+
+### 上机验收
+
+见 [ACCEPTANCE-V150.md](ACCEPTANCE-V150.md) 与施工单 §2.5（20 项列表、100→150→200 逐级变化、
+浮窗/菜单同步、五轴与 PP 旁路回归、拔电池重注入）。验收结果回填在本节末尾。
+
+---
+
 ## 2026-12-09 · STAPLE 追踪 AF 移植（P0–P4，功能已验证）
 
 ### 背景

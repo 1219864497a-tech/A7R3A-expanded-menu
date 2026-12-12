@@ -34,7 +34,7 @@ void a7r3_lut_set_pack(int idx);
 int  a7r3_lut_get_selected(void);
 void a7r3_lut_select(int idx);
 
-int  a7r3_lut_get_strength(void);   /* 0..9 -> 10%..100% */
+int  a7r3_lut_get_strength(void);   /* 0..19 -> 10%..200% (0..9 when ABI 1) */
 void a7r3_lut_set_strength(int idx);
 
 int  a7r3_lut_get_contrast(void);   /* 0..12 -> -6..+6 */
