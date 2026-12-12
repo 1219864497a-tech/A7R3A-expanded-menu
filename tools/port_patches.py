@@ -421,6 +421,129 @@ PATCHES = [
      "        volatile unsigned long *s_stop = (volatile unsigned long *)(g_obj_base + LIBOBJ_SYSSND_STOP_SLOT);",
      "        a7r3_log_str(\"SDK_SFX_S4\\n\");\n"
      "        volatile unsigned long *s_stop = (volatile unsigned long *)(g_obj_base + LIBOBJ_SYSSND_STOP_SLOT);"),
+
+    # --- gesture: A5 upper-half swipe = rear dial (V1.75) -------------------
+    # Straight forward-port of upstream v3.10 (2deb2b4, commit 84d19d1): our
+    # vendor baseline predates it, and everything the state machine needs
+    # (a7r3_menu_touch_fn_belt_open / fn_dial_step) already lives in our own
+    # menu_touch fork.  Keep the constants and the ordering byte-identical to
+    # upstream so a later vendor refresh is a plain diff.
+    ("modules/a7r3_gesture.c",
+     "#define PINCH_EXIT_GRP_COOLDOWN_MS 500u",
+     "#define PINCH_EXIT_GRP_COOLDOWN_MS 500u\n"
+     "\n"
+     "/* A5 (V1.75): Fn belt upper-half horizontal swipe = rear dial. Values and\n"
+     " * semantics are upstream v3.10 (2deb2b4); belt_open() means \"the upper\n"
+     " * option panel is already open\" on this firmware (see V1.74 DEVLOG). */\n"
+     "#define FN_SWIPE_SPLIT_Y        304\n"
+     "#define FN_SWIPE_STEP_PX        46\n"
+     "#define FN_SWIPE_COOLDOWN_MS    55u"),
+    ("modules/a7r3_gesture.c",
+     "    GES_WAIT_ALL_UP\n};",
+     "    GES_WAIT_ALL_UP,\n    GES_FN_SWIPE\n};"),
+    ("modules/a7r3_gesture.c",
+     "static volatile unsigned g_ges_pinches;",
+     "static volatile unsigned g_ges_pinches;\n"
+     "/* A5: Fn belt upper-half swipe state */\n"
+     "static unsigned char g_fn_fid;\n"
+     "static int g_fn_anchor_x;\n"
+     "static unsigned g_fn_last_step_ms;\n"
+     "static int g_fn_swiped;\n"
+     "static unsigned g_fn_steps;      /* A7R3A breadcrumb: accepted dial steps */"),
+    ("modules/a7r3_gesture.c",
+     "    g_pinch_anchor = 0;\n    g_pinch_started_enlarged = 0;\n}",
+     "    g_pinch_anchor = 0;\n    g_pinch_started_enlarged = 0;\n"
+     "    g_fn_fid = 0u;\n"
+     "    g_fn_anchor_x = 0;\n"
+     "    g_fn_last_step_ms = 0u;\n"
+     "    g_fn_swiped = 0;\n}"),
+    ("modules/a7r3_gesture.c",
+     "            case GES_IDLE:\n"
+     "                if (active_slot_count() == 1) {\n"
+     "                    g_state = GES_ONE;\n"
+     "                    g_one_fid = ev.fid;\n"
+     "                    g_start_x = ev.x;\n"
+     "                    g_start_y = ev.y;\n"
+     "                    g_cur_x = ev.x;\n"
+     "                    g_cur_y = ev.y;\n"
+     "                    g_max_move = 0;\n"
+     "                    g_start_ms = ev.ms;\n"
+     "                } else if (active_slot_count() == 2) {",
+     "            case GES_IDLE:\n"
+     "                if (active_slot_count() == 1) {\n"
+     "                    /* A5: Fn upper panel open + a fresh touch in the upper\n"
+     "                     * half -> this finger drives the rear dial. */\n"
+     "                    if (ev.phase == 1 && ev.y < FN_SWIPE_SPLIT_Y &&\n"
+     "                        a7r3_menu_touch_fn_belt_open()) {\n"
+     "                        g_state = GES_FN_SWIPE;\n"
+     "                        g_fn_fid = ev.fid;\n"
+     "                        g_fn_anchor_x = ev.x;\n"
+     "                        g_fn_last_step_ms = 0u;\n"
+     "                        g_fn_swiped = 0;\n"
+     "                    } else {\n"
+     "                        g_state = GES_ONE;\n"
+     "                        g_one_fid = ev.fid;\n"
+     "                        g_start_x = ev.x;\n"
+     "                        g_start_y = ev.y;\n"
+     "                        g_cur_x = ev.x;\n"
+     "                        g_cur_y = ev.y;\n"
+     "                        g_max_move = 0;\n"
+     "                        g_start_ms = ev.ms;\n"
+     "                    }\n"
+     "                } else if (active_slot_count() == 2) {"),
+    ("modules/a7r3_gesture.c",
+     "                break;\n\n            case GES_ONE:\n                if (active_slot_count() == 2) {",
+     "                break;\n\n"
+     "            case GES_FN_SWIPE:\n"
+     "                if (active_slot_count() != 1 || !a7r3_menu_touch_fn_belt_open()) {\n"
+     "                    g_state = GES_WAIT_ALL_UP;\n"
+     "                } else if (ev.fid == g_fn_fid) {\n"
+     "                    int dx = ev.x - g_fn_anchor_x;\n"
+     "                    if ((dx >= FN_SWIPE_STEP_PX || dx <= -FN_SWIPE_STEP_PX) &&\n"
+     "                        (unsigned)(ev.ms - g_fn_last_step_ms) >= FN_SWIPE_COOLDOWN_MS) {\n"
+     "                        (void)a7r3_menu_touch_fn_dial_step((dx > 0) ? +1 : -1);\n"
+     "                        g_fn_anchor_x = ev.x;\n"
+     "                        g_fn_last_step_ms = ev.ms;\n"
+     "                        g_fn_swiped = 1;\n"
+     "                        g_fn_steps++;\n"
+     "                        a7r3_log_hex(\"SDK_GES_FNSTEP=\", (unsigned long)g_fn_steps);\n"
+     "                        a7r3_input_drain_taps();\n"
+     "                    }\n"
+     "                }\n"
+     "                break;\n\n"
+     "            case GES_ONE:\n                if (active_slot_count() == 2) {"),
+    ("modules/a7r3_gesture.c",
+     "                g_state = (active_slot_count() == 0) ? GES_IDLE : GES_WAIT_ALL_UP;\n"
+     "            } else if (g_state == GES_PINCH) {",
+     "                g_state = (active_slot_count() == 0) ? GES_IDLE : GES_WAIT_ALL_UP;\n"
+     "            } else if (g_state == GES_FN_SWIPE) {\n"
+     "                if (g_fn_swiped)\n"
+     "                    a7r3_input_drain_taps();\n"
+     "                g_fn_swiped = 0;\n"
+     "                g_state = (active_slot_count() == 0) ? GES_IDLE : GES_WAIT_ALL_UP;\n"
+     "            } else if (g_state == GES_PINCH) {"),
+]
+
+# Patches whose absence must FAIL the rebase. Everything in PATCHES is
+# advisory (an old anchor may legitimately disappear when the vendor tree is
+# refreshed), but a feature we just ported must never silently not apply: the
+# .so would build, flash, and behave as "the feature does nothing".
+STRICT = [
+    ("modules/a7r3_gesture.c", "#define FN_SWIPE_SPLIT_Y        304"),
+    ("modules/a7r3_gesture.c", "    GES_FN_SWIPE"),
+    ("modules/a7r3_gesture.c", "static int g_fn_anchor_x;"),
+    ("modules/a7r3_gesture.c", "g_fn_last_step_ms = 0u;"),
+    ("modules/a7r3_gesture.c", "a7r3_menu_touch_fn_belt_open()) {"),
+    ("modules/a7r3_gesture.c", "case GES_FN_SWIPE:"),
+    ("modules/a7r3_gesture.c", "g_state == GES_FN_SWIPE"),
+]
+
+# Markers that must appear EXACTLY once after patching. A text patch is applied
+# again whenever its anchor is still present but its replacement is not, so a
+# half-edited tree could duplicate a whole case block and still pass STRICT.
+ONCE = [
+    ("modules/a7r3_gesture.c", "(void)a7r3_menu_touch_fn_dial_step((dx > 0) ? +1 : -1);"),
+    ("modules/a7r3_gesture.c", "#define FN_SWIPE_SPLIT_Y        304"),
 ]
 
 
@@ -517,7 +640,35 @@ def main() -> int:
             lut.write_text(text, encoding="utf-8")
             print("  rewrote acquire_drive (sfx sequence)")
 
+    # Fail-closed gate: a ported feature whose anchor disappeared must stop the
+    # build, not produce a .so that silently does nothing on the camera.
+    missing = []
+    for rel, needle in STRICT:
+        p = root / rel
+        if not p.is_file():
+            missing.append((rel, "file missing"))
+            continue
+        if needle not in p.read_text(encoding="utf-8", errors="replace"):
+            missing.append((rel, needle))
+
+    duplicated = []
+    for rel, needle in ONCE:
+        p = root / rel
+        if not p.is_file():
+            continue
+        n = p.read_text(encoding="utf-8", errors="replace").count(needle)
+        if n != 1:
+            duplicated.append((rel, needle, n))
+
     print(f"port patches applied: {changed}")
+    if missing or duplicated:
+        for rel, needle in missing:
+            print(f"  !! REQUIRED not applied: {rel}: {needle!r}")
+        for rel, needle, n in duplicated:
+            print(f"  !! DUPLICATED {n}x: {rel}: {needle!r}")
+        print("port patches FAILED (strict gate)")
+        return 2
+    print(f"strict gate: {len(STRICT)} required marker(s) present, {len(ONCE)} unique")
     return 0
 
 

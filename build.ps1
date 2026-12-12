@@ -74,6 +74,9 @@ if (-not $P5) { throw "P5 source not found; pass -P5 <...\A7R3A-Expanded-Menu-P5
     --port $P5 `
     --out $src | Select-Object -First 4
 & $py (Join-Path $root "tools\port_patches.py") $src
+# A ported feature whose anchor vanished must stop here: the .so would build,
+# inject, and silently behave as "the feature is off".
+if ($LASTEXITCODE -ne 0) { throw "port_patches.py failed (strict marker missing) - fix the anchor before building" }
 
 # Project overrides: local\modules\* replaces the merged copy.  The V1.31
 # multi-pack LUT loader and the SD pack selector live there.

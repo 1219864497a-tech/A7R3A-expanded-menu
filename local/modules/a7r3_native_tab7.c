@@ -205,7 +205,7 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_FN_T              0x7f010174u  /* V1.74: dynamic Fn-touch status */
 
 /* Shown by that row; keep in sync with VERSION.txt. */
-#define A7R3A_BUILD_VERSION       "V1.74"
+#define A7R3A_BUILD_VERSION       "V1.75"
 
 /* Exact 40-byte A7R3 CmnViewSettingNode layout */
 struct cmn_setting_prop_rec {

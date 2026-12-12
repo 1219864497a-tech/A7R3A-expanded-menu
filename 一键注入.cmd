@@ -19,7 +19,7 @@ if errorlevel 1 (
 
 color 0A
 cd /d "%~dp0"
-title A7R3A Expanded Menu V1.74 (Fn tap fix / version row / STAPLE)
+title A7R3A Expanded Menu V1.75 (A5 rear-dial swipe / Fn tap / STAPLE)
 echo Starting... (log: inject-log.txt)
 echo   [1/2] FL4 kernel module  (RAM only, enables the LUT page)
 echo   [2/2] menu module .so

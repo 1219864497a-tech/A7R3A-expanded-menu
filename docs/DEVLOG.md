@@ -4,6 +4,100 @@
 
 ---
 
+## 2026-12-13 · A5 上半屏滑动 = 后拨轮（V1.75，本地累计版，未推送）
+
+### 起点
+
+V1.74 的遗留项写着「A5 上半屏滑动=后拨轮未接（上游 `gesture.c` 有 61 行成品，
+本仓 `a7r3_menu_touch_fn_dial_step()` 已实现，只差调用者）」。本轮把它接上。
+
+### 上游差异（实测，不是推测）
+
+| 对比 | 结果 |
+|---|---|
+| 本仓 `vendor/` 基线 | `f3254f5`（= 上游 LUT 那个提交） |
+| 上游 v3.10 | `2deb2b4`；其中 `84d19d1 feat(touch): add Fn menu touch selection and upper-half swipe rear-dial control` 早于它、晚于我们的基线 |
+| `vendor/gesture.c` → 上游 `2deb2b4` | **52 增 / 9 删**；9 条「删除」其实是 `GES_IDLE` 里原 9 行初始化被包进 `else` 后的缩进位移，不是删功能 |
+
+所以这一段只能前向移植，不能靠刷新 vendor 拿到（vendor 是冻结基线）。
+
+### 做法
+
+7 条文本补丁进 `tools/port_patches.py`（常量 / 枚举 / statics / 复位 / `GES_IDLE` 分支 /
+新 `case` / 抬指分支），排布照上游，只额外加两样：
+
+- `static unsigned g_fn_steps;` + `SDK_GES_FNSTEP=` —— 上机验收要有证据，否则
+  「滑了没反应」与「闸门根本没进」分不开；
+- 两段注释，写明 `fn_belt_open()` 在本机语义是「上层面板已打开」。
+
+### 验证（这次是可证明的）
+
+把移植后的 `build/src/modules/a7r3_gesture.c` 与上游 `2deb2b4` 的同一文件逐行比对：
+
+```
+upstream lines=467  ours=476
+ours-only=9  upstream-only=0        ← 上游一行不缺
+  + 2 段注释（3 + 1 行）
+  + static unsigned g_fn_steps; …
+  + GES_IDLE 分支内 1 行注释
+  + g_fn_steps++;  + SDK_GES_FNSTEP 日志
+```
+
+`upstream-only=0` 是这条移植的硬证据：行为与上游完全一致，不存在「少一条分支」。
+
+### 构建硬化（顺带补的洞）
+
+`port_patches.py` 原来的失配行为是 `print("!! pattern not found")` 然后**继续**，
+`build.ps1` 又不看它的退出码 —— 锚点一旦漂移，会安静地产出「能注入、功能静默失效」的 `.so`。
+本版补上：
+
+1. `port_patches.py`：新增 `STRICT` 列表（7 个必需标记）与 `ONCE` 列表（2 条唯一性断言：
+   同一段补丁若因半改状态被应用两次，`ONCE` 会以 `!! DUPLICATED 2x` 拦下），缺失时打印
+   `!! REQUIRED not applied: <file>: <marker>` 并 `return 2`；
+2. `build.ps1`：跑完 `tools\port_patches.py` 检查 `$LASTEXITCODE`，非 0 直接 `throw`。
+
+后续每个移植批次都往 `STRICT` 里加自己的标记。
+
+### 门本身的反向测试（两道都实跑过）
+
+| 构造 | 期望 | 实测 |
+|---|---|---|
+| 取 vendor 原始 `gesture.c`，把枚举锚点改成 `GES_WAIT_ALL_UP\n} ;` | 补丁失配 → 退出 2 | `!! REQUIRED not applied: … '    GES_FN_SWIPE'` → **EXIT=2** |
+| 先在干净树打完全部补丁，再把 `case GES_FN_SWIPE:` 改名（模拟半改状态）| 重复应用被拦 → 退出 2 | `!! DUPLICATED 2x: … dial_step(…)` → **EXIT=2** |
+| 正常 `build/src` | 通过 | `strict gate: 7 required marker(s) present, 2 unique` → **EXIT=0** |
+
+第一版 `ONCE` 曾经选错标记（拿 `case GES_FN_SWIPE:` 当唯一性锚点）：改名后重新应用会把标记
+"恢复"成 1 次，测试静默通过。换成补丁体内部的 `dial_step(…)` 行才真正生效 —— 这也是把
+反向测试跑一遍的价值。
+
+### 产物
+
+| 文件 | 大小 | 说明 |
+|---|---|---|
+| `addon_lut.so` | **658,860 B** | +1,528 B；SHA-256 `6c0cf5d4…f3007d`；强未定义 0 |
+| `addon_release.so` | **512,096 B** | +1,544 B；SHA-256 `374c6f00…1e0744`；强未定义 0 |
+| `addon_core.so` | 514,840 B | **与 V1.74 同大小**：Core 配置本就不编 gesture（反证改动只落在 gesture） |
+| `a7r3_fl4_r3a.ko` | 22,836 B | 未改；复核 `e_flags = 0x05000200`、`.bss = 330,496 B` |
+
+从当前源码连编两次，`addon_lut.so` 的 SHA-256 完全一致（可复现）。
+
+### 失败模式
+
+- 不打开 Fn 上层面板时，上半屏左右滑**仍走原厂滑动/翻页**（闸门要 `belt_open()`）；
+- 关掉「菜单触摸控制」→ `fn_belt_open()` 直接返回 0 → A5 一起失效（触摸与 A5 同源，符合预期）；
+- 若手感无步进：先看 `SDK_GES_FNSTEP` 是否出现，再看 `SDK_FNTOUCH_SUB` 是否有 2/3；
+  两者都正常仍无步进，则是 `fn_dial_step()` 内部的 Fn action 注入没被固件接受。
+
+### 上机验收清单
+
+1. Fn → 选一项 → 打开上层面板 → 上半屏左右滑：参数应逐档变化；
+2. `test.ps1 -Log` 里 `SDK_GES_FNSTEP` 递增，次数与手的滑动次数相当；
+3. 同一面板**下半屏**滑动：不应步进（`y >= 304`）；
+4. 关掉「菜单触摸控制」再试：完全无动作，也不误改参数；
+5. 退出 Fn 后，回放里左右滑页 / 双指放大仍正常（原 gesture 状态机未被破坏）。
+
+---
+
 ## 2026-12-13 · Fn 选择栏点击生效（V1.74，本地累计版，未推送）
 
 ### 实机日志（`test.ps1 -Log`，V1.73 注入后）
