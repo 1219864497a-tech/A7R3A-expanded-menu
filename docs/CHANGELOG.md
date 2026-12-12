@@ -5,6 +5,37 @@
 
 ---
 
+## V1.77（2026-12-13，本地累计版，未推送）
+
+**新增：第 2 页「5GHz WiFi」六档**（移植上游 v3.10 `a7r3_wifi5g.c`）
+
+- 关闭 / 自动 / 信道 36 / 44 / 149 / 161；改完**重开 Wi-Fi 传输**生效，免重启、免写盘。
+- 实现方式照上游：拦 Wi-Fi 栈自己调用的 `Backup_*` GOT 槽，把 NVRAM 回读虚拟化成
+  5GHz 所需的值；再把 `libNetService.so` 里三处频段立即数从 `0x01`（2.4G）改 `0x02`
+  （5G）。关闭时三处立即数复位、GOT 槽全部还原。
+- 未做持久化：重启/重新注入后回到「关闭」（等 `config` 模块统一做 `CONFIG.CFG`）。
+
+**偏移（全部按 R3A 重解，新增进 `tools/resolve_table.py`）**
+
+| 库 | 项 | R3 | R3A | 结论 |
+|---|---|---|---|---|
+| libbackup.so | `Backup_read/read_4Byte/write/nread` | `0x1205/0x1235/0x1359/0x169d` | 同 R3 | 该库与 R3 一致 |
+| libWlanResource.so | `Backup_read(_4Byte)` GOT | `0x8210/0x8384` | 同 R3 | |
+| libInfraNfc.so | `Backup_nread` GOT | `0xe360` | 同 R3 | |
+| **libNetService.so** | `Backup_read` GOT | `0xa7228` | **`0xa7288`** | **按符号重解，不能抄 R3** |
+| **libNetService.so** | `Backup_write` GOT | `0xa7fb0` | **`0xa8010`** | **同上** |
+| libNetService.so | 4 处 `.text` 位点 | — | `0x5da10 / 0x5dc70 / 0x5dcc2 / 0x5dcd2` | 逐字节命中（新增 `kind="bytes"`，`BYTES_OK`） |
+
+**失败闭环** — `install()` 先核对：5 个 GOT 槽可写、4 个 `Backup_*` 可读、anchor
+`d3 4a 00 23` 与三处 `01 2x` 立即数逐字节匹配。任一不符 → `ready=0`，菜单行标题照常但
+说明行显示「Wi-Fi 模块未就绪」，且**一个字节都不写**。
+
+**产物** — `addon_lut.so` **677,940 B**（`8ccdd657…32179e`）、`addon_release.so`
+**516,204 B**（`111d1a40…dd4454`，Release 不含本模块 → 该行显示未就绪）、
+`addon_core.so` 518,952 B；强未定义 0。内核模块未改。
+
+---
+
 ## V1.76（2026-12-13，本地累计版，未推送）
 
 **去掉「Fn 触摸：已装载/未装载」状态行**

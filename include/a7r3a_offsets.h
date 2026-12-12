@@ -138,6 +138,31 @@
 #define FSYS_TNTFS_READDIR_GOT         0x0006B914u
 #define FSYS_TNTFS_CLOSEDIR_GOT        0x0006B9A0u
 
+/* ===== libbackup.so      -> /lib/libbackup.so      (V1.77 WiFi 5GHz) ===== */
+
+#define LIBBKP_READ_REAL               0x00001205u
+#define LIBBKP_READ_4B_REAL            0x00001235u
+#define LIBBKP_WRITE_REAL              0x00001359u
+#define LIBBKP_NREAD_REAL              0x0000169Du
+
+/* ===== libWlanResource.so -> /lib/libWlanResource.so (V1.77 WiFi 5GHz) ===== */
+
+#define WLR_BACKUP_READ_GOT            0x00008210u
+#define WLR_BACKUP_READ4B_GOT          0x00008384u
+
+/* ===== libNetService.so  -> /lib/libNetService.so  (V1.77 WiFi 5GHz) ===== */
+
+#define NS_BACKUP_READ_GOT             0x000A7288u
+#define NS_BACKUP_WRITE_GOT            0x000A8010u
+#define NS_GO_FN_OFF                   0x0005DA10u
+#define NS_GO_SITE_SETBAND             0x0005DC70u
+#define NS_GO_SITE_SUPPCH              0x0005DCC2u
+#define NS_GO_SITE_RANDSEL             0x0005DCD2u
+
+/* ===== libInfraNfc.so    -> /lib/libInfraNfc.so    (V1.77 WiFi 5GHz) ===== */
+
+#define NFC_BACKUP_NREAD_GOT           0x0000E360u
+
 /* ===== media ===== */
 
 #define MC_TNTFS_OPENDIR               0x0001A2B1u

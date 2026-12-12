@@ -1312,5 +1312,152 @@
     "resolved": 5592733,
     "verdict": "PASS",
     "evidence": "dynsym _ZN20PAS_MenuSelectBeltFn13stopAnimationEv (thumb bit set)"
+  },
+  {
+    "k": "LIBBKP_READ_REAL",
+    "lib": "bkp",
+    "kind": "func",
+    "sym": "Backup_read",
+    "r3": 4613,
+    "port": 4613,
+    "resolved": 4613,
+    "verdict": "PASS",
+    "evidence": "dynsym Backup_read (thumb bit set)"
+  },
+  {
+    "k": "LIBBKP_READ_4B_REAL",
+    "lib": "bkp",
+    "kind": "func",
+    "sym": "Backup_read_4Byte",
+    "r3": 4661,
+    "port": 4661,
+    "resolved": 4661,
+    "verdict": "PASS",
+    "evidence": "dynsym Backup_read_4Byte (thumb bit set)"
+  },
+  {
+    "k": "LIBBKP_WRITE_REAL",
+    "lib": "bkp",
+    "kind": "func",
+    "sym": "Backup_write",
+    "r3": 4953,
+    "port": 4953,
+    "resolved": 4953,
+    "verdict": "PASS",
+    "evidence": "dynsym Backup_write (thumb bit set)"
+  },
+  {
+    "k": "LIBBKP_NREAD_REAL",
+    "lib": "bkp",
+    "kind": "func",
+    "sym": "Backup_nread",
+    "r3": 5789,
+    "port": 5789,
+    "resolved": 5789,
+    "verdict": "PASS",
+    "evidence": "dynsym Backup_nread (thumb bit set)"
+  },
+  {
+    "k": "WLR_BACKUP_READ_GOT",
+    "lib": "wlr",
+    "kind": "got",
+    "sym": "Backup_read",
+    "r3": 33296,
+    "port": 33296,
+    "resolved": 33296,
+    "verdict": "PASS",
+    "evidence": "JUMP_SLOT sym=Backup_read"
+  },
+  {
+    "k": "WLR_BACKUP_READ4B_GOT",
+    "lib": "wlr",
+    "kind": "got",
+    "sym": "Backup_read_4Byte",
+    "r3": 33668,
+    "port": 33668,
+    "resolved": 33668,
+    "verdict": "PASS",
+    "evidence": "JUMP_SLOT sym=Backup_read_4Byte"
+  },
+  {
+    "k": "NS_BACKUP_READ_GOT",
+    "lib": "ns",
+    "kind": "got",
+    "sym": "Backup_read",
+    "r3": 684584,
+    "port": 684680,
+    "resolved": 684680,
+    "verdict": "PASS",
+    "evidence": "JUMP_SLOT sym=Backup_read"
+  },
+  {
+    "k": "NS_BACKUP_WRITE_GOT",
+    "lib": "ns",
+    "kind": "got",
+    "sym": "Backup_write",
+    "r3": 688048,
+    "port": 688144,
+    "resolved": 688144,
+    "verdict": "PASS",
+    "evidence": "JUMP_SLOT sym=Backup_write"
+  },
+  {
+    "k": "NFC_BACKUP_NREAD_GOT",
+    "lib": "nfc",
+    "kind": "got",
+    "sym": "Backup_nread",
+    "r3": 58208,
+    "port": 58208,
+    "resolved": 58208,
+    "verdict": "PASS",
+    "evidence": "JUMP_SLOT sym=Backup_nread"
+  },
+  {
+    "k": "NS_GO_FN_OFF",
+    "lib": "ns",
+    "kind": "bytes",
+    "pattern": "d3 4a 00 23",
+    "r3": 383504,
+    "port": 383504,
+    "note": "NsP2PStartGroupOwner prologue anchor (push {r4,r5,r6,r7,r15})",
+    "resolved": 383504,
+    "verdict": "BYTES_OK",
+    "evidence": "d3 4a 00 23 @0x0005da10 -> d3 4a 00 23; NsP2PStartGroupOwner prologue anchor (push {r4,r5,r6,r7,r15})"
+  },
+  {
+    "k": "NS_GO_SITE_SETBAND",
+    "lib": "ns",
+    "kind": "bytes",
+    "pattern": "01 20",
+    "r3": 384112,
+    "port": 384112,
+    "note": "NsMiscSetGOBand: movs r0,#1 (band)",
+    "resolved": 384112,
+    "verdict": "BYTES_OK",
+    "evidence": "01 20 @0x0005dc70 -> 01 20; NsMiscSetGOBand: movs r0,#1 (band)"
+  },
+  {
+    "k": "NS_GO_SITE_SUPPCH",
+    "lib": "ns",
+    "kind": "bytes",
+    "pattern": "01 20",
+    "r3": 384194,
+    "port": 384194,
+    "note": "NsMiscIsSupportChannel: movs r0,#1",
+    "resolved": 384194,
+    "verdict": "BYTES_OK",
+    "evidence": "01 20 @0x0005dcc2 -> 01 20; NsMiscIsSupportChannel: movs r0,#1"
+  },
+  {
+    "k": "NS_GO_SITE_RANDSEL",
+    "lib": "ns",
+    "kind": "bytes",
+    "pattern": "01 21",
+    "r3": 384210,
+    "port": 384210,
+    "note": "NsMiscRandomSelectFreq: movs r1,#1",
+    "resolved": 384210,
+    "verdict": "BYTES_OK",
+    "evidence": "01 21 @0x0005dcd2 -> 01 21; NsMiscRandomSelectFreq: movs r1,#1"
   }
 ]

@@ -1,4 +1,4 @@
-﻿"""A7R3 v3.10 -> A7R3A fw1.00 rebase resolver.
+"""A7R3 v3.10 -> A7R3A fw1.00 rebase resolver.
 
 Resolves every offset the port needs against the *actual* R3A binaries
 (dumped from the camera), by three independent means, in order of strength:
@@ -36,6 +36,13 @@ LIBS = {
     "libBizFw.so": "libBizFw.so",
     "libInfraFsys.so": "libInfraFsys.so",
     "media": "libInfraMediaCommon.so",
+    # V1.77: 5GHz Wi-Fi port (a7r3_wifi5g.c) hooks the Wi-Fi stack's own
+    # Backup_* GOT slots and patches three band-selection imm8s in
+    # libNetService.so.  All four libraries exist on fw 1.00.
+    "bkp": "libbackup.so",
+    "wlr": "libWlanResource.so",
+    "ns": "libNetService.so",
+    "nfc": "libInfraNfc.so",
 }
 
 _cache: dict[str, Lib] = {}
@@ -420,6 +427,43 @@ SPEC = [
     dict(k="VU2_BELTFN_STOP_AN_REAL", lib="vu2", kind="func",
          sym="_ZN20PAS_MenuSelectBeltFn13stopAnimationEv",
          r3=0x00555571, port=0x0055569D),
+
+    # ---- WiFi 5GHz (V1.77) ----------------------------------------------
+    # libbackup.so is byte-identical to the A7R3 copy: all four exports sit at
+    # the upstream offsets, which is why they are recorded as r3==port.
+    dict(k="LIBBKP_READ_REAL", lib="bkp", kind="func", sym="Backup_read",
+         r3=0x00001205, port=0x00001205),
+    dict(k="LIBBKP_READ_4B_REAL", lib="bkp", kind="func", sym="Backup_read_4Byte",
+         r3=0x00001235, port=0x00001235),
+    dict(k="LIBBKP_WRITE_REAL", lib="bkp", kind="func", sym="Backup_write",
+         r3=0x00001359, port=0x00001359),
+    dict(k="LIBBKP_NREAD_REAL", lib="bkp", kind="func", sym="Backup_nread",
+         r3=0x0000169d, port=0x0000169d),
+    dict(k="WLR_BACKUP_READ_GOT", lib="wlr", kind="got", sym="Backup_read",
+         r3=0x00008210, port=0x00008210),
+    dict(k="WLR_BACKUP_READ4B_GOT", lib="wlr", kind="got", sym="Backup_read_4Byte",
+         r3=0x00008384, port=0x00008384),
+    # R3A moved these two slots (~+0x60) versus A7R3: resolve by symbol, never
+    # by the R3 value (the whole point of the rebase table).
+    dict(k="NS_BACKUP_READ_GOT", lib="ns", kind="got", sym="Backup_read",
+         r3=0x000a7228, port=0x000a7288),
+    dict(k="NS_BACKUP_WRITE_GOT", lib="ns", kind="got", sym="Backup_write",
+         r3=0x000a7fb0, port=0x000a8010),
+    dict(k="NFC_BACKUP_NREAD_GOT", lib="nfc", kind="got", sym="Backup_nread",
+         r3=0x0000e360, port=0x0000e360),
+
+    # NsP2PStartGroupOwner band immediates.  These are byte sites, not symbols:
+    # the resolver asserts the exact instruction bytes that the module patches
+    # (5GHz = 0x02, 2.4GHz = 0x01), so a firmware change fails here, loudly.
+    dict(k="NS_GO_FN_OFF", lib="ns", kind="bytes", pattern="d3 4a 00 23",
+         r3=0x0005da10, port=0x0005da10,
+         note="NsP2PStartGroupOwner prologue anchor (push {r4,r5,r6,r7,r15})"),
+    dict(k="NS_GO_SITE_SETBAND", lib="ns", kind="bytes", pattern="01 20",
+         r3=0x0005dc70, port=0x0005dc70, note="NsMiscSetGOBand: movs r0,#1 (band)"),
+    dict(k="NS_GO_SITE_SUPPCH", lib="ns", kind="bytes", pattern="01 20",
+         r3=0x0005dcc2, port=0x0005dcc2, note="NsMiscIsSupportChannel: movs r0,#1"),
+    dict(k="NS_GO_SITE_RANDSEL", lib="ns", kind="bytes", pattern="01 21",
+         r3=0x0005dcd2, port=0x0005dcd2, note="NsMiscRandomSelectFreq: movs r1,#1"),
 ]
 
 
@@ -496,6 +540,20 @@ def classify(entry):
         e["verdict"] = ("STRUCT_OK" if (rel_ok and in_text and run >= 3 and ok_real)
                         else "SUSPECT")
 
+    elif e["kind"] == "bytes":
+        # Byte-site assertion (e.g. an instruction immediate the module patches).
+        # There is no symbol to look up: the value of the entry is the offset,
+        # and the verdict proves the bytes are still what the patch expects.
+        want = bytes.fromhex(e["pattern"])
+        got = lib(tag).read_vaddr(e["port"], len(want))
+        ok = got is not None and got == want
+        e["resolved"] = e["port"]
+        e["evidence"] = (f"{e['pattern']} @0x{e['port']:08x} -> "
+                         + (got.hex(" ") if got else "unreadable")
+                         + ("" if ok else f" (want {want.hex(' ')})")
+                         + ("; " + e["note"] if e.get("note") else ""))
+        e["verdict"] = "BYTES_OK" if ok else "BYTES_MISMATCH"
+
     elif e["kind"] == "vptr":
         # Object vptr -> vtable header -> typeinfo -> type name.  Proves that the
         # address compared against object[0] really is this class's primary vtable.
@@ -568,7 +626,7 @@ def main():
         f = lambda v: "-" if v in (None, 0) else f"`0x{v:08X}`"
         lines.append(f"| {e['k']} | {e['lib']} | {e['kind']} | {f(e['r3'])} | {f(e['port'])} | "
                      f"{f(e['resolved'])} | **{e['verdict']}** | {e['evidence']} |")
-        if e["verdict"] in ("FIX", "REJECT", "SUSPECT", "UNRESOLVED"):
+        if e["verdict"] in ("FIX", "REJECT", "SUSPECT", "UNRESOLVED", "BYTES_MISMATCH"):
             bad.append(e)
     md = Path(__file__).resolve().parent / "verify_matrix.md"
     md.write_text("\n".join(lines) + "\n", encoding="utf-8")

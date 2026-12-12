@@ -31,6 +31,7 @@
 | `i6` | 菜单触摸 | V1.72 起同一开关也接管取景页 Fn 栏的 2×6 格点选（日志 `SDK_FNTOUCH_*`） |
 | `i7` | 第 7 大类 | |
 | `gesture` | 双指放大 / 滑动 / **A5 上半屏滑动=后拨轮** | 需要 `i2`；A5 还要「菜单触摸控制」开着（`fn_belt_open()` 与 Fn 点击同源），日志 `SDK_GES_FNSTEP` |
+| `wifi5g` | **5GHz WiFi 六档**（V1.77） | 无独立门，随 entry 无条件 install；自校验失败即 `SDK_WIFI5G_READY=0` 且菜单行显示未就绪。日志 `SDK_WIFI5G_MODE` / `SDK_WIFI5G_HITS` |
 | `lut` | LUT 列表（只读） | 需要 `i1` |
 | `grid` | 画幅遮罩 | **8 条偏移未定**，预期 `SDK_MASK_MISMATCH` |
 

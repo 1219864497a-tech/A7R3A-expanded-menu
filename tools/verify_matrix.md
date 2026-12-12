@@ -116,3 +116,16 @@
 | VU2_BELTFN_GET_ID_REAL | vu2 | func | `0x00554E53` | `0x00554F87` | `0x00554F87` | **PASS** | dynsym _ZN20PAS_MenuSelectBeltFn20getCurrentItemMenuIDEN24PAS_MenuSelectBeltBaseFn6BeltIDE (thumb bit set) |
 | VU2_BELTFN_GET_ID1_REAL | vu2 | func | `0x00554E79` | `0x00554FAD` | `0x00554FAD` | **PASS** | dynsym _ZN20PAS_MenuSelectBeltFn21getCurrentItemMenuID1EN24PAS_MenuSelectBeltBaseFn6BeltIDE (thumb bit set) |
 | VU2_BELTFN_STOP_AN_REAL | vu2 | func | `0x00555571` | `0x0055569D` | `0x0055569D` | **PASS** | dynsym _ZN20PAS_MenuSelectBeltFn13stopAnimationEv (thumb bit set) |
+| LIBBKP_READ_REAL | bkp | func | `0x00001205` | `0x00001205` | `0x00001205` | **PASS** | dynsym Backup_read (thumb bit set) |
+| LIBBKP_READ_4B_REAL | bkp | func | `0x00001235` | `0x00001235` | `0x00001235` | **PASS** | dynsym Backup_read_4Byte (thumb bit set) |
+| LIBBKP_WRITE_REAL | bkp | func | `0x00001359` | `0x00001359` | `0x00001359` | **PASS** | dynsym Backup_write (thumb bit set) |
+| LIBBKP_NREAD_REAL | bkp | func | `0x0000169D` | `0x0000169D` | `0x0000169D` | **PASS** | dynsym Backup_nread (thumb bit set) |
+| WLR_BACKUP_READ_GOT | wlr | got | `0x00008210` | `0x00008210` | `0x00008210` | **PASS** | JUMP_SLOT sym=Backup_read |
+| WLR_BACKUP_READ4B_GOT | wlr | got | `0x00008384` | `0x00008384` | `0x00008384` | **PASS** | JUMP_SLOT sym=Backup_read_4Byte |
+| NS_BACKUP_READ_GOT | ns | got | `0x000A7228` | `0x000A7288` | `0x000A7288` | **PASS** | JUMP_SLOT sym=Backup_read |
+| NS_BACKUP_WRITE_GOT | ns | got | `0x000A7FB0` | `0x000A8010` | `0x000A8010` | **PASS** | JUMP_SLOT sym=Backup_write |
+| NFC_BACKUP_NREAD_GOT | nfc | got | `0x0000E360` | `0x0000E360` | `0x0000E360` | **PASS** | JUMP_SLOT sym=Backup_nread |
+| NS_GO_FN_OFF | ns | bytes | `0x0005DA10` | `0x0005DA10` | `0x0005DA10` | **BYTES_OK** | d3 4a 00 23 @0x0005da10 -> d3 4a 00 23; NsP2PStartGroupOwner prologue anchor (push {r4,r5,r6,r7,r15}) |
+| NS_GO_SITE_SETBAND | ns | bytes | `0x0005DC70` | `0x0005DC70` | `0x0005DC70` | **BYTES_OK** | 01 20 @0x0005dc70 -> 01 20; NsMiscSetGOBand: movs r0,#1 (band) |
+| NS_GO_SITE_SUPPCH | ns | bytes | `0x0005DCC2` | `0x0005DCC2` | `0x0005DCC2` | **BYTES_OK** | 01 20 @0x0005dcc2 -> 01 20; NsMiscIsSupportChannel: movs r0,#1 |
+| NS_GO_SITE_RANDSEL | ns | bytes | `0x0005DCD2` | `0x0005DCD2` | `0x0005DCD2` | **BYTES_OK** | 01 21 @0x0005dcd2 -> 01 21; NsMiscRandomSelectFreq: movs r1,#1 |

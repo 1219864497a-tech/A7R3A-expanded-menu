@@ -133,3 +133,14 @@ WEAK int  a7r3_staple_track_is_ready(void) { return 0; }
 WEAK int  a7r3_staple_track_get_enabled(void) { return 0; }
 WEAK void a7r3_staple_track_set_enabled(int on) { (void)on; }
 WEAK unsigned long a7r3_staple_track_get_hits(void) { return 0UL; }
+
+/* ---- 5GHz WiFi (V1.77) ------------------------------------------------- */
+WEAK int  a7r3_wifi5g_install(void) { return -1; }
+WEAK void a7r3_wifi5g_remove(void) {}
+WEAK int  a7r3_wifi5g_is_ready(void) { return 0; }
+WEAK int  a7r3_wifi5g_get_mode(void) { return 0; }
+WEAK void a7r3_wifi5g_set_mode(int mode) { (void)mode; }
+WEAK unsigned a7r3_wifi5g_get_channel(void) { return 0u; }
+WEAK int  a7r3_wifi5g_get_enabled(void) { return 0; }
+WEAK void a7r3_wifi5g_set_enabled(int on) { (void)on; }
+WEAK void a7r3_wifi5g_reset(void) {}

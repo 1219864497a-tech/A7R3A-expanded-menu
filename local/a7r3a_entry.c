@@ -31,6 +31,7 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #include "a7r3_bulb14.h"
 #include "a7r3_staple_track.h"
 #include "a7r3_perf_fix.h"
+#include "a7r3_wifi5g.h"
 #include "a7r3_native_tab7.h"
 #include "a7r3a_offsets.h"
 
@@ -511,6 +512,9 @@ static void *port_worker(void *arg)
     a7r3_bulb14_install();
     /* STAPLE 追踪 AF：内核侧才真正改内存，这里只登记状态（默认关）。 */
     a7r3_staple_track_install();
+    /* V1.77: 5GHz Wi-Fi。只挂 GOT 槽与三处 .text imm8，未开启时全程透传；
+     * 库或字节位点不符时 install() 内部置 ready=0，菜单行自动置灰。 */
+    a7r3_wifi5g_install();
     /* frame mask still has 8 unverified offsets; it fails closed on its own
      * (SDK_MASK_MISMATCH) but we keep it behind its own gate anyway. */
     /* Touch and gesture share one tap stream: enabling touch also enables
@@ -572,6 +576,7 @@ static void *port_worker(void *arg)
                         a7r3_lut_view_remove();
                     a7r3_bulb14_remove();
                     a7r3_staple_track_remove();
+                    a7r3_wifi5g_remove();
                     a7r3_native_tab7_remove();
                     a7r3_lut_remove();
                     a7r3_gesture_remove();

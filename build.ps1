@@ -151,7 +151,9 @@ if ((-not $Core) -and (-not $Release)) {
         (Join-Path $src "modules\a7r3_lut_view.c"),
         (Join-Path $src "modules\a7r3_bulb14.c"),
         (Join-Path $src "modules\a7r3_staple_track.c"),
-        (Join-Path $src "modules\a7r3_display_cal_compat.c")
+        (Join-Path $src "modules\a7r3_display_cal_compat.c"),
+        # V1.77: 5GHz Wi-Fi channel selector (pure RAM; fails closed on its own)
+        (Join-Path $src "modules\a7r3_wifi5g.c")
     )
 }
 }

@@ -8,7 +8,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 rows = json.loads((HERE / "offsets_r3a.json").read_text(encoding="utf-8"))
 
-ORDER = ["libObj.so", "vu2", "vu4", "vu7", "libmpr.so", "libBizFw.so", "libInfraFsys.so"]
+ORDER = ["libObj.so", "vu2", "vu4", "vu7", "libmpr.so", "libBizFw.so", "libInfraFsys.so",
+         "bkp", "wlr", "ns", "nfc"]
 LIBDOC = {
     "libObj.so": "libObj.so        -> /lib/libObj.so        (n15)",
     "vu2": "viewUnified2.so  -> /lib/viewUnified2.so  (n15)",
@@ -17,6 +18,10 @@ LIBDOC = {
     "libmpr.so": "libmpr.so        -> /lib/libmpr.so        (n15)",
     "libBizFw.so": "libBizFw.so      -> /lib/libBizFw.so      (n15)",
     "libInfraFsys.so": "libInfraFsys.so  -> /lib/libInfraFsys.so  (n15)",
+    "bkp": "libbackup.so      -> /lib/libbackup.so      (V1.77 WiFi 5GHz)",
+    "wlr": "libWlanResource.so -> /lib/libWlanResource.so (V1.77 WiFi 5GHz)",
+    "ns": "libNetService.so  -> /lib/libNetService.so  (V1.77 WiFi 5GHz)",
+    "nfc": "libInfraNfc.so    -> /lib/libInfraNfc.so    (V1.77 WiFi 5GHz)",
 }
 
 groups: "OrderedDict[str, list]" = OrderedDict()

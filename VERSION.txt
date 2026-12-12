@@ -1,10 +1,37 @@
 A7R3A 拓展菜单
-版本：V1.76（本地累计版，未推送远端）
+版本：V1.77（本地累计版，未推送远端）
 项目名：A7R3A-拓展菜单（A7R3A Expanded Menu）
 性质：纯 RAM 注入 · 低风险 · 未固化（不写 Flash，拔电池即完全恢复）
 适用：ILCE-7RM3A（A7R3A），fw 1.00 / build 37161_01.2021032401
-日期：2026-12-13（V1.76）
+日期：2026-12-13（V1.77）
 作者：A7R3A port（基于 Kevin2651486613/a7r3-ram-extension-menu，MIT/GPL-3.0）
+
+V1.77（2026-12-13）——5GHz WiFi 多信道（移植上游 v3.10）
+  一、新增：第 2 页第 3 行「5GHz WiFi」六档
+  - 关闭 / 自动 / 信道 36 / 44 / 149 / 161；改完重开传输生效，免重启、免写盘。
+  - 上游 a7r3_wifi5g.c（371 行）整文件移植到 local/modules/，纯用户态：
+    拦截 Wi-Fi 栈自己的 Backup_* GOT 槽虚拟化 NVRAM 回读，并把
+    libNetService 里三处频段立即数改 2.4G↔5G（1 处 movs r0,#1、1 处 r1）。
+  二、偏移（按 R3A 语义重解，全部进 tools/resolve_table.py）
+  - 新增 4 个库：libbackup / libWlanResource / libNetService / libInfraNfc；
+  - 9 条 got/func 全部 PASS：libbackup 四个导出、libWlanResource 两个槽、
+    libInfraNfc 一个槽与 libbackup 一样与 R3 相同；**libNetService 的两个
+    Backup_* 槽在 R3A 上移位**：Backup_read 0xa7228→0xa7288、Backup_write
+    0xa7fb0→0xa8010（照抄 R3 会挂错槽）；
+  - 新增解析器能力 kind="bytes"：4 条 .text 位点按字节断言（BYTES_OK）——
+    anchor d34a0023@0x5da10、0120@0x5dc70/0x5dcc2、0121@0x5dcd2。
+  三、失败闭环
+  - install() 先核对 5 个 GOT 槽可写、4 个 Backup_* 函数可读、anchor 与三处
+    imm8 字节匹配；任一不符则 ready=0，菜单行显示「未就绪」且不写任何内存。
+  - 写 NVRAM 一律走拦截回读，不落 Flash；移除时恢复全部 GOT 槽。
+  四、未做（已知）
+  - 没有 CONFIG.CFG 持久化，重启/重新注入后回到「关闭」（等 config 模块）。
+  五、产物
+  - addon_lut.so 677,940 B（SHA-256 8ccdd657…32179e）/ addon_release.so 516,204 B
+    （111d1a40…dd4454，Release 不含本模块，该行为弱桩、显示未就绪）
+    / addon_core.so 518,952 B；三者强未定义 0。
+  - 内核模块未改（e_flags 0x05000200、.bss 330,496 B、22,836 B）。
+  本轮仍只做本地提交，未推送远端。
 
 V1.76（2026-12-13）——去掉「Fn 触摸」状态行
   一、菜单

@@ -4,6 +4,79 @@
 
 ---
 
+## 2026-12-13 · 5GHz WiFi 多信道（V1.77，本地累计版，未推送）
+
+### 上游实现（读一遍再动手）
+
+`a7r3_wifi5g.c`（371 行，v3.10）不碰固件文件，只做两件事：
+
+1. **虚拟化 NVRAM 回读**：拦 Wi-Fi 栈自己调用的 `Backup_*` GOT 槽（`libWlanResource`
+   两个、`libNetService` 两个、`libInfraNfc` 一个），按三个 backup id 返回"5GHz 已启用 /
+   表索引 2 / 频段 0x02 + 信道"；写回则直接吞掉。
+2. **改频段立即数**：`libNetService.so` 的 `NsP2PStartGroupOwner` 路径上三处
+   `movs r0,#1` / `movs r1,#1`（2.4G），启动 5G 前置 `0x02`，关闭复位 `0x01`；
+   改完 `mprotect` 复位 + 刷 icache。
+
+### 偏移：三个"与 R3 相同"，两个"必须重解"
+
+先把 13 个硬编码地址全部搬进 `tools/resolve_table.py`（新增 4 个库、9 条 got/func），
+再让解析器给出 R3A 的值：
+
+| key | R3 | R3A | 判定 |
+|---|---|---|---|
+| `LIBBKP_READ_REAL` | `0x1205` | `0x1205` | PASS（libbackup 与 R3 同） |
+| `LIBBKP_READ_4B_REAL` | `0x1235` | `0x1235` | PASS |
+| `LIBBKP_WRITE_REAL` | `0x1359` | `0x1359` | PASS |
+| `LIBBKP_NREAD_REAL` | `0x169d` | `0x169d` | PASS |
+| `WLR_BACKUP_READ_GOT` | `0x8210` | `0x8210` | PASS |
+| `WLR_BACKUP_READ4B_GOT` | `0x8384` | `0x8384` | PASS |
+| `NFC_BACKUP_NREAD_GOT` | `0xe360` | `0xe360` | PASS |
+| `NS_BACKUP_READ_GOT` | `0xa7228` | **`0xa7288`** | PASS（**位置变了**） |
+| `NS_BACKUP_WRITE_GOT` | `0xa7fb0` | **`0xa8010`** | PASS（**位置变了**） |
+
+这正是施工单红线第 3 条要防的：`libNetService` 的 GOT 布局在 R3A 上整体后移了约
+`0x60`，照抄 R3 会把两个钩子写到相邻符号的槽上——那种错误在日志里看不出来，
+只会表现成"起了 5G 但信道不对/写回被吞"。
+
+4 处 `.text` 位点没有符号可查，所以给解析器加了 **`kind="bytes"`**：给定期望字节
+（`d3 4a 00 23` / `01 20` / `01 20` / `01 21`），在目标偏移逐字节比对，输出
+`BYTES_OK` / `BYTES_MISMATCH`。四条全 `BYTES_OK`，说明该函数在 R3A 上与 R3 是同一份代码。
+
+### 落点
+
+| 文件 | 改动 |
+|---|---|
+| `local/modules/a7r3_wifi5g.c` / `.h` | 上游整文件；13 个地址换成 `#include "a7r3a_offsets.h"`，`BKP_ID_*` 留在文件内 |
+| `tools/resolve_table.py` | +4 库、9 条 got/func、4 条 bytes、新增 `kind="bytes"` 分支 |
+| `tools/gen_header.py` | 新库加入 `ORDER`/`LIBDOC`，生成独立段 |
+| `local/modules/a7r3_native_tab7.c` | 第 2 页插入第 3 行「5GHz WiFi」六档（页 4→5 行）、proc `0x7f21`、串 `0x175..0x17b`、get/set hook、`do_reset_all` |
+| `local/a7r3a_entry.c` | `a7r3_wifi5g_install()`（staple 之后）/ `remove` |
+| `local/a7r3a_stubs.c` | 9 个弱桩（`-Core` / `-Release` 用） |
+| `build.ps1` | 完整版加 `a7r3_wifi5g.c`（Release 不含：保守包保持原样，该行显示"未就绪"） |
+
+### 失败闭环
+
+`a7r3_wifi5g_install()` 逐项校验：`libbackup/libWlanResource/libNetService/libInfraNfc`
+都存在 → 5 个 GOT 槽可写 → anchor 与三处 imm8 字节匹配，**全部通过才挂槽**。
+任何一步失败：`SDK_WIFI5G_READY=0`，`ready=0`，菜单行说明变「Wi-Fi 模块未就绪」，
+内存一个字节都没改。移除时按保存的原始值还原全部 GOT 槽。
+
+### 默认值与持久化
+
+默认「关闭」；没有 `CONFIG.CFG`，重新注入后回到关闭（`config` 模块落地后再接）。
+
+### 上机验收
+
+1. 第 7 大类 → 第 2 页：**5 行**，第 3 行「5GHz WiFi」；点开是 6 档；
+2. 选「信道 149」→ 退出菜单 → 重开 Wi-Fi 传输 → 手机应看到 5GHz 热点（信道 149）；
+3. 日志：`SDK_WIFI5G_READY=0x10000`、`SDK_WIFI5G_MODE=0x495`（mode 4 → ch 149）、
+   `SDK_WIFI5G_HITS` 随连接请求增长；
+4. 选「关闭」→ 重开传输 → 回到 2.4G；`SDK_WIFI5G_MODE=0x0`；
+5. 拔电池 10 秒 → 完全恢复原厂（不写 Flash）；
+6. 若显示「Wi-Fi 模块未就绪」→ 把 `SDK_WIFI5G_READY=` 与是否出现 `SDK_WIFI5G_MPROT=FAIL` 发我。
+
+---
+
 ## 2026-12-13 · 去掉「Fn 触摸」状态行（V1.76，本地累计版，未推送）
 
 ### 起因
