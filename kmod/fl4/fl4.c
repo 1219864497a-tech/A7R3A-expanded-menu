@@ -1142,6 +1142,210 @@ static long staple_control(unsigned long cmd)
     return -22;
 }
 
+/* ------------------------------------------------------------------ */
+/* Video enhancement (V1.80): encoder-entry site only                 */
+/*                                                                     */
+/* The A7R3 v3.10 design patches five 12-byte prologues in av-cam.     */
+/* This build ships ONLY the encoder entry: it rewrites the param      */
+/* block the encoder fills in (tar/nal/cpb rate words, level, GOP N/M) */
+/* which is what "150M / 200M / 250M + short GOP" needs.               */
+/*                                                                     */
+/* Not shipped: the three DM (sensor-readout) sites for 1080p          */
+/* oversampling, and the cfg site for H.265 - the latter needs         */
+/* a7r3_hevc_mux, whose seven xavcIfo_* addresses are not exported by  */
+/* this firmware's libmpr.  See docs/VIDEO-R3A.md.                     */
+/* ------------------------------------------------------------------ */
+#define VID_ENC_VA      0x639F04B8u   /* A7R3: 0x639E1A4C, +0xEA6C */
+#define VID_ENC_LEN     12u
+
+/* push {r4,r5,r6,r7,r8,lr} ; mov r5,r0 ; ldrb.w r3,[r0,#0x804] ; sub sp,#0x20
+ * Byte-identical to the A7R3 block upstream patches (verified in av-cam.bin
+ * at file offset 0x42A4B8). */
+static const unsigned char vid_enc_orig[VID_ENC_LEN] = {
+    0x2d, 0xe9, 0xf0, 0x41, 0x05, 0x46, 0x90, 0xf8, 0x04, 0x38, 0x88, 0xb0
+};
+
+/* Declared in fl4_stubs.S: replays the 12 replaced bytes and continues at
+ * site+12, so the encoder's own epilogue returns into our C wrapper. */
+extern int fl4_entry_videnc_body(void *enc_obj, void *start_param);
+
+static volatile A7r3VideoConfig video_cfg;
+static volatile uint32_t vid_hits;
+static volatile uint32_t vid_applied;
+static volatile int vid_state;          /* -1 unknown, 0 unpatched, 1 patched */
+static unsigned char vid_enc_patch[VID_ENC_LEN];
+
+static int video_probe_live(void)
+{
+    const unsigned char *live = (const unsigned char *)VID_ENC_VA;
+    int seen = 0;
+
+    if (bytes_equal(live, vid_enc_orig, VID_ENC_LEN))
+        seen |= 1;
+    if (bytes_equal(live, vid_enc_patch, VID_ENC_LEN))
+        seen |= 2;
+    if (seen == 1)
+        return 0;
+    if (seen == 2)
+        return 1;
+    return -1;                          /* neither known state: refuse */
+}
+
+struct vid_job { int on; };
+
+static int do_video_switch(void *arg)
+{
+    struct vid_job *job = (struct vid_job *)arg;
+    const unsigned char *want = job->on ? vid_enc_patch : vid_enc_orig;
+    const unsigned char *other = job->on ? vid_enc_orig : vid_enc_patch;
+
+    if (bytes_equal((const unsigned char *)VID_ENC_VA, want, VID_ENC_LEN))
+        return 0;
+    if (!bytes_equal((const unsigned char *)VID_ENC_VA, other, VID_ENC_LEN))
+        return -22;                     /* only move between the two states */
+    if (safe_write((void *)VID_ENC_VA, want, VID_ENC_LEN) != 0)
+        return -5;
+    flush_line(VID_ENC_VA);
+    flush_line(VID_ENC_VA + VID_ENC_LEN - 1u);
+    __asm__ volatile("dsb" ::: "memory");
+    if (!bytes_equal((const unsigned char *)VID_ENC_VA, want, VID_ENC_LEN))
+        return -5;
+    return 0;
+}
+
+static int video_apply(int on)
+{
+    struct vid_job job;
+    int rc;
+
+    job.on = on ? 1 : 0;
+    rc = stop_machine(do_video_switch, &job, 0);
+    if (rc == 0) {
+        on_each_cpu(invalidate_instructions, 0, 1);
+        vid_state = job.on;
+        printk("a7r3_fl4: video %s\n", job.on ? "hooked" : "unhooked");
+    }
+    return rc;
+}
+
+/* ---- called from the patched encoder entry ----------------------- */
+int fl4_video_enc_entry(void *enc_obj, void *start_param)
+{
+    int ret = fl4_entry_videnc_body(enc_obj, start_param);
+    uint8_t *sp = (uint8_t *)start_param;
+    uint8_t *eo = (uint8_t *)enc_obj;
+    uint32_t flags, mbps, gop_mode, stype;
+    int modified = 0;
+
+    if (!ret || !enc_obj || !start_param)
+        return ret;
+
+    stype = *(const volatile uint32_t *)(uintptr_t)(eo + 0x6F8u);
+    vid_hits++;
+    flags = video_cfg.flags;
+    mbps = video_cfg.bitrate_mbps;
+    gop_mode = video_cfg.gop_mode;
+
+    /* stype 4 = XAVC S 4K; the param block layout below was confirmed by
+     * disassembling this very function on the A7R3A image. */
+    if ((flags & A7R3_VID_FLAG_ENABLED) && stype == 4u) {
+        if (mbps > 0u) {
+            uint32_t tar_bps, nal_bps, cpb_bits, tar_v1, nal_v1, cpb_v1;
+            uint8_t cur_lvl, new_lvl;
+
+            if (mbps < 60u)
+                mbps = 60u;
+            else if (mbps > 260u)
+                mbps = 260u;
+
+            tar_bps = (mbps - 3u) * 1000000u;
+            tar_v1 = (tar_bps >> 6) - 1u;
+            nal_bps = mbps * 1000000u;
+            nal_v1 = (nal_bps >> 13) - 1u;
+            cpb_bits = (mbps + 4u) * 1000000u;
+            if (cpb_bits > 192000000u)
+                cpb_bits = 192000000u;
+            cpb_v1 = (cpb_bits >> 9) - 1u;
+
+            *(volatile uint32_t *)(uintptr_t)(sp + 0xACu) = (tar_v1 << 8);
+            *(volatile uint32_t *)(uintptr_t)(sp + 0xB0u) = (nal_v1 << 8) | 7u;
+            *(volatile uint32_t *)(uintptr_t)(sp + 0xB4u) = (cpb_v1 << 8) | 5u;
+
+            cur_lvl = *(const volatile uint8_t *)(uintptr_t)(sp + 0xA0u);
+            new_lvl = cur_lvl;
+            if (mbps > 240u && new_lvl < 52u)
+                new_lvl = 52u;
+            else if (mbps > 62u && new_lvl < 51u)
+                new_lvl = 51u;
+            *(volatile uint8_t *)(uintptr_t)(sp + 0xA0u) = new_lvl;
+            modified = 1;
+        }
+        if (gop_mode == A7R3_VID_GOP_SHORT || gop_mode == A7R3_VID_GOP_ULTRA) {
+            uint16_t orig_n = *(const volatile uint16_t *)(uintptr_t)(sp + 0x98u);
+            uint16_t orig_m = *(const volatile uint16_t *)(uintptr_t)(sp + 0x9Au);
+
+            if (orig_n >= 8u) {
+                uint16_t new_n = (gop_mode == A7R3_VID_GOP_ULTRA)
+                               ? 6u : (uint16_t)(orig_n >> 1);
+                if (new_n < 6u)
+                    new_n = 6u;
+                *(volatile uint16_t *)(uintptr_t)(sp + 0x98u) = new_n;
+                if (orig_m >= orig_n) {
+                    *(volatile uint16_t *)(uintptr_t)(sp + 0x9Au) =
+                        (orig_m == orig_n) ? new_n : (uint16_t)(new_n * 2u);
+                }
+                modified = 1;
+            }
+        }
+        if (modified)
+            vid_applied++;
+    }
+    return ret;
+}
+
+static long video_control(const void *buf, unsigned long count)
+{
+    A7r3VideoConfig cfg;
+    int want_on;
+
+    if (count == A7R3_VID_CMD_HITS)
+        return (long)vid_hits;
+    if (count == A7R3_VID_CMD_APPLIED)
+        return (long)vid_applied;
+    if (count == A7R3_VID_CMD_QUERY)
+        return (long)((vid_state >= 0) ? vid_state : -22);
+    if (count == A7R3_VID_CMD_UNHOOK) {
+        video_cfg.flags = 0u;
+        video_cfg.magic = A7R3_VID_MAGIC;
+        dmb_ish();
+        if (video_probe_live() < 0)
+            return -22;
+        return video_apply(0);
+    }
+    if (count != (unsigned long)sizeof(cfg) || !buf)
+        return -22;
+    {
+        const uint8_t *src = (const uint8_t *)buf;
+        unsigned int i;
+        for (i = 0u; i < sizeof(cfg); i++)
+            ((uint8_t *)&cfg)[i] = src[i];
+    }
+    if (cfg.magic != A7R3_VID_MAGIC)
+        return -22;
+
+    video_cfg.flags = cfg.flags;
+    video_cfg.bitrate_mbps = cfg.bitrate_mbps;
+    video_cfg.gop_mode = cfg.gop_mode;
+    video_cfg.oversample = 0u;
+    video_cfg.magic = A7R3_VID_MAGIC;
+    dmb_ish();
+
+    want_on = (cfg.flags & A7R3_VID_FLAG_ENABLED) ? 1 : 0;
+    if (video_probe_live() < 0)
+        return -22;                     /* running image differs: refuse */
+    return video_apply(want_on);
+}
+
 static long control(unsigned int fd, const void *buf, unsigned long count)
 {
     uint32_t sel = snapshots[generation & 1u].sel;
@@ -1155,6 +1359,8 @@ static long control(unsigned int fd, const void *buf, unsigned long count)
         return (fd == A7R3_LUT_FD_LOAD) ? stage_look(buf, count)
                                         : catalog_control(count, packed);
     }
+    if (fd == A7R3_LUT_FD_VIDEO)
+        return video_control(buf, count);
     if (fd == A7R3_LUT_FD_BULB14) {
         long rc;
         bulb14_note_state();
@@ -1328,6 +1534,16 @@ int init_module(void)
     publish(0u, 15u);
 
     setup_sites();
+
+    /* Video: build the jump patch up front so a later SET only has to swap
+     * bytes.  vid_state reflects what the running image looks like now. */
+    build_movwt_jump(vid_enc_patch, (uint32_t)(uintptr_t)&fl4_video_enc_entry, 0);
+    vid_state = video_probe_live();
+    vid_hits = 0u;
+    vid_applied = 0u;
+    video_cfg.magic = A7R3_VID_MAGIC;
+    video_cfg.flags = 0u;
+    dmb_ish();
 
 #ifdef FL4_DRYRUN
     /* Read-only probe build: report what the *running* av-cam looks like and
