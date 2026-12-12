@@ -19,7 +19,7 @@ if errorlevel 1 (
 
 color 0A
 cd /d "%~dp0"
-title A7R3A Expanded Menu V1.71.1 (LUT 200% fix / STAPLE / live LUT panel / .zplook)
+title A7R3A Expanded Menu V1.71.2 (strength by look type / LUT 200% fix / STAPLE)
 echo Starting... (log: inject-log.txt)
 echo   [1/2] FL4 kernel module  (RAM only, enables the LUT page)
 echo   [2/2] menu module .so

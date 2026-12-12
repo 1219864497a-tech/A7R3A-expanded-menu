@@ -277,7 +277,7 @@ static void scale_grid(uint32_t *dest, const uint32_t *src, int s_q10)
 }
 
 static void build_color(volatile A7r3LiveSnapshot *out, const A7r3LookSlotPacket *look,
-                        int blend, int saturation)
+                        int blend, int mat_blend, int saturation)
 {
     static const int16_t eye[9] = { 1024, 0, 0, 0, 1024, 0, 0, 0, 1024 };
     static const int weights[3] = { 306, 601, 117 };
@@ -285,8 +285,16 @@ static void build_color(volatile A7r3LiveSnapshot *out, const A7r3LookSlotPacket
     int gain;
     unsigned int i, row, col, k;
 
-    for (i = 0; i < 9u; i++)
-        matrix[i] = eye[i] + (((look->matrix[i] - eye[i]) * blend + 512) >> 10);
+    for (i = 0; i < 9u; i++) {
+        int v = eye[i] + (((look->matrix[i] - eye[i]) * mat_blend + 512) >> 10);
+        /* Keep extrapolated entries inside the box the loader validated, so a
+         * relative look can never push the pipeline outside its range. */
+        if (v < -4096)
+            v = -4096;
+        else if (v > 4096)
+            v = 4096;
+        matrix[i] = v;
+    }
     gain = 1024 + saturation * 64;
     for (row = 0; row < 3u; row++) {
         for (col = 0; col < 3u; col++) {
@@ -317,6 +325,8 @@ static void publish(uint32_t sel, uint32_t mask)
     const A7r3LookSlotPacket *look = sel ? &catalog[sel - 1u] : 0;
     unsigned int strength = adjust.strength10;
     int blend;
+    int blend_soft;
+    int mat_blend;
     int low = adjust.contrast - adjust.shadows;
     int high = adjust.contrast + adjust.highlights;
     unsigned int floor = (unsigned int)adjust.fade * 18u;
@@ -330,6 +340,25 @@ static void publish(uint32_t sel, uint32_t mask)
     else if (strength > A7R3_LUT_STRENGTH_MAX)
         strength = A7R3_LUT_STRENGTH_MAX;
     blend = (int)((strength * 52429u + 256u) >> 9);
+
+    /* Above 100% the strength scales how far the look departs from stock.
+     *   - relative (.zplook) matrix: the stored matrix is a delta that is
+     *     multiplied by the stock matrix, so scaling it past 100% is exactly
+     *     "the same grade, stronger" -- keep the full 1.0..2.0 range.
+     *   - absolute (ZVLOOK01/.bin) matrix: the stored matrix *is* the target
+     *     rendering, so 2M-I is no longer that look and can invert it (a
+     *     monochrome look picks up a colour cast).  Hold those at the authored
+     *     100% and let the grid delta + tone curve carry the extra strength.
+     * The tone curve, the 8 coefficients and the 7-bit grid are deltas too, but
+     * extrapolating them 2x lifts blacks and rails the grid, so the upper half
+     * runs on a 3/8 knee: 200% -> 1.375x. */
+    blend_soft = blend;
+    mat_blend = blend;
+    if (blend > 1024) {
+        blend_soft = 1024 + ((blend - 1024) * 3) / 8;
+        if (!look || !(look->flags & A7R3_LUT_SLOT_FLAG_MATRIX_MUL))
+            mat_blend = 1024;
+    }
 
     out->generation = next;
     out->sel = sel;
@@ -345,10 +374,10 @@ static void publish(uint32_t sel, uint32_t mask)
     out->grid = FL4_ZERO_GRID_1620;
 
     if (look) {
-        build_color(out, look, blend, adjust.saturation);
+        build_color(out, look, blend_soft, mat_blend, adjust.saturation);
         if (look->grid_enabled) {
             uint32_t *grid = publish_grid[next & 1u][strength - 1u];
-            scale_grid(grid, look->grid1620, blend);
+            scale_grid(grid, look->grid1620, blend_soft);
             out->grid = grid;
         }
     }
@@ -356,7 +385,7 @@ static void publish(uint32_t sel, uint32_t mask)
     for (i = 0; i < 96u; i++) {
         int base = (int)FL4_STOCK_GAMMA[i];
         int target = look ? (int)look->gamma96[i] : base;
-        int x = base + (((target - base) * blend + 512) >> 10);
+        int x = base + (((target - base) * blend_soft + 512) >> 10);
         uint32_t y = a7r3_lut_tone_ordinate(x, low, high, floor);
         if (y < prev)
             y = prev;
