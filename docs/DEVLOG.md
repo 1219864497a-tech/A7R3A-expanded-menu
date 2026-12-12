@@ -55,6 +55,18 @@ movs  r3,#1 ; str.w r3,[r4,#0x360]          ← 收尾时自己写成 1
 `g_p2_nodes` 大小 `0xC8 = 5×40`、`g_p2_ptrs` `0x14 = 5 ptr`、`g_p2_fnstat_recs` `0x48 = 6×12`、
 `g_fn_title` 32 B —— 版本行/状态行都在树里。
 
+### 遗留（本轮明确不做）
+
+- **上层选项面板没有触摸**。上游也只做了 2×6 这一层：整份 `a7r3_menu_touch.c` 里只有一个
+  Fn 命中测试（`y 304..428`、`x/107`），上层只在选中后被 `open_upper`/`update_arrows` 打开。
+  当前上层列表用机身方向键 / 后拨轮 / OK 操作；再点同一格或换一格仍可重新打开。
+- **A5（上半屏左右滑 = 后拨轮）未接**。上游 `84d19d1` 的 `gesture.c` 已经有
+  `FN_SWIPE_SPLIT_Y 304` / `FN_SWIPE_STEP_PX 46` / 冷却 55 ms 的 `GES_FN_SWIPE`；
+  本仓 `a7r3_menu_touch_fn_dial_step()` 已实现（含 12 ms 键触发与 120 ms 结果等待），
+  差的是手势侧的调用者。接法：整文件覆盖 `local/modules/a7r3_gesture.c`（不动 vendor）。
+- **上层直点**（点第几行就选第几项）需要新一轮逆向：定位上层列表对象、行数 / 当前行 /
+  每行 item id 的偏移，再像菜单弹窗那样合成 UP/DOWN+OK。未开始。
+
 ### 产物
 
 `addon_lut.so` **657,332 B**、`addon_release.so` **510,552 B**、`addon_core.so` 514,840 B，
