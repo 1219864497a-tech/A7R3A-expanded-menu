@@ -464,6 +464,54 @@ SPEC = [
          r3=0x0005dcc2, port=0x0005dcc2, note="NsMiscIsSupportChannel: movs r0,#1"),
     dict(k="NS_GO_SITE_RANDSEL", lib="ns", kind="bytes", pattern="01 21",
          r3=0x0005dcd2, port=0x0005dcd2, note="NsMiscRandomSelectFreq: movs r1,#1"),
+
+    # ---- Focus bracketing (V1.78) ---------------------------------------
+    # Every one of these was found by mangled name in viewUnified2.so on this
+    # firmware.  (Upstream also defines VU2_STEP_FOCUS_NEAR/FAR and the two
+    # capture entry points, but never references them - dead code, dropped.)
+    dict(k="VU2_WPH_FOCUS_DRIVE", lib="vu2", kind="func",
+         sym="_ZN34CmnViewModelWrpCameraWPHFocusDrive20setFocusWaterHousingEai",
+         r3=0x002E8DED, port=0x002E8F0D),
+    dict(k="VU2_GET_FOCUS_MODE", lib="vu2", kind="func",
+         sym="_ZN26CmnViewModelWrpCameraFocus12getFocusModeEv",
+         r3=0x003D19AD, port=0x003D1ACD),
+    dict(k="VU2_SET_FOCUS_MODE", lib="vu2", kind="func",
+         sym="_ZN26CmnViewModelWrpCameraFocus12setFocusModeEi",
+         r3=0x003D190D, port=0x003D1A2D),
+    dict(k="VU2_GET_FOCUS_DIST", lib="vu2", kind="func",
+         sym="_ZN26CmnViewModelWrpCameraFocus16getFocusDistanceEv",
+         r3=0x003D1C25, port=0x003D1D45),
+    dict(k="VU2_STOP_STILL_CAP", lib="vu2", kind="func",
+         sym="_ZN28CmnViewModelWrpStlRecCapture11stopCaptureEi",
+         r3=0x003CE579, port=0x003CE699),
+    dict(k="VU2_CAPTURE_STATUS", lib="vu2", kind="func",
+         sym="_ZN28CmnViewModelWrpStlRecCapture13captureStatusEv",
+         r3=0x003CE6E1, port=0x003CE801),
+    dict(k="VU2_START_CAP_UMREM", lib="vu2", kind="func",
+         sym="_ZN28CmnViewModelWrpStlRecCapture26StartStillCaptureFromUMRemEv",
+         r3=0x003CE731, port=0x003CE851),
+
+    # libObj's GOT slots for the three MprIf grouping calls ...
+    dict(k="LIBOBJ_MPR_PREREG_DCF_GOT", lib="libObj.so", kind="got",
+         sym="_ZN5MprIf25PreRegisterDcfContentSyncEmN3MPR5T_LTMENS0_10DcfObjInfoEttNS0_12CategoryTypeEmPb",
+         r3=0x0121B5A8, port=0x0121B6C0),
+    dict(k="LIBOBJ_MPR_END_GROUP_GOT", lib="libObj.so", kind="got",
+         sym="_ZN5MprIf18EndContentGroupingEPNS_23EndContentGroupingParamE",
+         r3=0x0121BC9C, port=0x0121BDB4),
+    dict(k="LIBOBJ_MPR_WRITE_STILL_GOT", lib="libObj.so", kind="got",
+         sym="_ZN5MprIf10WriteStillEPNS_15WriteStillParamEPN3MPR9StillInfoEm",
+         r3=0x0121C1DC, port=0x0121C2F4),
+    # ... and the real functions behind them (three-argument WriteStill: the
+    # two-argument overload is a different symbol and would be the wrong call).
+    dict(k="LIBMPR_PREREG_DCF_REAL", lib="libmpr.so", kind="func",
+         sym="_ZN5MprIf25PreRegisterDcfContentSyncEmN3MPR5T_LTMENS0_10DcfObjInfoEttNS0_12CategoryTypeEmPb",
+         r3=0x00882059, port=0x00872BC1),
+    dict(k="LIBMPR_END_GROUP_REAL", lib="libmpr.so", kind="func",
+         sym="_ZN5MprIf18EndContentGroupingEPNS_23EndContentGroupingParamE",
+         r3=0x0087CAA1, port=0x0086D609),
+    dict(k="LIBMPR_WRITE_STILL_REAL", lib="libmpr.so", kind="func",
+         sym="_ZN5MprIf10WriteStillEPNS_15WriteStillParamEPN3MPR9StillInfoEm",
+         r3=0x0087CA03, port=0x0086D56B),
 ]
 
 

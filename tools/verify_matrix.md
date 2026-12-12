@@ -129,3 +129,16 @@
 | NS_GO_SITE_SETBAND | ns | bytes | `0x0005DC70` | `0x0005DC70` | `0x0005DC70` | **BYTES_OK** | 01 20 @0x0005dc70 -> 01 20; NsMiscSetGOBand: movs r0,#1 (band) |
 | NS_GO_SITE_SUPPCH | ns | bytes | `0x0005DCC2` | `0x0005DCC2` | `0x0005DCC2` | **BYTES_OK** | 01 20 @0x0005dcc2 -> 01 20; NsMiscIsSupportChannel: movs r0,#1 |
 | NS_GO_SITE_RANDSEL | ns | bytes | `0x0005DCD2` | `0x0005DCD2` | `0x0005DCD2` | **BYTES_OK** | 01 21 @0x0005dcd2 -> 01 21; NsMiscRandomSelectFreq: movs r1,#1 |
+| VU2_WPH_FOCUS_DRIVE | vu2 | func | `0x002E8DED` | `0x002E8F0D` | `0x002E8F0D` | **PASS** | dynsym _ZN34CmnViewModelWrpCameraWPHFocusDrive20setFocusWaterHousingEai (thumb bit set) |
+| VU2_GET_FOCUS_MODE | vu2 | func | `0x003D19AD` | `0x003D1ACD` | `0x003D1ACD` | **PASS** | dynsym _ZN26CmnViewModelWrpCameraFocus12getFocusModeEv (thumb bit set) |
+| VU2_SET_FOCUS_MODE | vu2 | func | `0x003D190D` | `0x003D1A2D` | `0x003D1A2D` | **PASS** | dynsym _ZN26CmnViewModelWrpCameraFocus12setFocusModeEi (thumb bit set) |
+| VU2_GET_FOCUS_DIST | vu2 | func | `0x003D1C25` | `0x003D1D45` | `0x003D1D45` | **PASS** | dynsym _ZN26CmnViewModelWrpCameraFocus16getFocusDistanceEv (thumb bit set) |
+| VU2_STOP_STILL_CAP | vu2 | func | `0x003CE579` | `0x003CE699` | `0x003CE699` | **PASS** | dynsym _ZN28CmnViewModelWrpStlRecCapture11stopCaptureEi (thumb bit set) |
+| VU2_CAPTURE_STATUS | vu2 | func | `0x003CE6E1` | `0x003CE801` | `0x003CE801` | **PASS** | dynsym _ZN28CmnViewModelWrpStlRecCapture13captureStatusEv (thumb bit set) |
+| VU2_START_CAP_UMREM | vu2 | func | `0x003CE731` | `0x003CE851` | `0x003CE851` | **PASS** | dynsym _ZN28CmnViewModelWrpStlRecCapture26StartStillCaptureFromUMRemEv (thumb bit set) |
+| LIBOBJ_MPR_PREREG_DCF_GOT | libObj.so | got | `0x0121B5A8` | `0x0121B6C0` | `0x0121B6C0` | **PASS** | JUMP_SLOT sym=_ZN5MprIf25PreRegisterDcfContentSyncEmN3MPR5T_LTMENS0_10DcfObjInfoEttNS0_12CategoryTypeEmPb |
+| LIBOBJ_MPR_END_GROUP_GOT | libObj.so | got | `0x0121BC9C` | `0x0121BDB4` | `0x0121BDB4` | **PASS** | JUMP_SLOT sym=_ZN5MprIf18EndContentGroupingEPNS_23EndContentGroupingParamE |
+| LIBOBJ_MPR_WRITE_STILL_GOT | libObj.so | got | `0x0121C1DC` | `0x0121C2F4` | `0x0121C2F4` | **PASS** | JUMP_SLOT sym=_ZN5MprIf10WriteStillEPNS_15WriteStillParamEPN3MPR9StillInfoEm |
+| LIBMPR_PREREG_DCF_REAL | libmpr.so | func | `0x00882059` | `0x00872BC1` | `0x00872BC1` | **PASS** | dynsym _ZN5MprIf25PreRegisterDcfContentSyncEmN3MPR5T_LTMENS0_10DcfObjInfoEttNS0_12CategoryTypeEmPb (thumb bit set) |
+| LIBMPR_END_GROUP_REAL | libmpr.so | func | `0x0087CAA1` | `0x0086D609` | `0x0086D609` | **PASS** | dynsym _ZN5MprIf18EndContentGroupingEPNS_23EndContentGroupingParamE (thumb bit set) |
+| LIBMPR_WRITE_STILL_REAL | libmpr.so | func | `0x0087CA03` | `0x0086D56B` | `0x0086D56B` | **PASS** | dynsym _ZN5MprIf10WriteStillEPNS_15WriteStillParamEPN3MPR9StillInfoEm (thumb bit set) |

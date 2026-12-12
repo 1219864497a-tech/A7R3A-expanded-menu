@@ -19,7 +19,7 @@ if errorlevel 1 (
 
 color 0A
 cd /d "%~dp0"
-title A7R3A Expanded Menu V1.77 (5GHz WiFi / A5 rear-dial / STAPLE)
+title A7R3A Expanded Menu V1.78 (focus bracket / 5GHz WiFi / STAPLE)
 echo Starting... (log: inject-log.txt)
 echo   [1/2] FL4 kernel module  (RAM only, enables the LUT page)
 echo   [2/2] menu module .so

@@ -32,6 +32,7 @@
 | `i7` | 第 7 大类 | |
 | `gesture` | 双指放大 / 滑动 / **A5 上半屏滑动=后拨轮** | 需要 `i2`；A5 还要「菜单触摸控制」开着（`fn_belt_open()` 与 Fn 点击同源），日志 `SDK_GES_FNSTEP` |
 | `wifi5g` | **5GHz WiFi 六档**（V1.77） | 无独立门，随 entry 无条件 install；自校验失败即 `SDK_WIFI5G_READY=0` 且菜单行显示未就绪。日志 `SDK_WIFI5G_MODE` / `SDK_WIFI5G_HITS` |
+| `focus_bracket` | **包围对焦**（V1.78） | 只在完整版编译；自校验 13 条偏移，失败即行显示未就绪。运行时日志 `SDK_FB_READY` / `SDK_FB_SHOT` / `SDK_FB_CANCEL_KEY`；依赖快门音效的 RecCnt 心跳（`addon_nosfx` 会退化） |
 | `lut` | LUT 列表（只读） | 需要 `i1` |
 | `grid` | 画幅遮罩 | **8 条偏移未定**，预期 `SDK_MASK_MISMATCH` |
 

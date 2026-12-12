@@ -153,9 +153,18 @@ if ((-not $Core) -and (-not $Release)) {
         (Join-Path $src "modules\a7r3_staple_track.c"),
         (Join-Path $src "modules\a7r3_display_cal_compat.c"),
         # V1.77: 5GHz Wi-Fi channel selector (pure RAM; fails closed on its own)
-        (Join-Path $src "modules\a7r3_wifi5g.c")
+        (Join-Path $src "modules\a7r3_wifi5g.c"),
+        # V1.78: focus bracketing (needs the toast overlay + the SFX shot counter)
+        (Join-Path $src "modules\a7r3_focus_bracket.c")
     )
 }
+}
+# V1.78: the frame-buffer toast is compiled out by default; focus bracketing uses
+# it for its "PRESS SHUTTER / n of N" feedback, so enable it for the full build
+# only (Release and Core stay byte-for-byte what they were).
+$extra_defs = @()
+if ((-not $Core) -and (-not $Release) -and (-not $Minimal)) {
+    $extra_defs += '-DA7R3_FB_ENABLE_TOAST=1'
 }
 
 $zargs = @(
@@ -174,7 +183,7 @@ $zargs = @(
     '-I', (Join-Path $src "kmod"),
     '-I', (Join-Path $root "include"),
     '-o', $Out
-) + $sources + @(
+) + $extra_defs + $sources + @(
     (Join-Path $sys "libc-2.11.2.so"),
     (Join-Path $sys "libdl-2.11.2.so"),
     (Join-Path $sys "libpthread-2.11.2.so")

@@ -11,6 +11,7 @@
 #include "a7r3_staple_track.h"
 #include "a7r3_perf_fix.h"
 #include "a7r3_wifi5g.h"
+#include "a7r3_focus_bracket.h"
 #include "a7r3_sys.h"
 
 /* crash breadcrumb: the last hook entered is logged by the SIGSEGV handler */
@@ -92,7 +93,14 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_STAPLE           0x7f1e  /* STAPLE 追踪 AF */
 #define PROC_ID_EXT_VERSION          0x7f1f  /* V1.73: read-only plugin version row */
 #define PROC_ID_EXT_WIFI5G           0x7f21  /* V1.77: 5GHz Wi-Fi channel selector */
-#define PROC_ID_EXT_MAX              0x7f21
+#define PROC_ID_EXT_FB_SUBMENU       0x7f22  /* V1.78: focus bracket sub-menu */
+#define PROC_ID_EXT_FB_START         0x7f23
+#define PROC_ID_EXT_FB_SHOTS         0x7f24
+#define PROC_ID_EXT_FB_STEP          0x7f25
+#define PROC_ID_EXT_FB_DIR           0x7f26
+#define PROC_ID_EXT_FB_GROUP         0x7f27
+#define PROC_ID_EXT_FB_RETURN        0x7f28
+#define PROC_ID_EXT_MAX              0x7f28
 
 /* Custom synthetic string resource IDs */
 #define STR_SYN_BASE              0x7f010000u
@@ -215,8 +223,29 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_WIFI5G_CH149      0x7f01017au
 #define STR_SYN_WIFI5G_CH161      0x7f01017bu
 
+/* V1.78: 包围对焦（照上游 0x220..0x25b 原块；本仓到 0x1b0 为止都空着，
+ * 0x200 以上整段未用，所以沿用上游编号，方便与上游对照。 */
+#define STR_SYN_FB_SUB_T          0x7f010220u
+#define STR_SYN_FB_SUB_G          0x7f010221u
+#define STR_SYN_FB_START_T        0x7f010222u
+#define STR_SYN_FB_START_G        0x7f010223u
+#define STR_SYN_FB_SHOTS_T        0x7f010224u
+#define STR_SYN_FB_SHOTS_G        0x7f010225u
+#define STR_SYN_FB_STEP_T         0x7f010226u
+#define STR_SYN_FB_STEP_G         0x7f010227u
+#define STR_SYN_FB_DIR_T          0x7f010228u
+#define STR_SYN_FB_DIR_G          0x7f010229u
+#define STR_SYN_FB_DIR_FAR        0x7f01022au
+#define STR_SYN_FB_DIR_NEAR       0x7f01022bu
+#define STR_SYN_FB_RET_T          0x7f01022eu
+#define STR_SYN_FB_RET_G          0x7f01022fu
+#define STR_SYN_FB_SHOTS_BASE     0x7f010230u /* 8 items: 3..99 */
+#define STR_SYN_FB_STEP_BASE      0x7f010240u /* 10 items: 1..10 */
+#define STR_SYN_FB_GRP_T          0x7f01025au
+#define STR_SYN_FB_GRP_G          0x7f01025bu
+
 /* Shown by that row; keep in sync with VERSION.txt. */
-#define A7R3A_BUILD_VERSION       "V1.77"
+#define A7R3A_BUILD_VERSION       "V1.78"
 
 /* Exact 40-byte A7R3 CmnViewSettingNode layout */
 struct cmn_setting_prop_rec {
@@ -415,6 +444,15 @@ DECL_EXEC_ITEM  (g_p2_ver,    STR_SYN_VER_T,        STR_SYN_VER_G,        PROC_I
 /* V1.77: 5GHz Wi-Fi channel selector (upstream v3.10 a7r3_wifi5g). */
 DECL_TOGGLE_ITEM(g_p2_wifi5g, STR_SYN_WIFI5G_T,     STR_SYN_WIFI5G_G,     PROC_ID_EXT_WIFI5G)
 
+/* V1.78: 包围对焦 sub-menu (row + 1 page of 6) */
+DECL_SUBMENU_ITEM(g_sub_fb_root, STR_SYN_FB_SUB_T, STR_SYN_FB_SUB_G, PROC_ID_EXT_FB_SUBMENU)
+DECL_EXEC_ITEM  (g_fb_start,  STR_SYN_FB_START_T, STR_SYN_FB_START_G, PROC_ID_EXT_FB_START)
+DECL_TOGGLE_ITEM(g_fb_shots,  STR_SYN_FB_SHOTS_T, STR_SYN_FB_SHOTS_G, PROC_ID_EXT_FB_SHOTS)
+DECL_TOGGLE_ITEM(g_fb_step,   STR_SYN_FB_STEP_T,  STR_SYN_FB_STEP_G,  PROC_ID_EXT_FB_STEP)
+DECL_TOGGLE_ITEM(g_fb_dir,    STR_SYN_FB_DIR_T,   STR_SYN_FB_DIR_G,   PROC_ID_EXT_FB_DIR)
+DECL_TOGGLE_ITEM(g_fb_grp,    STR_SYN_FB_GRP_T,   STR_SYN_FB_GRP_G,   PROC_ID_EXT_FB_GROUP)
+DECL_TOGGLE_ITEM(g_fb_ret,    STR_SYN_FB_RET_T,   STR_SYN_FB_RET_G,   PROC_ID_EXT_FB_RETURN)
+
 /* A7R3A: style-3 sub-menu roots (native PAS_MenuListCategorizedItem). */
 DECL_SUBMENU_ITEM(g_sub_sfx_root, STR_SYN_SFX_SUB_T, STR_SYN_SFX_SUB_G, PROC_ID_EXT_SFX_SUBMENU)
 DECL_SUBMENU_ITEM(g_sub_lut_root, STR_SYN_LUT_SUB_T, STR_SYN_LUT_SUB_G, PROC_ID_EXT_LUT_SUBMENU)
@@ -486,6 +524,14 @@ DECL_OPT_REC(g_opt_wifi5g_m2, STR_SYN_WIFI5G_CH36,  STR_SYN_WIFI5G_G, 0u, 0u, 2u
 DECL_OPT_REC(g_opt_wifi5g_m3, STR_SYN_WIFI5G_CH44,  STR_SYN_WIFI5G_G, 0u, 0u, 3u)
 DECL_OPT_REC(g_opt_wifi5g_m4, STR_SYN_WIFI5G_CH149, STR_SYN_WIFI5G_G, 0u, 0u, 4u)
 DECL_OPT_REC(g_opt_wifi5g_m5, STR_SYN_WIFI5G_CH161, STR_SYN_WIFI5G_G, 0u, 0u, 5u)
+
+/* V1.78: 包围对焦 direction / group / return options */
+DECL_OPT_REC(g_opt_fb_dir_far,  STR_SYN_FB_DIR_FAR, STR_SYN_FB_DIR_G, 0u, 0u, 0u)
+DECL_OPT_REC(g_opt_fb_dir_near, STR_SYN_FB_DIR_NEAR, STR_SYN_FB_DIR_G, 0u, 0u, 1u)
+DECL_OPT_REC(g_opt_on_fb_grp,   SONY_STR_ON,  STR_SYN_FB_GRP_G, SONY_ICON_ON,  SONY_STAT_ON,  0u)
+DECL_OPT_REC(g_opt_off_fb_grp,  SONY_STR_OFF, STR_SYN_FB_GRP_G, SONY_ICON_OFF, SONY_STAT_OFF, 1u)
+DECL_OPT_REC(g_opt_on_fb_ret,   SONY_STR_ON,  STR_SYN_FB_RET_G, SONY_ICON_ON,  SONY_STAT_ON,  0u)
+DECL_OPT_REC(g_opt_off_fb_ret,  SONY_STR_OFF, STR_SYN_FB_RET_G, SONY_ICON_OFF, SONY_STAT_OFF, 1u)
 
 /* Live-view framing mask display style options (0=Semi, 1=Solid, 2=Line) */
 DECL_OPT_REC(g_opt_mstyle_m0, STR_SYN_MASK_STYLE_SEMI,  STR_SYN_MASK_STYLE_G, 0u, 0u, 0u)
@@ -587,6 +633,32 @@ static void *g_wifi5g_ptrs[6] = {
     &g_wifi5g_nodes[3], &g_wifi5g_nodes[4], &g_wifi5g_nodes[5]
 };
 
+/* V1.78: 包围对焦 option tables + sub-menu (1 page, 6 rows) */
+static struct cmn_setting_prop_rec g_fb_shots_opt_recs[A7R3_FB_SHOTS_COUNT][8];
+static struct cmn_setting_props g_fb_shots_opt_props[A7R3_FB_SHOTS_COUNT];
+static struct cmn_setting_node g_fb_shots_opt_nodes[A7R3_FB_SHOTS_COUNT];
+static void *g_fb_shots_ptrs[A7R3_FB_SHOTS_COUNT];
+
+static struct cmn_setting_prop_rec g_fb_step_opt_recs[A7R3_FB_STEP_COUNT][8];
+static struct cmn_setting_props g_fb_step_opt_props[A7R3_FB_STEP_COUNT];
+static struct cmn_setting_node g_fb_step_opt_nodes[A7R3_FB_STEP_COUNT];
+static void *g_fb_step_ptrs[A7R3_FB_STEP_COUNT];
+
+static struct cmn_setting_node g_fb_dir_nodes[2];
+static void *g_fb_dir_ptrs[2] = { &g_fb_dir_nodes[0], &g_fb_dir_nodes[1] };
+static struct cmn_setting_node g_fb_grp_nodes[2];
+static void *g_fb_grp_ptrs[2] = { &g_fb_grp_nodes[0], &g_fb_grp_nodes[1] };
+static struct cmn_setting_node g_fb_ret_nodes[2];
+static void *g_fb_ret_ptrs[2] = { &g_fb_ret_nodes[0], &g_fb_ret_nodes[1] };
+
+static struct cmn_setting_node g_sub_fb_nodes[6];
+static void *g_sub_fb_ptrs[6] = {
+    &g_sub_fb_nodes[0], &g_sub_fb_nodes[1], &g_sub_fb_nodes[2],
+    &g_sub_fb_nodes[3], &g_sub_fb_nodes[4], &g_sub_fb_nodes[5]
+};
+static struct cmn_setting_node g_sub_fb_page;
+static void *g_sub_fb_page_ptrs[1] = { &g_sub_fb_page };
+
 static struct cmn_setting_node g_mstyle_nodes[3];
 static void *g_mstyle_ptrs[3] = {
     &g_mstyle_nodes[0], &g_mstyle_nodes[1], &g_mstyle_nodes[2]
@@ -623,9 +695,9 @@ static void *g_p2_ptrs[5] = {
 };
 
 /* 第 3 页：LUT 四项（子菜单 / SD 卡包 / 风格 / 刷新） */
-static struct cmn_setting_node g_p3_nodes[4];
-static void *g_p3_ptrs[4] = {
-    &g_p3_nodes[0], &g_p3_nodes[1], &g_p3_nodes[2], &g_p3_nodes[3]
+static struct cmn_setting_node g_p3_nodes[5];
+static void *g_p3_ptrs[5] = {
+    &g_p3_nodes[0], &g_p3_nodes[1], &g_p3_nodes[2], &g_p3_nodes[3], &g_p3_nodes[4]
 };
 
 /* sub-menu rows: SFX (5) and LUT parameters (4) */
@@ -805,6 +877,13 @@ static void build_native_tree_nodes(unsigned node_vptr)
     init_seq_opt_table(node_vptr, g_lutv_sideopt_recs, g_lutv_sideopt_props,
                        g_lutv_sideopt_nodes, g_lutv_sideopt_ptrs,
                        2u, STR_SYN_LUTVIEW_SIDE_BASE, STR_SYN_LUTVIEW_SIDE_G);
+    /* V1.78: 包围对焦 张数(8 档) / 步幅(10 档) */
+    init_seq_opt_table(node_vptr, g_fb_shots_opt_recs, g_fb_shots_opt_props,
+                       g_fb_shots_opt_nodes, g_fb_shots_ptrs,
+                       A7R3_FB_SHOTS_COUNT, STR_SYN_FB_SHOTS_BASE, STR_SYN_FB_SHOTS_G);
+    init_seq_opt_table(node_vptr, g_fb_step_opt_recs, g_fb_step_opt_props,
+                       g_fb_step_opt_nodes, g_fb_step_ptrs,
+                       A7R3_FB_STEP_COUNT, STR_SYN_FB_STEP_BASE, STR_SYN_FB_STEP_G);
 
     /* page 1 */
     zero_node(&g_p1_nodes[0], node_vptr, g_ev_opt_ptrs,     2, &g_p1_ev_props);
@@ -827,11 +906,13 @@ static void build_native_tree_nodes(unsigned node_vptr)
     /* V1.73: read-only version row (no child options) */
     zero_node(&g_p2_nodes[4], node_vptr, NULL, 0, &g_p2_ver_props);
 
-    /* page 3: LUT 参数与浮窗子菜单 / SD 卡 LUT 包 / LUT 风格 / 刷新 SD 卡 LUT 包 */
+    /* page 3: LUT 参数与浮窗子菜单 / SD 卡 LUT 包 / LUT 风格 / 刷新 SD 卡 LUT 包 /
+     * V1.78: 包围对焦设置（子菜单） */
     zero_node(&g_p3_nodes[0], node_vptr, g_sub_lut_page_ptrs, 2, &g_sub_lut_root_props);
     zero_node(&g_p3_nodes[1], node_vptr, g_lut_pack_ptrs, A7R3_LUT_MAX_PACKS + 1, &g_p3_lut_pack_props);
     zero_node(&g_p3_nodes[2], node_vptr, g_lut_opt_ptrs, A7R3_LUT_MAX_TOTAL, &g_p3_lut_sel_props);
     zero_node(&g_p3_nodes[3], node_vptr, g_lut_scan_opt_ptrs, 2, &g_p3_lut_scan_props);
+    zero_node(&g_p3_nodes[4], node_vptr, g_sub_fb_page_ptrs, 1, &g_sub_fb_root_props);
 
     /* sub-menu rows */
     zero_node(&g_sub_sfx_nodes[0], node_vptr, g_sfx_mode_ptrs, 4, &g_p1_sfx_props);
@@ -858,9 +939,24 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_lut_p1_nodes[3], node_vptr, g_lutv_s1_ptrs,        2, &g_lutv_s1_props);
     zero_node(&g_sub_lut_pages[0], node_vptr, g_sub_lut_p1_ptrs, 4, &g_subpage_props);
 
+    /* V1.78: 包围对焦：1 个子页 6 行（开始/停止、张数、步幅、方向、以组显示、回原点） */
+    zero_node(&g_sub_fb_nodes[0], node_vptr, NULL,            0,                  &g_fb_start_props);
+    zero_node(&g_sub_fb_nodes[1], node_vptr, g_fb_shots_ptrs, A7R3_FB_SHOTS_COUNT, &g_fb_shots_props);
+    zero_node(&g_sub_fb_nodes[2], node_vptr, g_fb_step_ptrs,  A7R3_FB_STEP_COUNT,  &g_fb_step_props);
+    zero_node(&g_sub_fb_nodes[3], node_vptr, g_fb_dir_ptrs,   2,                  &g_fb_dir_props);
+    zero_node(&g_sub_fb_nodes[4], node_vptr, g_fb_grp_ptrs,   2,                  &g_fb_grp_props);
+    zero_node(&g_sub_fb_nodes[5], node_vptr, g_fb_ret_ptrs,   2,                  &g_fb_ret_props);
+    zero_node(&g_sub_fb_page, node_vptr, g_sub_fb_ptrs, 6, &g_subpage_props);
+    zero_node(&g_fb_dir_nodes[0], node_vptr, NULL, 0, &g_opt_fb_dir_far_props);
+    zero_node(&g_fb_dir_nodes[1], node_vptr, NULL, 0, &g_opt_fb_dir_near_props);
+    zero_node(&g_fb_grp_nodes[0], node_vptr, NULL, 0, &g_opt_on_fb_grp_props);
+    zero_node(&g_fb_grp_nodes[1], node_vptr, NULL, 0, &g_opt_off_fb_grp_props);
+    zero_node(&g_fb_ret_nodes[0], node_vptr, NULL, 0, &g_opt_on_fb_ret_props);
+    zero_node(&g_fb_ret_nodes[1], node_vptr, NULL, 0, &g_opt_off_fb_ret_props);
+
     zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 6, &g_page1_props);
     zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 5, &g_page2_props);
-    zero_node(&g_page_nodes[2], node_vptr, g_p3_ptrs, 4, &g_page3_props);
+    zero_node(&g_page_nodes[2], node_vptr, g_p3_ptrs, 5, &g_page3_props);
 
     zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 3, &g_tab7_props);
 }
@@ -958,6 +1054,14 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     static const char *const lut_fade_labels[10] = {
         "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
     };
+    /* V1.78: focus bracket labels (values match a7r3_focus_bracket's tables) */
+    static const char *const fb_shots_labels[A7R3_FB_SHOTS_COUNT] = {
+        "3张", "5张", "10张", "15张", "20张", "30张", "50张", "99张"
+    };
+    static const char *const fb_step_labels[A7R3_FB_STEP_COUNT] = {
+        "1 步", "2 步", "3 步", "4 步", "5 步",
+        "6 步", "7 步", "8 步", "9 步", "10 步"
+    };
 
     if (res_id >= STR_SYN_SFX_ITEM_BASE &&
         res_id < STR_SYN_SFX_ITEM_BASE + A7R3_SFX_MAX_TOTAL) {
@@ -980,6 +1084,12 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         return lut_lvl_labels[res_id - STR_SYN_LUT_LVL_BASE];
     if (res_id >= STR_SYN_LUT_FADE_BASE && res_id < STR_SYN_LUT_FADE_BASE + 10u)
         return lut_fade_labels[res_id - STR_SYN_LUT_FADE_BASE];
+    if (res_id >= STR_SYN_FB_SHOTS_BASE &&
+        res_id < STR_SYN_FB_SHOTS_BASE + (unsigned)A7R3_FB_SHOTS_COUNT)
+        return fb_shots_labels[res_id - STR_SYN_FB_SHOTS_BASE];
+    if (res_id >= STR_SYN_FB_STEP_BASE &&
+        res_id < STR_SYN_FB_STEP_BASE + (unsigned)A7R3_FB_STEP_COUNT)
+        return fb_step_labels[res_id - STR_SYN_FB_STEP_BASE];
 
     switch (res_id) {
     case STR_SYN_TAB_TITLE:   return "拓展菜单";
@@ -1139,6 +1249,27 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_WIFI5G_CH44:       return "信道 44";
     case STR_SYN_WIFI5G_CH149:      return "信道 149";
     case STR_SYN_WIFI5G_CH161:      return "信道 161";
+    /* V1.78: 包围对焦 */
+    case STR_SYN_FB_SUB_T:    return "包围对焦设置";
+    case STR_SYN_FB_SUB_G:    return "进入二级菜单设置包围对焦张数、步幅、方向并启动拍摄";
+    case STR_SYN_FB_START_T:
+        return a7r3_focus_bracket_is_running() ? "停止包围对焦" : "开始包围对焦";
+    case STR_SYN_FB_START_G:
+        return a7r3_focus_bracket_is_ready()
+            ? "返回取景页并提示等待按快门，对好焦点按快门后自动开始包围对焦"
+            : "对焦模块未就绪（焦点/拍摄 API 未解析），当前不可用";
+    case STR_SYN_FB_SHOTS_T:  return "拍摄张数";
+    case STR_SYN_FB_SHOTS_G:  return "设置包围对焦序列的最大拍摄张数（到限位自动停机）";
+    case STR_SYN_FB_STEP_T:   return "对焦步幅";
+    case STR_SYN_FB_STEP_G:   return "设置每两张照片之间步进马达移动的步数（1 至 10 步）";
+    case STR_SYN_FB_DIR_T:    return "步进方向";
+    case STR_SYN_FB_DIR_G:    return "设置对焦点移动方向：由近到远或由远到近";
+    case STR_SYN_FB_DIR_FAR:  return "近 -> 远";
+    case STR_SYN_FB_DIR_NEAR: return "远 -> 近";
+    case STR_SYN_FB_RET_T:    return "拍完回原点";
+    case STR_SYN_FB_RET_G:    return "拍摄结束后自动退回起始焦点并恢复原对焦模式";
+    case STR_SYN_FB_GRP_T:    return "照片以组显示";
+    case STR_SYN_FB_GRP_G:    return "将同一次包围对焦拍摄的照片合并为原生连拍组（需开启相机连拍组显示）";
     case STR_SYN_RESET_T:     return "恢复全部默认设置";
     case STR_SYN_RESET_G:     return "弹窗确认后，把增强开关、LUT 参数与 UI 加速恢复默认";
     case STR_SYN_RESET_NO:    return "取消";
@@ -1352,6 +1483,24 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
         case PROC_ID_EXT_WIFI5G:
             *out_val = a7r3_wifi5g_get_mode();
             return 1;
+        case PROC_ID_EXT_FB_START:
+            *out_val = 0;
+            return 1;
+        case PROC_ID_EXT_FB_SHOTS:
+            *out_val = a7r3_focus_bracket_get_shots_idx();
+            return 1;
+        case PROC_ID_EXT_FB_STEP:
+            *out_val = a7r3_focus_bracket_get_step_idx();
+            return 1;
+        case PROC_ID_EXT_FB_DIR:
+            *out_val = a7r3_focus_bracket_get_dir();
+            return 1;
+        case PROC_ID_EXT_FB_GROUP:
+            *out_val = a7r3_focus_bracket_get_group_photos() ? 0 : 1;
+            return 1;
+        case PROC_ID_EXT_FB_RETURN:
+            *out_val = a7r3_focus_bracket_get_auto_return() ? 0 : 1;
+            return 1;
         case PROC_ID_EXT_LUT_PACK:
             *out_val = a7r3_lut_get_pack();
             return 1;
@@ -1457,6 +1606,21 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
             return 1;
         case PROC_ID_EXT_WIFI5G:
             a7r3_wifi5g_set_mode(val);
+            return 1;
+        case PROC_ID_EXT_FB_SHOTS:
+            a7r3_focus_bracket_set_shots_idx(val);
+            return 1;
+        case PROC_ID_EXT_FB_STEP:
+            a7r3_focus_bracket_set_step_idx(val);
+            return 1;
+        case PROC_ID_EXT_FB_DIR:
+            a7r3_focus_bracket_set_dir(val);
+            return 1;
+        case PROC_ID_EXT_FB_GROUP:
+            a7r3_focus_bracket_set_group_photos(val == 0 ? 1 : 0);
+            return 1;
+        case PROC_ID_EXT_FB_RETURN:
+            a7r3_focus_bracket_set_auto_return(val == 0 ? 1 : 0);
             return 1;
         case PROC_ID_EXT_LUT_PACK:
             a7r3_lut_set_pack(val);
@@ -1595,6 +1759,7 @@ static void do_reset_all(void)
     a7r3_shutter_sfx_reset();
     a7r3_perf_fix_reset();
     a7r3_wifi5g_reset();
+    a7r3_focus_bracket_reset();
     /* V1.50: UI 60 fps is the default state, so "restore all defaults" turns it
      * back on (perf_fix_reset() itself restores the module's stock state). */
     if (a7r3_perf_fix_is_ready())
@@ -1622,6 +1787,10 @@ static int mgr_exec_hook(void *mgr, int proc_id)
         case PROC_ID_EXT_LUTVIEW_OPEN:
             a7r3_lut_view_request_open_from_menu();
             a7r3_log_hex("SDK_TAB7_LVOPEN=", 1UL);
+            return 1;
+        case PROC_ID_EXT_FB_START:
+            a7r3_focus_bracket_start_or_stop();
+            a7r3_log_hex("SDK_TAB7_FBSTART=", (unsigned long)(a7r3_focus_bracket_is_running() ? 1u : 0u));
             return 1;
         default:
             return 1;

@@ -144,3 +144,21 @@ WEAK unsigned a7r3_wifi5g_get_channel(void) { return 0u; }
 WEAK int  a7r3_wifi5g_get_enabled(void) { return 0; }
 WEAK void a7r3_wifi5g_set_enabled(int on) { (void)on; }
 WEAK void a7r3_wifi5g_reset(void) {}
+
+/* ---- focus bracketing (V1.78) ------------------------------------------ */
+WEAK int  a7r3_focus_bracket_install(void) { return -1; }
+WEAK void a7r3_focus_bracket_remove(void) {}
+WEAK void a7r3_focus_bracket_reset(void) {}
+WEAK int  a7r3_focus_bracket_is_ready(void) { return 0; }
+WEAK int  a7r3_focus_bracket_is_running(void) { return 0; }
+WEAK void a7r3_focus_bracket_start_or_stop(void) {}
+WEAK int  a7r3_focus_bracket_get_shots_idx(void) { return 2; }
+WEAK void a7r3_focus_bracket_set_shots_idx(int idx) { (void)idx; }
+WEAK int  a7r3_focus_bracket_get_step_idx(void) { return 1; }
+WEAK void a7r3_focus_bracket_set_step_idx(int idx) { (void)idx; }
+WEAK int  a7r3_focus_bracket_get_dir(void) { return 0; }
+WEAK void a7r3_focus_bracket_set_dir(int dir) { (void)dir; }
+WEAK int  a7r3_focus_bracket_get_auto_return(void) { return 1; }
+WEAK void a7r3_focus_bracket_set_auto_return(int on) { (void)on; }
+WEAK int  a7r3_focus_bracket_get_group_photos(void) { return 1; }
+WEAK void a7r3_focus_bracket_set_group_photos(int on) { (void)on; }

@@ -53,6 +53,9 @@
 #define LIBOBJ_GOT_ANIM_INIT           0x0121B110u
 #define LIBOBJ_GOT_GRID_SET_AREA       0x0121B03Cu
 #define LIBOBJ_PLT0_OFF                0x000FC450u
+#define LIBOBJ_MPR_PREREG_DCF_GOT      0x0121B6C0u
+#define LIBOBJ_MPR_END_GROUP_GOT       0x0121BDB4u
+#define LIBOBJ_MPR_WRITE_STILL_GOT     0x0121C2F4u
 
 /* ===== viewUnified2.so  -> /lib/viewUnified2.so  (n15) ===== */
 
@@ -95,6 +98,13 @@
 #define VU2_BELTFN_GET_ID_REAL         0x00554F87u
 #define VU2_BELTFN_GET_ID1_REAL        0x00554FADu
 #define VU2_BELTFN_STOP_AN_REAL        0x0055569Du
+#define VU2_WPH_FOCUS_DRIVE            0x002E8F0Du
+#define VU2_GET_FOCUS_MODE             0x003D1ACDu
+#define VU2_SET_FOCUS_MODE             0x003D1A2Du
+#define VU2_GET_FOCUS_DIST             0x003D1D45u
+#define VU2_STOP_STILL_CAP             0x003CE699u
+#define VU2_CAPTURE_STATUS             0x003CE801u
+#define VU2_START_CAP_UMREM            0x003CE851u
 
 /* ===== viewUnified4.so  -> /lib/viewUnified4.so  (n15) ===== */
 
@@ -115,6 +125,9 @@
 /* ===== libmpr.so        -> /lib/libmpr.so        (n15) ===== */
 
 #define MPR_PLAY_SINGLE_REAL           0x008723F1u
+#define LIBMPR_PREREG_DCF_REAL         0x00872BC1u
+#define LIBMPR_END_GROUP_REAL          0x0086D609u
+#define LIBMPR_WRITE_STILL_REAL        0x0086D56Bu
 
 /* ===== libBizFw.so      -> /lib/libBizFw.so      (n15) ===== */
 
