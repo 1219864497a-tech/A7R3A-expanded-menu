@@ -522,80 +522,6 @@ PATCHES = [
      "                g_fn_swiped = 0;\n"
      "                g_state = (active_slot_count() == 0) ? GES_IDLE : GES_WAIT_ALL_UP;\n"
      "            } else if (g_state == GES_PINCH) {"),
-
-    # --- shutter sfx: composition-event heartbeat (V1.78) ------------------
-    # Focus bracketing waits for the *shot* counter, so the RecCnt hook must
-    # count even when the shutter sound is off - the bracket does not require
-    # SFX. Upstream v3.10 restructured the same way (mode check moved inside).
-    ("modules/a7r3_shutter_sfx.c",
-     "static volatile unsigned g_trigger_seq;",
-     "static volatile unsigned g_trigger_seq;\n"
-     "static volatile unsigned g_shot_event_seq;   /* V1.78: every composition event */"),
-    ("modules/a7r3_shutter_sfx.c",
-     "static int parse_reccnt_hook(void *self, void *msg)\n"
-     "{\n"
-     "    int mode = g_sfx_mode;\n"
-     "    if (mode != A7R3_SFX_MODE_OFF && msg && g_msg_get_id && g_msg_get_prm) {\n"
-     "        if (g_msg_get_id(msg) == 0x1003u) {\n"
-     "            const void *sub = g_msg_get_prm(msg, 0x1003u, 0x29u);\n"
-     "            if (sub && a7r3_pm_readable(sub, 4u) && g_msg_get_id(sub) == 0x1003u) {\n"
-     "                if (sfx_should_trigger(mode, g_silent_shutter_on)) {\n"
-     "                    g_trigger_seq++;\n"
-     "                    wake_sfx_worker();\n"
-     "                } else {\n"
-     "                    g_skipped_mech_seq++;\n"
-     "                    a7r3_dsb();\n"
-     "                }\n"
-     "            }\n"
-     "        }\n"
-     "    }\n"
-     "    return g_real_reccnt(self, msg);\n"
-     "}",
-     "static int parse_reccnt_hook(void *self, void *msg)\n"
-     "{\n"
-     "    int mode = g_sfx_mode;\n"
-     "    /* V1.78: the composition event is counted even when the shutter sound is\n"
-     "     * off, because focus bracketing uses it as its shot heartbeat. */\n"
-     "    if (msg && g_msg_get_id && g_msg_get_prm && g_msg_get_id(msg) == 0x1003u) {\n"
-     "        const void *sub = g_msg_get_prm(msg, 0x1003u, 0x29u);\n"
-     "        if (sub && a7r3_pm_readable(sub, 4u) && g_msg_get_id(sub) == 0x1003u) {\n"
-     "            g_shot_event_seq++;\n"
-     "            a7r3_dsb();\n"
-     "            if (mode != A7R3_SFX_MODE_OFF) {\n"
-     "                if (sfx_should_trigger(mode, g_silent_shutter_on)) {\n"
-     "                    g_trigger_seq++;\n"
-     "                    wake_sfx_worker();\n"
-     "                } else {\n"
-     "                    g_skipped_mech_seq++;\n"
-     "                    a7r3_dsb();\n"
-     "                }\n"
-     "            }\n"
-     "        }\n"
-     "    }\n"
-     "    return g_real_reccnt(self, msg);\n"
-     "}"),
-    ("modules/a7r3_shutter_sfx.c",
-     "void a7r3_shutter_sfx_refresh_state(void)\n"
-     "{\n"
-     "    if (g_sfx_installed)\n"
-     "        refresh_eshutter_state();\n"
-     "}",
-     "void a7r3_shutter_sfx_refresh_state(void)\n"
-     "{\n"
-     "    if (g_sfx_installed)\n"
-     "        refresh_eshutter_state();\n"
-     "}\n"
-     "\n"
-     "/* V1.78: monotonic shot counter (see parse_reccnt_hook). */\n"
-     "unsigned a7r3_shutter_sfx_get_shot_seq(void)\n"
-     "{\n"
-     "    return g_shot_event_seq;\n"
-     "}"),
-    ("modules/a7r3_shutter_sfx.h",
-     "void a7r3_shutter_sfx_refresh_state(void);",
-     "void a7r3_shutter_sfx_refresh_state(void);\n"
-     "/* V1.78: monotonic composition-event counter (focus bracketing heartbeat). */\n"
-     "unsigned a7r3_shutter_sfx_get_shot_seq(void);"),
 ]
 
 # Patches whose absence must FAIL the rebase. Everything in PATCHES is
@@ -610,9 +536,6 @@ STRICT = [
     ("modules/a7r3_gesture.c", "a7r3_menu_touch_fn_belt_open()) {"),
     ("modules/a7r3_gesture.c", "case GES_FN_SWIPE:"),
     ("modules/a7r3_gesture.c", "g_state == GES_FN_SWIPE"),
-    ("modules/a7r3_shutter_sfx.c", "unsigned a7r3_shutter_sfx_get_shot_seq(void)"),
-    ("modules/a7r3_shutter_sfx.c", "            g_shot_event_seq++;"),
-    ("modules/a7r3_shutter_sfx.h", "a7r3_shutter_sfx_get_shot_seq(void);"),
 ]
 
 # Markers that must appear EXACTLY once after patching. A text patch is applied
@@ -621,8 +544,6 @@ STRICT = [
 ONCE = [
     ("modules/a7r3_gesture.c", "(void)a7r3_menu_touch_fn_dial_step((dx > 0) ? +1 : -1);"),
     ("modules/a7r3_gesture.c", "#define FN_SWIPE_SPLIT_Y        304"),
-    ("modules/a7r3_shutter_sfx.c", "g_shot_event_seq++;"),
-    ("modules/a7r3_shutter_sfx.c", "unsigned a7r3_shutter_sfx_get_shot_seq(void)"),
 ]
 
 

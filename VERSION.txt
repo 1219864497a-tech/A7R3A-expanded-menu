@@ -1,46 +1,10 @@
 A7R3A 拓展菜单
-版本：V1.78（本地累计版，未推送远端）
+版本：V1.77（本地累计版，未推送远端）
 项目名：A7R3A-拓展菜单（A7R3A Expanded Menu）
 性质：纯 RAM 注入 · 低风险 · 未固化（不写 Flash，拔电池即完全恢复）
 适用：ILCE-7RM3A（A7R3A），fw 1.00 / build 37161_01.2021032401
-日期：2026-12-13（V1.78）
+日期：2026-12-13（V1.77）
 作者：A7R3A port（基于 Kevin2651486613/a7r3-ram-extension-menu，MIT/GPL-3.0）
-
-V1.78（2026-12-13）——包围对焦（移植上游 v3.10）
-  一、新增：第 3 页第 5 行「包围对焦设置」二级菜单
-  - 1 个子页 6 行：开始/停止 · 拍摄张数(3/5/10/15/20/30/50/99) ·
-    对焦步幅(1~10 步) · 步进方向(近→远 / 远→近) · 照片以组显示 · 拍完回原点。
-  - 用法：点「开始包围对焦」→ 退回取景并按提示对焦 → 半按/快门触发后，
-    每次拍摄之间按步幅推/拉焦点，拍完按设置回原点；MENU 可随时中止。
-  - 上游 a7r3_focus_bracket.c（1278 行）整文件移植，自带 worker 线程。
-  二、偏移（按 R3A 语义重解，全部 PASS）
-  - viewUnified2 七个焦点/拍摄 API（mangled 名精确命中）：
-      setFocusWaterHousing 0x2E8F0D / getFocusMode 0x3D1ACD /
-      setFocusMode 0x3D1A2D / getFocusDistance 0x3D1D45 /
-      stopCapture 0x3CE699 / captureStatus 0x3CE801 /
-      StartStillCaptureFromUMRem 0x3CE851
-  - libObj 三个 MprIf 分组 GOT 槽：0x121B6C0 / 0x121BDB4 / 0x121C2F4
-  - libmpr 三个真函数：0x872BC1 / 0x86D609 / 0x86D56B（三参数 WriteStill）
-  - 上游另有 4 个宏（STEP_FOCUS_NEAR/FAR、START_STILL_CAP、SIRCS_CAPTURE）
-    在 v3.10 源码里各只出现一次（定义本身），是死代码，且两个 step 函数无符号
-    可 rebase —— 已连同注释一起删除，不留无法校验的 R3 地址。
-  三、两处 R3A 适配（都有注释）
-  - 快门音效的 RecCnt 钩子改为「无论音效是否开启都累加 g_shot_event_seq」，
-    并新增 a7r3_shutter_sfx_get_shot_seq()；包围对焦用它做拍摄心跳，
-    因此不需要打开快门音效（`addon_nosfx` 下会退化，日志有提示）。
-  - 「GOT 槽是否已解析」的判断由"等于 PLT0"放宽为"落在 .plt 窗口内"
-    （glibc ARM 往槽里写的是该符号自己的 PLT 桩，不一定等于 PLT0）。
-  四、失败闭环
-  - install() 里任一 API/槽不可用 → ready=0，菜单行显示未就绪；
-    start_or_stop() 在未就绪时直接返回，不做任何拍摄动作。
-  五、产物
-  - addon_lut.so 768,548 B（SHA-256 9c894671…9f0188）/ addon_release.so
-    529,580 B（e40a0a69…33a6bc，不含本模块）/ addon_core.so 532,324 B；
-    三者强未定义 0。
-  - 完整版为此打开了帧缓冲 toast（`-DA7R3_FB_ENABLE_TOAST=1`，仅完整版），
-    Release/Core 保持原样。
-  - 内核模块未改（e_flags 0x05000200、.bss 330,496 B、22,836 B）。
-  本轮仍只做本地提交，未推送远端。
 
 V1.77（2026-12-13）——5GHz WiFi 多信道（移植上游 v3.10）
   一、新增：第 2 页第 3 行「5GHz WiFi」六档

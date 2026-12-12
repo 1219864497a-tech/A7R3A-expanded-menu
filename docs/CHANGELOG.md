@@ -5,44 +5,6 @@
 
 ---
 
-## V1.78（2026-12-13，本地累计版，未推送）
-
-**新增：第 3 页「包围对焦设置」二级菜单**（移植上游 v3.10 `a7r3_focus_bracket.c`，1278 行）
-
-- 子页 6 行：**开始/停止** · 拍摄张数（3/5/10/15/20/30/50/99）· 对焦步幅（1~10 步）·
-  步进方向（近→远 / 远→近）· 照片以组显示 · 拍完回原点。
-- 流程：点「开始包围对焦」→ 自动退回取景并提示 → 对好焦点按快门 → 之后每张之间
-  按步幅推/拉焦点，拍完按设置回原点并恢复原对焦模式；MENU 随时中止，S1/S2 全程可接管。
-
-**偏移（13 条，全部 PASS）**
-
-| 库 | 项 | R3 | R3A |
-|---|---|---|---|
-| viewUnified2 | `setFocusWaterHousing` | `0x2E8DED` | **`0x2E8F0D`** |
-| viewUnified2 | `getFocusMode` / `setFocusMode` / `getFocusDistance` | `0x3D19AD` / `0x3D190D` / `0x3D1C25` | **`0x3D1ACD` / `0x3D1A2D` / `0x3D1D45`** |
-| viewUnified2 | `stopCapture` / `captureStatus` / `StartStillCaptureFromUMRem` | `0x3CE579` / `0x3CE6E1` / `0x3CE731` | **`0x3CE699` / `0x3CE801` / `0x3CE851`** |
-| libObj | `MprIf` 分组 GOT ×3 | `0x121B5A8` / `0x121BC9C` / `0x121C1DC` | **`0x121B6C0` / `0x121BDB4` / `0x121C2F4`** |
-| libmpr | `PreRegisterDcfContentSync` / `EndContentGrouping` / `WriteStill(3 参)` | `0x882059` / `0x87CAA1` / `0x87CA03` | **`0x872BC1` / `0x86D609` / `0x86D56B`** |
-
-上游另有 4 个宏（`STEP_FOCUS_NEAR/FAR`、`START_STILL_CAP`、`SIRCS_CAPTURE`）在 v3.10 里
-**各只出现一次（就是定义本身）** —— 死代码，且两个 stepper 无符号可 rebase，已连同注释删除。
-
-**两处 R3A 适配**
-
-1. `shutter_sfx` 的 RecCnt 钩子改成「音效开关无关，一律累加 `g_shot_event_seq`」并新增
-   `a7r3_shutter_sfx_get_shot_seq()`。包围对焦用它当拍摄心跳，所以**不需要开快门音效**。
-2. 「GOT 槽是否已解析」的判据由 `== PLT0` 放宽为「落在 `.plt` 窗口内」（0x8000）：
-   glibc ARM 往槽里写的是**该符号自己的 PLT 桩**，不一定等于 PLT0。
-
-**其余** — 完整版为此打开帧缓冲 toast（`-DA7R3_FB_ENABLE_TOAST=1`，仅完整版；
-用于「按快门开始 / n of N」提示），Release/Core 不变。未就绪时菜单行显示未就绪、
-`start_or_stop()` 直接返回。
-
-**产物** — `addon_lut.so` **768,548 B**（`9c894671…9f0188`）、`addon_release.so`
-**529,580 B**（`e40a0a69…33a6bc`）、`addon_core.so` 532,324 B；强未定义 0。内核模块未改。
-
----
-
 ## V1.77（2026-12-13，本地累计版，未推送）
 
 **新增：第 2 页「5GHz WiFi」六档**（移植上游 v3.10 `a7r3_wifi5g.c`）
