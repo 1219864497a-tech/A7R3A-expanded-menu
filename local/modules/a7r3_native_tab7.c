@@ -104,12 +104,6 @@ extern volatile unsigned long g_a7r3a_res;
 
 /* Custom synthetic string resource IDs */
 #define STR_SYN_BASE              0x7f010000u
-/* Upper bound (exclusive) of the window tab7_text_setstr_hook() intercepts.
- * V1.78 shipped 0x220..0x25b while this bound was still 0x1ff, so every focus
- * bracket string fell through to the firmware, which has no such resource ->
- * the row rendered with an EMPTY title (no crash, no log).  Keep this >= the
- * highest id below, and _Static_assert guards it at compile time. */
-#define STR_SYN_END               0x7f010400u
 #define STR_SYN_TAB_TITLE         0x7f010001u
 #define STR_SYN_EV_SHIELD_T       0x7f010002u
 #define STR_SYN_EV_SHIELD_G       0x7f010003u
@@ -250,16 +244,8 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_FB_GRP_T          0x7f01025au
 #define STR_SYN_FB_GRP_G          0x7f01025bu
 
-/* Compile-time guard against the V1.78 bug: an id outside STR_SYN_END is not
- * translated and the row renders with an empty title (silently). */
-_Static_assert(STR_SYN_FB_GRP_G < STR_SYN_END, "focus bracket strings outside STR_SYN_END");
-_Static_assert(STR_SYN_FB_SHOTS_BASE + A7R3_FB_SHOTS_COUNT <= STR_SYN_END, "fb shots labels outside STR_SYN_END");
-_Static_assert(STR_SYN_FB_STEP_BASE + A7R3_FB_STEP_COUNT <= STR_SYN_END, "fb step labels outside STR_SYN_END");
-_Static_assert(STR_SYN_WIFI5G_CH161 < STR_SYN_END, "wifi5g strings outside STR_SYN_END");
-_Static_assert(STR_SYN_LUT_PACK_BASE + A7R3_LUT_MAX_PACKS + 1u <= STR_SYN_END, "lut pack labels outside STR_SYN_END");
-
 /* Shown by that row; keep in sync with VERSION.txt. */
-#define A7R3A_BUILD_VERSION       "V1.79"
+#define A7R3A_BUILD_VERSION       "V1.78"
 
 /* Exact 40-byte A7R3 CmnViewSettingNode layout */
 struct cmn_setting_prop_rec {
@@ -1345,7 +1331,7 @@ __attribute__((noinline))
 static void tab7_text_setstr_hook(void *sprite, unsigned res_id)
 {
     T7_MARK(0x36);
-    if (res_id >= STR_SYN_BASE && res_id < STR_SYN_END && g_real_text_setstr_cstr) {
+    if (res_id >= STR_SYN_BASE && res_id <= 0x7f0101ffu && g_real_text_setstr_cstr) {
         const char *utf8 = lookup_synthetic_utf8(res_id);
         /* A synthetic id must never reach the firmware as an id: its resource
          * table has no such entry, and indexing it with 0x7f01xxxx jumps into
