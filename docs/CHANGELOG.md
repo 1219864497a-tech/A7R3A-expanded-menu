@@ -37,6 +37,12 @@ NULL → 一直 `wave_hide`）。
 **529,328 B**（`23906315…11b94`，不含本模块 → 该行显示未就绪）、`addon_core.so`
 532,076 B；强未定义 0。内核模块未改（22,836 B / `e_flags 0x05000200`）。
 
+**工具链（一键注入）** — 不再要求手动 Zadig：`host/win_usb_driver.py` 新增 `auto-bind`，
+用随包的 **libusb-win32 1.2.7.3**（Zadig 2.8 同款，`host/win_driver/drv/` 里）绑 MSC 节点，
+注入结束由 `test.ps1` 的 `Restore-DriverIfBound` 删包还原原生 `USBSTOR`；
+绑定后用 pyusb 真开一次设备，拦下 libwdi 1.5.1（1.4.0）那种“装得上、打不开”。
+Service Mode（0336）仍由 wdi-simple 补绑。首次使用若签名证书未登记，按提示用 Zadig 绑一次即可。
+
 ---
 
 ## V1.77（2026-12-13，本地累计版，未推送）

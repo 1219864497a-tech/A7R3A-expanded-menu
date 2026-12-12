@@ -4,6 +4,44 @@
 
 ---
 
+## 2026-12-13 · 一键注入：自动绑驱动 → 注入 → 自动还原
+
+### 背景
+
+V1.71 起的策略是「随包 Zadig 2.8，手动绑一次，一键注入只检查」。实际用起来有两处别扭：
+想读卡就得手动还原（或一直读不了卡）；换机器/系统重装后还得重新绑。
+
+### 关键事实（本次实测）
+
+- 本机驱动库里同时存在两版 Sony libusb-win32：
+  - `ilce-7rm3a.inf`（**1.2.7.3**，Zadig 2.8 / libwdi 1.5.0 装的）——MSC 正常；
+  - `a7r3_temp_054c_0d99.inf` / `_0336.inf`（**1.4.0**，libwdi 1.5.1 的 wdi-simple 装的）
+    ——MSC 上 `libusb_open` 恒为 Access denied、设备不枚举；但 0336 那条路可用。
+- 1.2.7.3 的包可以整体导出：`pnputil /export-driver oemXX.inf <dir>` 得到
+  INF + CAT + `amd64/libusb0.sys|dll` + `x86/libusb0_x86.dll` 共 6 个文件；
+  libwdi 自签证书仍在 Root / TrustedPublisher，所以删掉后还能原样装回去。
+- `pnputil /add-driver <inf> /install` 对这份导出的包有效，实测能绑上 MSC
+  （`USB\VID_054C&PID_0D99`）。
+
+### 改动
+
+- `host/win_driver/drv/libusb-win32-1.2.7.3/`：随包驱动（从驱动库导出）；
+- `host/win_usb_driver.py`：新增 `auto-bind` 动作、`install_libusb_1273()`、
+  `probe_libusb_device()`；MSC 没绑、或绑的不是 1.2.7.3 时自动改装；
+  装完用 pyusb **真打开一次**设备校验（只看 PnP 状态会漏掉 1.4.0 那种情况）；
+- `test.ps1`：一键注入在「模块文件校验」之后、「已注入检查」之前执行 `auto-bind`，
+  成功置 `$driverBoundHere`，结束时统一走 `Restore-DriverIfBound`
+  （失败/提前 return 的路径都会还原）；
+- `一键注入.cmd`：启动横幅加一行 driver 说明。
+
+### 遗留
+
+- 首次在新机器上仍要 Zadig 手动绑一次（登记驱动签名证书）；之后全自动。要把证书也
+  自动登记，需要复刻 libwdi 往 Root/TrustedPublisher 装自签证书的流程，暂不做。
+- Service Mode（0336）仍用 1.4.0；以后若能拿到 1.2.7.3 的 0336 INF 并解决签名，可统一。
+
+---
+
 ## 2026-12-13 · 相册显示增强（V1.80，本地累计版，未推送）
 
 ### 上游实现

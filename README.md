@@ -54,21 +54,31 @@
 | Python | **3.8+ 64 位**（依赖已随包在 `.toolchain\`，只是解释器要自己装；3.11 与 3.12 都实测可用） |
 | 相机设置 | MENU → 设置 → **USB连接 → 大容量存储** |
 
-### 2. 绑一次 USB 驱动（**首次必做，只需一次**）
+### 2. USB 驱动：**一键注入自己管**（不用每次手动绑了）
 
-本工具走 libusb，需要把相机的 USB 接口从 Windows 原生驱动切到 `libusb-win32`。
-**请用随包的 Zadig 2.8 手动完成**（不要用项目自带的 wdi-simple，它装的是 1.4.0，
-在部分机器上打不开设备）：
+一键注入现在的顺序是：**绑 `libusb-win32` 1.2.7.3（Zadig 2.8 同款）→ 注入 → 结束再还原成
+Windows 原生驱动**。全部在那一次 UAC 提权里完成，不额外弹窗；成功或失败都会还原，
+相机回到原生 `USBSTOR`，可以直接读卡。
 
-1. 双击（或右键 → 以管理员身份运行）**`host\win_driver\zadig-2.8.exe`**
-2. 菜单 **Options → 勾选 List All Devices**
-3. 下拉框选 **Sony 相机**（右侧显示 `USB 054C 0D99`）
-4. 把驱动栏切到 **`libusb-win32`**，点 **Replace Driver**
-5. 等它提示成功即可
+- 驱动包随包在 `host\win_driver\drv\libusb-win32-1.2.7.3\`（INF / CAT / SYS / DLL 齐全，
+  从 Zadig 2.8 装过的机器上导出）。一键注入用 `pnputil /add-driver` 装、结束 `pnputil
+  /delete-driver` 删，不写注册表全局项；
+- 装完会**用 libusb 真打开一次设备**做校验——libwdi 1.5.1 自带的 1.4.0 那种“装得上、
+  跑不起来”会被直接拦下，不会带着坏驱动去注入；
+- **第一次在这台机器上**（或系统重装后）如果自动安装失败（驱动签名证书还没登记），
+  用随包 Zadig 2.8 手动绑一次即可，**之后永久全自动**：
 
-> 装好后相机**不再出现在「我的电脑」里**，这是正常的。
-> 想读卡：运行 `test.ps1 -Restore`（右下角开始菜单同目录，管理员 PowerShell），
-> 相机变回磁盘；下次注入前需要再跑一次第 2 步。
+  1. 双击（或右键 → 以管理员身份运行）**`host\win_driver\zadig-2.8.exe`**
+  2. 菜单 **Options → 勾选 List All Devices**
+  3. 下拉框选 **Sony 相机**（右侧显示 `USB 054C 0D99`）
+  4. 驱动栏选 **`libusb-win32 (v1.2.7.3)`** → **Replace Driver**
+
+- 想让驱动留着（下次注入更快）：在仓库根放一个空文件 `keep-driver.txt`；
+  想读卡时删掉它，再跑一次 `test.ps1 -Restore`；
+- 手动还原：`test.ps1 -Restore`；只看驱动状态：`test.ps1 -Status`。
+
+> 注入后相机还在 Service Mode，驱动已经还给 Windows；想读卡时把相机断电/拔插回
+> 大容量存储即可（不用再跑 Zadig）。
 
 ### 3. 一键注入
 
@@ -77,13 +87,17 @@
 ```
 [OK] 型号校验通过：ILCE-7RM3A
 [OK] USB 模式正确
-[*] 检查相机驱动（应为 Zadig 2.8 绑定的 libusb-win32）... OK
+[*] 相机驱动：需要时自动绑定 libusb-win32 1.2.7.3（Zadig 2.8 同款）...
+[+] 0x054C:0x0D99 已绑定 libusb-win32 1.2.7.3（bus 1 / addr 7）
 a7r3_fl4: installed 5/5 hooks ...
 [OK] FL4 内核模块已加载
 [OK] 注入成功：相机上按 MENU，第 7 个大类就是拓展菜单
+[*] 注入结束：把相机驱动还给 Windows（可立即读卡/看照片）...
+[+] 相机已恢复为 Windows 原生 USBSTOR 驱动。
 ```
 
-> 顺序是**先内核模块、再菜单模块**；内核模块只改 RAM，未启用时全部直通。
+> 顺序是**先驱动、再内核模块、最后菜单模块**；内核模块只改 RAM，未启用时全部直通。
+> 驱动在注入结束（含失败）时自动还原，不需要再手动跑 Zadig 或 `-Restore`。
 
 **换构建 / 回退**（不用覆盖 `build\` 里的文件）：
 
