@@ -91,26 +91,4 @@ fl4_entry_photob:
     bx      r12
     .size fl4_entry_photob, . - fl4_entry_photob
 
-/* ---- video encoder entry (V1.80) -------------------------------------
- * Site 0x639F04B8 (A7R3A; A7R3 was 0x639E1A4C).  The 12 bytes replaced are
- *   push {r4,r5,r6,r7,r8,lr} ; mov r5,r0 ; ldrb.w r3,[r0,#0x804] ;
- *   sub sp,#0x20
- * The site is patched with "movw/movt r12 ; bx r12" (no blx, so LR still holds
- * the original caller).  This body replays those 12 bytes and continues at
- * site+12, so the callee's own epilogue returns straight to our C wrapper.
- */
-    .equ VID_ENC_RESUME, 0x639F04C5      /* 0x639F04B8 + 12, Thumb bit */
-
-    .global fl4_entry_videnc_body
-    .type fl4_entry_videnc_body, %function
-fl4_entry_videnc_body:
-    push    {r4, r5, r6, r7, r8, lr}
-    mov     r5, r0
-    ldrb    r3, [r0, #0x804]
-    sub     sp, sp, #0x20
-    movw    r12, #:lower16:(VID_ENC_RESUME)
-    movt    r12, #:upper16:(VID_ENC_RESUME)
-    bx      r12
-    .size fl4_entry_videnc_body, . - fl4_entry_videnc_body
-
     .section .note.GNU-stack,"",%progbits
