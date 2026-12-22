@@ -40,6 +40,21 @@
 #define SITE_PHOTOA  0x63B7ABE2u
 #define SITE_PHOTOB  0x63B7CFF6u
 
+/* A7R3A fw1.00 av-cam PP Detail state (analysis: 0x64611836..3c, order
+ * Mode, Level, VH, BW, Limit, Crisp, Hi).  These are kernel-module VAs
+ * (written via probe_kernel_write), not process memory. */
+#define A7CAM_DETAIL_STATE    0x64611836u
+#define A7CAM_DETAIL_COPY_A   (0x64326D70u + 0x1BEu)
+#define A7CAM_DETAIL_COPY_B   (0x64334BB0u + 0x1BEu)
+
+/* v2.4.2: Creative Style Sharpness (PP=off path) must not add to the LUT
+ * Detail override.  state 0x64611D5A = base+0x6E2; its active snapshot
+ * copy is 0x6419F150+0x112 (reader packer 0x63B72818).  We deliberately do
+ * NOT touch B+0x6E2: live sampling showed that byte is not the CS sharpness
+ * value (it changed to 0xf0 independently), so no blind write there. */
+#define A7CAM_CS_SHARP_STATE  0x64611D5Au
+#define A7CAM_CS_SHARP_SNAP_B 0x6419F262u
+
 #define SITE_COUNT   5u
 
 #define NR_WRITE     4u          /* __NR_write on ARM EABI */
@@ -83,6 +98,37 @@ static uint32_t staging_count;
 static uint32_t staged_n;
 static uint8_t staged_seen[A7R3_LUT_MAX_DYN_LOOKS];
 static A7r3LookAdjust adjust = { 0, 0, 0, 0, 0, 10 };
+static A7r3Detail detail = { 0, 0, 0, 2, 7, 0, 0 };
+static uint8_t detail_saved_state[7];
+static uint8_t detail_saved_a[7];
+static uint8_t detail_saved_b[7];
+static int detail_saved_valid;
+static int detail_override_active;
+static int detail_supported;
+
+/* THIS TREE, not in the donor: the whole Detail/CS override path is
+ * default-OFF.  BSS zero => disarmed until an explicit FD_DETAIL ARM command
+ * passes detail_arm().  No ordinary LUT command (SEL/APPLY/ADJ/CATALOG/...)
+ * and no init path sets this. */
+static int detail_armed;
+
+/* Creative Style Sharpness neutralization while the LUT Detail override is
+ * active (PP=off / Creative Style path).  Saved/restored with the PP-Detail
+ * baseline; reasserted from the hot hooks because native 0x4074 / 0x403C
+ * writers can apply the user's +3 again after a switch. */
+static uint8_t cs_saved[2];
+static int cs_saved_valid;
+static int cs_supported;
+static int cs_active;
+static uint32_t cs_zero_writes;
+static uint32_t cs_reasserts;
+static uint32_t detail_reasserts;
+/* Last Detail *side-effect* result (0 ok, -5 failed).  Ordinary LUT commands
+ * always commit and return 0 even when this is negative; STAT reports it and
+ * the hot path / DISARM own the retry.  FD_DETAIL SET/RESET still return the
+ * publish result to the caller.  Always written under detail_owner. */
+static volatile int detail_last_error;
+static uint32_t detail_reassert_fail;
 
 /* One scaled 5x9x9 grid per published generation (double buffered, indexed by
  * the generation parity) so a hook still copying the previous generation is
@@ -225,6 +271,483 @@ static int safe_read(void *dst, const void *src, unsigned int n)
 #endif
 
 /* ------------------------------------------------------------------ */
+/* Detail/CS owner lock                                               */
+/*                                                                    */
+/* No Linux spinlock headers in this freestanding module: use the same
+ * ldrex/strex primitives as try_lock_writer().  detail_owner guards all
+ * Detail state variables (detail_armed, saved baselines, override flags,
+ * cs_*) and every PP/CS read/write done on behalf of the override.
+ *
+ * Hooks only TRY-lock and skip the tick when the owner is busy, so a hook
+ * that was preempted while holding the lock can never be waited on forever
+ * by another hook.  Process-context control (write syscall, already under
+ * the load_busy try-lock) waits a bounded number of yields and returns
+ * -11 (EAGAIN) without changing any state if the owner does not drain.
+ * A hook owner runs a short probe_kernel_read/write critical section that
+ * never sleeps; on SMP the owner completes on its CPU, on a preemptible
+ * UP kernel control yields and eventually gets the lock, and if the owner
+ * is stuck the bounded wait fails closed instead of deadlocking.
+ *
+ * DISARM clears detail_armed while still holding detail_owner and only
+ * after the baseline restore was verified.  A hook that saw armed==1
+ * before that either (a) already owns the lock -> DISARM waits until it
+ * has finished every PP/CS write, or (b) tries the lock afterwards,
+ * fails while DISARM holds it, or acquires it after disarm and re-checks
+ * detail_armed under the lock (it is 0) and writes nothing.  Therefore a
+ * successful DISARM return cannot be followed by an in-flight write. */
+static volatile uint32_t detail_owner;
+
+#define DETAIL_LOCK_SPINS 1000000u
+
+static int detail_trylock(void)
+{
+    uint32_t old, failed;
+
+    __asm__ volatile(
+        "ldrex %0, [%2]\n"        /* old = detail_owner */
+        "cmp   %0, #0\n"
+        "bne   1f\n"              /* already owned: do not write */
+        "strex %1, %3, [%2]\n"    /* try 0 -> 1 */
+        "b     2f\n"
+        "1: clrex\n"
+        "mov   %1, #1\n"          /* failed != 0 */
+        "2:\n"
+        : "=&r"(old), "=&r"(failed)
+        : "r"(&detail_owner), "r"(1u)
+        : "cc", "memory");
+    if (old || failed)
+        return 0;
+    dmb_ish();
+    return 1;
+}
+
+static int detail_lock_acquire(void)
+{
+    unsigned int spins = 0u;
+
+    while (!detail_trylock()) {
+        if (++spins >= DETAIL_LOCK_SPINS)
+            return 0;
+        __asm__ volatile("yield" ::: "memory");
+    }
+    return 1;
+}
+
+static void detail_unlock(void)
+{
+    dmb_ish();
+    __asm__ volatile("str %1, [%0]" :: "r"(&detail_owner), "r"(0u) : "memory");
+    dmb_ish();
+}
+
+/* ------------------------------------------------------------------ */
+/* ABI v3 LUT Detail (PP Detail) and Creative Style Sharpness          */
+/* ------------------------------------------------------------------ */
+
+/* Write the seven PP Detail state bytes (and the two av-cam consumer copy
+ * blocks) at the addresses discovered in LT-DETAIL-RE.  All writes go through
+ * safe_write() (probe_kernel_write).  State order is Mode,Level,VH,BW,Limit,
+ * Crisp,Hi; byte values are the raw signed/unsigned camera-domain values
+ * (not UI indices). */
+static void detail_pack_state(const A7r3Detail *d, uint8_t out[7])
+{
+    out[0] = d->mode;
+    out[1] = (uint8_t)d->level;
+    out[2] = (uint8_t)d->vh;
+    out[3] = d->bw;
+    out[4] = d->limit;
+    out[5] = d->crisp;
+    out[6] = d->hi;
+}
+
+static int detail_read_at(unsigned long addr, uint8_t out[7])
+{
+    if (!fn_probe_kernel_read)
+        return -1;
+    return (int)fn_probe_kernel_read(out, (const void *)(uintptr_t)addr, 7u);
+}
+
+static int cs_read2(uint8_t out[2])
+{
+    if (!fn_probe_kernel_read)
+        return -1;
+    if (fn_probe_kernel_read(&out[0], (const void *)(uintptr_t)A7CAM_CS_SHARP_STATE, 1u) != 0 ||
+        fn_probe_kernel_read(&out[1], (const void *)(uintptr_t)A7CAM_CS_SHARP_SNAP_B, 1u) != 0)
+        return -1;
+    return 0;
+}
+
+/* Gate the CS neutralizer on exact A7R3A fw1.00 bytes: CS setter 0x63BD24C8
+ * (writes state+0x6E2) and CS packer 0x63B72818 (reads snapshot+0x112). */
+static int cs_probe_support(void)
+{
+    static const unsigned char set_sig[8] = {
+        0x09,0x4a,0x08,0xb5,0x7a,0x44,0x01,0x7a
+    };
+    static const unsigned char pack_sig[8] = {
+        0x0e,0x4b,0x0f,0x4a,0x7b,0x44,0x9b,0x58
+    };
+    unsigned char t[8], v[2];
+    if (!fn_probe_kernel_read || !fn_probe_kernel_write)
+        return 0;
+    if (fn_probe_kernel_read(t, (const void *)(uintptr_t)0x63bd24c8u, 8u) != 0 ||
+        !bytes_equal(t, set_sig, 8u))
+        return 0;
+    if (fn_probe_kernel_read(t, (const void *)(uintptr_t)0x63b72818u, 8u) != 0 ||
+        !bytes_equal(t, pack_sig, 8u))
+        return 0;
+    return cs_read2(v) == 0;
+}
+
+static int cs_save_baseline(void)
+{
+    if (!cs_supported)
+        return 0;
+    if (cs_read2(cs_saved) != 0) {
+        cs_saved_valid = 0;
+        return -1;
+    }
+    cs_saved_valid = 1;
+    return 0;
+}
+
+static int cs_zero_apply(void)
+{
+    uint8_t z[2] = { 0, 0 };
+    int a, b, was_active;
+    if (!cs_supported || !cs_saved_valid || !fn_probe_kernel_write)
+        return -1;
+    was_active = cs_active;
+    a = safe_write((void *)(uintptr_t)A7CAM_CS_SHARP_STATE, &z[0], 1u);
+    b = safe_write((void *)(uintptr_t)A7CAM_CS_SHARP_SNAP_B, &z[1], 1u);
+    dmb_ish();
+    /* Even a partial write must be restorable: mark active when either byte
+     * was changed; the reassert loop retries the missing channel. */
+    if (a == 0 || b == 0)
+        cs_active = 1;
+    if (a == 0 && b == 0) {
+        cs_zero_writes++;
+        return 0;
+    }
+    if (!was_active && a != 0 && b != 0) {
+        /* Both bytes failed and we did not already own an active override:
+         * we changed nothing, so do not keep a baseline that could later be
+         * "restored" as if it belonged to an override of ours.  A stale
+         * cs_saved_valid is also re-sampled on the next inactive->active
+         * transition (see detail_apply_state). */
+        cs_active = 0;
+        cs_saved_valid = 0;
+    }
+    return -1;
+}
+
+static int cs_restore(void)
+{
+    int a, b;
+    if (!cs_active)
+        return 0;
+    if (!cs_saved_valid)
+        return -1;                 /* owned but baseline unknown: fail closed, keep active */
+    a = safe_write((void *)(uintptr_t)A7CAM_CS_SHARP_STATE, &cs_saved[0], 1u);
+    b = safe_write((void *)(uintptr_t)A7CAM_CS_SHARP_SNAP_B, &cs_saved[1], 1u);
+    dmb_ish();
+    if (a == 0 && b == 0) {
+        cs_active = 0;
+        cs_saved_valid = 0;
+        return 0;
+    }
+    return -1;
+}
+
+/* Gate the fixed A7R3A fw1.00 addresses: writer and the two candidates must
+ * still have their known leading bytes, and the state/copies must be readable.
+ * This keeps a partial-hook / other-firmware av-cam from receiving raw state
+ * writes. */
+static int detail_probe_support(void)
+{
+    static const unsigned char w[12] = {
+        0x2d,0xe9,0xf0,0x4f,0xb9,0xb0,0xa5,0x4c,0x42,0x7a,0x7c,0x44
+    };
+    static const unsigned char a[12] = {
+        0x70,0xb5,0x0d,0x46,0xdf,0xf8,0x74,0x4d,0x16,0x46,0x7c,0x44
+    };
+    static const unsigned char b[12] = {
+        0x38,0xb5,0x04,0x46,0x0d,0x46,0xff,0xf7,0xf5,0xff,0x01,0x23
+    };
+    unsigned char t[12];
+    unsigned char x[7];
+
+    if (!fn_probe_kernel_read)
+        return 0;
+    if (fn_probe_kernel_read(t, (const void *)(uintptr_t)0x63bd1d40u, 12u) != 0 ||
+        !bytes_equal(t, w, 12u))
+        return 0;
+    if (fn_probe_kernel_read(t, (const void *)(uintptr_t)0x638793f8u, 12u) != 0 ||
+        !bytes_equal(t, a, 12u))
+        return 0;
+    if (fn_probe_kernel_read(t, (const void *)(uintptr_t)0x638be950u, 12u) != 0 ||
+        !bytes_equal(t, b, 12u))
+        return 0;
+    if (detail_read_at(A7CAM_DETAIL_STATE, x) != 0 ||
+        detail_read_at(A7CAM_DETAIL_COPY_A, x) != 0 ||
+        detail_read_at(A7CAM_DETAIL_COPY_B, x) != 0)
+        return 0;
+    return 1;
+}
+
+static int detail_apply_state(const A7r3Detail *d)
+{
+    uint8_t bytes[7];
+    int a, b, c, cs_rc;
+
+    if (!detail_armed || !detail_supported || !fn_probe_kernel_write)
+        return -5;
+    detail_pack_state(d, bytes);
+    if (!detail_override_active) {
+        if (detail_read_at(A7CAM_DETAIL_STATE, detail_saved_state) != 0 ||
+            detail_read_at(A7CAM_DETAIL_COPY_A, detail_saved_a) != 0 ||
+            detail_read_at(A7CAM_DETAIL_COPY_B, detail_saved_b) != 0) {
+            detail_saved_valid = 0;
+            return -5;
+        }
+        detail_saved_valid = 1;
+        /* Re-sample the Creative-Style pre-LUT baseline on every
+         * inactive->active transition while we do not currently own the CS
+         * bytes.  Reusing a cs_saved_valid left behind by an earlier
+         * completely-failed zero attempt could restore a stale value later. */
+        if (!cs_active) {
+            cs_saved_valid = 0;
+            if (cs_supported)
+                (void)cs_save_baseline();
+        }
+    }
+    a = safe_write((void *)(uintptr_t)A7CAM_DETAIL_STATE, bytes, 7u);
+    b = safe_write((void *)(uintptr_t)A7CAM_DETAIL_COPY_A, bytes, 7u);
+    c = safe_write((void *)(uintptr_t)A7CAM_DETAIL_COPY_B, bytes, 7u);
+    /* Neutralize the PP=off Creative-Style sharpness so it cannot add to
+     * (or hide) the LUT Detail override.  This is independent of the PP
+     * Detail write result.  Locally stricter than the donor: when CS is
+     * supported but its baseline could not be read, do not report success. */
+    if (!cs_supported)
+        cs_rc = 0;
+    else if (!cs_saved_valid)
+        cs_rc = -1;
+    else
+        cs_rc = cs_zero_apply();
+    /* If ANY protected detail channel changed, mark active so sel=0 / error
+     * rollback restores the saved baseline instead of forgetting a partial
+     * write.  Only all-zero writes plus a clean CS write are a full success. */
+    if (a == 0 || b == 0 || c == 0)
+        detail_override_active = 1;
+    if (a == 0 && b == 0 && c == 0 && cs_rc == 0) {
+        /* Local addition over the donor: a fully verified re-apply (a new
+         * SET, RESET or selection publish) proves the channels are writable
+         * again, so the hot path's 16-consecutive-failure budget restarts. */
+        detail_reassert_fail = 0;
+        return 0;
+    }
+    return -5;
+}
+
+static int detail_restore_state(void)
+{
+    int a, b, c;
+    int rc = 0;
+    int cs_rc;
+    int detail_rc = 0;
+
+    if (!detail_override_active && !cs_active) {
+        cs_saved_valid = 0;        /* we own nothing; drop any unsaved sample */
+        return 0;
+    }
+    cs_rc = cs_restore();
+    if (cs_rc != 0)
+        rc = -5;
+    if (detail_override_active) {
+        if (!detail_saved_valid) {
+            /* FAIL CLOSED (this tree): never drop ownership or report a
+             * restore that did not happen.  Keep detail_override_active set
+             * so DISARM stays armed and can retry; only cold boot or a
+             * successful later baseline refresh can clear it. */
+            detail_rc = -5;
+        } else {
+            a = safe_write((void *)(uintptr_t)A7CAM_DETAIL_STATE, detail_saved_state, 7u);
+            b = safe_write((void *)(uintptr_t)A7CAM_DETAIL_COPY_A, detail_saved_a, 7u);
+            c = safe_write((void *)(uintptr_t)A7CAM_DETAIL_COPY_B, detail_saved_b, 7u);
+            if (a == 0 && b == 0 && c == 0) {
+                detail_override_active = 0;
+                detail_saved_valid = 0;   /* re-baseline next inactive->active transition */
+            } else {
+                detail_rc = -5;            /* keep ownership for the retry */
+            }
+        }
+    }
+    if (detail_rc != 0)
+        rc = detail_rc;
+    if (!cs_active)
+        cs_saved_valid = 0;
+    return rc;
+}
+
+/* v2.4.2: cheap drift repair.  Native whole-settings applies (0x4074 ->
+ * 0x63DC0E6A -> 0x403C / 0x4066) can overwrite the PP-Detail state and
+ * Creative-Style sharpness after our one-shot write.  Read both, and if any
+ * required channel differs, re-apply the active override.  Called from the
+ * coordinate and gamma hot hooks (see below).  THIS TREE: no-op unless the
+ * caller explicitly armed the path; the caller's sel!=0 check is not enough.
+ * Runs with detail_owner held (see wrapper below). */
+static void detail_reassert_locked(uint32_t observed_gen)
+{
+    uint8_t want[7], cur[7], cs[2];
+    int pp_drift = 0, cs_drift = 0, read_bad = 0;
+    int rc;
+
+    if (!detail_armed)
+        return;
+    if (load_busy || generation != observed_gen)
+        return;
+    if (detail_reassert_fail >= 16u)
+        return;
+    if (detail_override_active && cs_supported && !cs_saved_valid)
+        (void)cs_save_baseline();
+    if (!detail_override_active && !(cs_supported && cs_saved_valid))
+        return;
+    if (detail_override_active) {
+        detail_pack_state(&detail, want);
+        if (detail_read_at(A7CAM_DETAIL_STATE, cur) != 0)
+            read_bad = 1;
+        else if (!bytes_equal(cur, want, 7u))
+            pp_drift = 1;
+        if (detail_read_at(A7CAM_DETAIL_COPY_B, cur) != 0)
+            read_bad = 1;
+        else if (!bytes_equal(cur, want, 7u))
+            pp_drift = 1;
+    }
+    if (cs_supported && cs_saved_valid) {
+        if (cs_read2(cs) != 0)
+            read_bad = 1;
+        else if (cs[0] || cs[1])
+            cs_drift = 1;
+    }
+    /* Never turn a read failure into a write storm: skip this tick and let
+     * the next hot-hook invocation retry the read. */
+    if (read_bad)
+        return;
+    if (!pp_drift && !cs_drift)
+        return;
+    if (load_busy || generation != observed_gen)
+        return;
+    if (detail_override_active) {
+        rc = detail_apply_state(&detail);
+        detail_last_error = (rc == 0) ? 0 : -5;
+        detail_reasserts++;
+        if (rc == 0)
+            detail_reassert_fail = 0;
+        else
+            detail_reassert_fail++;
+    } else if (cs_drift) {
+        rc = cs_zero_apply();
+        detail_last_error = (rc == 0) ? 0 : -5;
+        if (rc == 0)
+            detail_reassert_fail = 0;
+        else
+            detail_reassert_fail++;
+    }
+    if (cs_drift)
+        cs_reasserts++;
+}
+
+/* Hook entry: non-blocking.  A hook never waits for another hook or for
+ * control; if the owner is busy it simply skips this tick.  The armed state
+ * is checked before the try-lock and the locked body checks it again, so a
+ * DISARM that completed between the two is observed. */
+static void detail_reassert(uint32_t observed_gen)
+{
+    if (!detail_armed)
+        return;
+    if (load_busy)                 /* a control command owns/waits for the lock */
+        return;
+    if (!detail_trylock())
+        return;
+    detail_reassert_locked(observed_gen);
+    detail_unlock();
+}
+
+/* Explicit arming (this tree only).  ARM re-reads the A7R3A fw1.00 signatures
+ * and only succeeds when BOTH halves of the takeover are supported: the PP
+ * Detail writer/copies and the Creative-Style sharpness state/snapshot pair.
+ * It never writes PP Detail or CS memory and never publishes a snapshot, so
+ * arming a running LUT does not change anything until the next SET/RESET (or
+ * another publish while armed) applies the Detail group. */
+static int detail_arm(void)
+{
+    int rc;
+
+    if (detail_armed)
+        return 0;
+    if (!detail_lock_acquire())
+        return -11;
+    detail_supported = detail_probe_support();
+    cs_supported = cs_probe_support();
+    if (!detail_supported || !cs_supported) {
+        printk("a7r3_fl4: detail ARM refused detail_support=%d cs_support=%d\n",
+               detail_supported, cs_supported);
+        rc = -95;
+    } else {
+        detail_armed = 1;
+        detail_last_error = 0;
+        dmb_ish();
+        printk("a7r3_fl4: detail ARMED detail_support=%d cs_support=%d (PP/CS untouched by ARM)\n",
+               detail_supported, cs_supported);
+        rc = 0;
+    }
+    detail_unlock();
+    return rc;
+}
+
+/* DISARM restores the pre-LUT PP Detail + CS baseline first.  Only a fully
+ * verified restore clears the override; if it fails the module stays armed
+ * (and returns -5) so the caller can retry and the hot path keeps owning the
+ * override it wrote.  With no active override nothing is written.  The whole
+ * check/restore/clear-armed sequence holds detail_owner, so no hook or apply
+ * can be in flight when this returns 0.  A lock that cannot be acquired
+ * within the bounded wait returns -11 and changes nothing (still armed). */
+static int detail_disarm(void)
+{
+    int rc = 0;
+
+    if (!detail_armed)
+        return 0;
+    if (!detail_lock_acquire())
+        return -11;
+    if (!detail_armed) {
+        detail_unlock();
+        return 0;
+    }
+    if (detail_override_active || cs_active)
+        rc = detail_restore_state();
+    if (rc != 0 || detail_override_active || cs_active) {
+        printk("a7r3_fl4: detail DISARM deferred: baseline restore not verified ovr=%d cs_active=%d (still armed)\n",
+               detail_override_active, cs_active);
+        detail_unlock();
+        return -5;
+    }
+    /* Drop baselines that were sampled but never written (or are no longer
+     * in use) without touching PP/CS. */
+    if (!detail_override_active)
+        detail_saved_valid = 0;
+    if (!cs_active)
+        cs_saved_valid = 0;
+    detail_last_error = 0;
+    detail_armed = 0;
+    dmb_ish();
+    printk("a7r3_fl4: detail DISARMED detail_support=%d cs_support=%d\n",
+           detail_supported, cs_supported);
+    detail_unlock();
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
 /* snapshot (seqlock)                                                 */
 /* ------------------------------------------------------------------ */
 void fl4_read_snapshot(A7r3LiveSnapshot *snapshot)
@@ -318,7 +841,11 @@ static void build_color(volatile A7r3LiveSnapshot *out, const A7r3LookSlotPacket
     }
 }
 
-static void publish(uint32_t sel, uint32_t mask)
+/* Caller must hold detail_owner (control tail, catalog hot commit/reset).
+ * init_module() calls this before any hook is installed while armed==0, so
+ * no PP/CS access can happen there either.  Returns 0, -5 (apply/restore
+ * failed) or -11-equivalent only from the callers' lock acquisition. */
+static int publish_locked(uint32_t sel, uint32_t mask)
 {
     uint32_t next = generation + 1u;
     volatile A7r3LiveSnapshot *out = &snapshots[next & 1u];
@@ -332,6 +859,7 @@ static void publish(uint32_t sel, uint32_t mask)
     unsigned int floor = (unsigned int)adjust.fade * 18u;
     uint32_t prev = 0u;
     unsigned int i;
+    int detail_rc = 0;
 
     /* The strength index also reaches publish_grid[][strength - 1]; clamp a bad
      * packet here so no path can ever index outside the strength slots. */
@@ -392,8 +920,22 @@ static void publish(uint32_t sel, uint32_t mask)
         out->gamma[i] = y;
         prev = y;
     }
+    out->detail = detail;
+    /* THIS TREE: the publish path only touches PP Detail / CS while the
+     * module is explicitly armed.  Disarmed => observation-only publish, so
+     * selecting a LUT (or any ordinary command) can never arm or write. */
+    if (detail_armed) {
+        if (sel == 0u)
+            detail_rc = detail_restore_state();
+        else if (detail_supported)
+            detail_rc = detail_apply_state(&detail);
+        /* Side-effect result only: recorded, never used to fail the already
+         * committed snapshot/catalog.  FD_DETAIL SET/RESET return it. */
+        detail_last_error = detail_rc;
+    }
     dmb_ish();
     generation = next;
+    return detail_rc;
 }
 
 /* ------------------------------------------------------------------ */
@@ -414,6 +956,14 @@ void fl4_coord_apply(uint32_t c, uint32_t b)
     if (!b)
         return;
     fl4_read_snapshot(&live);
+    {
+        /* v2.4.2 drift repair: every 2nd coord call while a LUT is selected.
+         * Only even enter the reassert path while explicitly armed; the
+         * function itself and the owner lock check armed again. */
+        static unsigned reassert_tick;
+        if (detail_armed && live.sel && ((++reassert_tick & 1u) == 0u))
+            detail_reassert(live.generation);
+    }
     hook_calls[A7R3_HOOK_COORD]++;
     hook_hits[A7R3_HOOK_COORD] = live.generation;
     mask = live.mask;
@@ -555,6 +1105,13 @@ static void gamma_copy(uint32_t *dest, const uint32_t *native, int is_photo, int
     }
 
     fl4_read_snapshot(&live);
+    if (detail_armed && live.sel) {
+        /* v2.4.2: preview gamma every 16 calls, photo gamma (A and B) every
+         * call.  detail_reassert() itself is a no-op unless armed. */
+        static unsigned gamma_tick;
+        if (is_photo || ((++gamma_tick & 15u) == 0u))
+            detail_reassert(live.generation);
+    }
     hook_calls[hook]++;
     hook_hits[hook] = live.generation;
 
@@ -613,7 +1170,7 @@ typedef struct {
     uintptr_t entry;        /* module entry point (Thumb bit set) */
     int use_blx;
     unsigned char patch[14];
-    int state;              /* 0 = pending, 1 = patched, -1 = gate failed */
+    int state;              /* 0 = pending, 1 = patched, -1 = gate failed, 2 = dirty */
 } PatchSite;
 
 static PatchSite sites[SITE_COUNT];
@@ -647,15 +1204,54 @@ static void flush_line(unsigned long addr)
     __asm__ volatile("mcr p15, 0, %0, c7, c10, 1" :: "r"(addr) : "memory"); /* DCCMVAC */
 }
 
+/* DCCMVAC cleans the cache line containing addr.  A patched range can span
+ * several 32-byte lines (the 96-byte BULB14 block spans up to four), and
+ * cleaning only the first and last line would leave the middle of the block
+ * dirty in D-cache when the I-cache is invalidated. */
+static void clean_range(unsigned long addr, unsigned int len)
+{
+    unsigned long a;
+    unsigned long end = addr + len;
+
+    if (len == 0u)
+        return;
+    for (a = addr & ~31ul; a < end; a += 32ul)
+        flush_line(a);
+    __asm__ volatile("dsb" ::: "memory");
+}
+
+/* ICIALLUIS invalidates the instruction caches of every CPU in the inner
+ * shareable domain.  Do this while stop_machine still holds the other CPUs:
+ * releasing them first leaves a window where one can execute stale code. */
+static void invalidate_instructions_is(void)
+{
+    __asm__ volatile("mcr p15, 0, %0, c7, c1, 0" :: "r"(0) : "memory");
+    __asm__ volatile("dsb\n\tisb" ::: "memory");
+}
+
+/* Make a newly written data word (notably sys_call_table[__NR_write]) visible
+ * to every CPU.  A local D-cache clean is insufficient on an SMP Cortex-A9:
+ * other cores may keep the old descriptor/table line in their D-cache. */
+static void clean_dcache_line_is(void *arg)
+{
+    unsigned long addr = (unsigned long)(uintptr_t)arg;
+    __asm__ volatile("mcr p15, 0, %0, c7, c14, 1" :: "r"(addr) : "memory");
+    __asm__ volatile("dsb" ::: "memory");
+}
+
+static void publish_syscall_slot(void)
+{
+    on_each_cpu(clean_dcache_line_is,
+                (void *)(uintptr_t)&syscall_table[NR_WRITE], 1);
+    dmb_ish();
+}
+
 static void clean_patch_dcache(void)
 {
     unsigned int i;
-    for (i = 0; i < SITE_COUNT; i++) {
-        unsigned long a = (unsigned long)sites[i].address;
-        flush_line(a);
-        flush_line(a + sites[i].length - 1u);
-    }
-    __asm__ volatile("dsb" ::: "memory");
+    for (i = 0; i < SITE_COUNT; i++)
+        clean_range((unsigned long)sites[i].address, sites[i].length);
+    invalidate_instructions_is();
 }
 
 typedef struct {
@@ -663,6 +1259,50 @@ typedef struct {
     const unsigned char *src;
     unsigned int n;
 } CopyJob;
+
+/*
+ * sites[i].state:
+ *   0  pending / verified original
+ *   1  our jump was written and read back
+ *  -1  gate failed: bytes did not match the known original, never written
+ *   2  dirty: a write was attempted but neither the original nor the patch
+ *      could be verified.  Both 1 and 2 are eligible for rollback: state 1 is
+ *      the normal patched case, state 2 is a partly written/not-yet-restored
+ *      site that a later unpatch pass must retry.
+ */
+#define SITE_PENDING 0
+#define SITE_PATCHED 1
+#define SITE_GATED   (-1)
+#define SITE_DIRTY   2
+
+/*
+ * Rewrite one touched site with its original bytes and verify the readback.
+ * The state is cleared only when the original bytes are actually visible
+ * again; otherwise the site stays dirty so a later pass retries it and init
+ * knows the module code may still be referenced.
+ */
+static int site_restore(unsigned int i)
+{
+    if (safe_write((void *)sites[i].address, sites[i].original,
+                   sites[i].length) != 0 ||
+        !bytes_equal((const unsigned char *)sites[i].address,
+                     sites[i].original, sites[i].length)) {
+        sites[i].state = SITE_DIRTY;
+        return -5;
+    }
+    sites[i].state = SITE_PENDING;
+    return 0;
+}
+
+static int sites_touched(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < SITE_COUNT; i++)
+        if (sites[i].state == SITE_PATCHED || sites[i].state == SITE_DIRTY)
+            return 1;
+    return 0;
+}
 
 static int do_patch_all(void *arg)
 {
@@ -672,20 +1312,30 @@ static int do_patch_all(void *arg)
     /* 1. Gate every site: a mismatching site is skipped, never written. */
     n = 0;
     for (i = 0; i < SITE_COUNT; i++) {
-        if (!sites[i].entry)
+        if (!sites[i].entry) {
+            /* Never build a jump to address zero for an unset entry. */
+            sites[i].state = SITE_GATED;
             continue;
+        }
         if (bytes_equal((const unsigned char *)sites[i].address,
                         sites[i].original, sites[i].length)) {
-            sites[i].state = 0;
+            sites[i].state = SITE_PENDING;
             n++;
         } else {
-            sites[i].state = -1;
+            sites[i].state = SITE_GATED;
         }
     }
 
-    /* 2. Build the jumptable patches from the module's own load addresses. */
+    /* 2. Do not even briefly install a subset: a pipeline with only some of
+     * its five hook sites replaced has inconsistent semantics. */
+    if (n != SITE_COUNT) {
+        printk("a7r3_fl4: only %u/%u sites matched before write; refusing to touch any site\n",
+               n, SITE_COUNT);
+        return -22;
+    }
+    /* 3. Build the jumptable patches from the module's own load addresses. */
     for (i = 0; i < SITE_COUNT; i++) {
-        if (sites[i].state != 0)
+        if (sites[i].state != SITE_PENDING)
             continue;
         build_movwt_jump(sites[i].patch, (uint32_t)sites[i].entry, sites[i].use_blx);
         if (sites[i].length > 12u) {
@@ -694,25 +1344,35 @@ static int do_patch_all(void *arg)
         }
     }
 
-    /* 3. Write and read-back-verify each site. */
+    /* 4. Write and read-back-verify each site. */
     for (i = 0; i < SITE_COUNT; i++) {
-        if (sites[i].state != 0)
+        if (sites[i].state != SITE_PENDING)
             continue;
         if (safe_write((void *)sites[i].address, sites[i].patch, sites[i].length) != 0 ||
             !bytes_equal((const unsigned char *)sites[i].address,
                          sites[i].patch, sites[i].length)) {
             unsigned int j;
-            /* roll back everything written in this pass */
+            int failed = 0;
+
+            /*
+             * A failed probe_kernel_write() may still have copied a prefix of
+             * the patch.  The current site never reached SITE_PATCHED, so the
+             * old rollback loop skipped exactly the site that needed restoring.
+             * Include it whenever its bytes no longer equal the original.
+             */
             for (j = 0; j < SITE_COUNT; j++) {
-                if (sites[j].state == 1) {
-                    safe_write((void *)sites[j].address, sites[j].original,
-                               sites[j].length);
-                    sites[j].state = 0;
+                if (sites[j].state == SITE_PATCHED ||
+                    (j == i &&
+                     !bytes_equal((const unsigned char *)sites[j].address,
+                                  sites[j].original, sites[j].length))) {
+                    if (site_restore(j) != 0)
+                        failed = 1;
                 }
             }
-            return -5;
+            clean_patch_dcache();
+            return failed ? -6 : -5;
         }
-        sites[i].state = 1;
+        sites[i].state = SITE_PATCHED;
     }
     clean_patch_dcache();
     return (int)n;
@@ -721,8 +1381,7 @@ static int do_patch_all(void *arg)
 static void invalidate_instructions(void *arg)
 {
     (void)arg;
-    __asm__ volatile("mcr p15, 0, %0, c7, c5, 0" :: "r"(0) : "memory"); /* ICIALLU */
-    __asm__ volatile("dsb\n\tisb" ::: "memory");
+    invalidate_instructions_is();
 }
 
 /* If a later init step fails the kernel frees this module's memory, so every
@@ -730,23 +1389,47 @@ static void invalidate_instructions(void *arg)
 static int do_unpatch_all(void *arg)
 {
     unsigned int i;
+    int failed = 0;
     (void)arg;
     for (i = 0; i < SITE_COUNT; i++) {
-        if (sites[i].state != 1)
+        if (sites[i].state != SITE_PATCHED && sites[i].state != SITE_DIRTY)
             continue;
-        if (safe_write((void *)sites[i].address, sites[i].original,
-                       sites[i].length) != 0)
-            return -5;
-        sites[i].state = 0;
+        /* Keep going after a failure: every other touched site must still be
+         * attempted, and the dirty state is kept for a retry. */
+        if (site_restore(i) != 0)
+            failed = -5;
     }
     clean_patch_dcache();
-    return 0;
+    return failed;
 }
 
-static void unpatch_all(void)
+/* Returns 0 only when no touched site is left patched or dirty. */
+static int unpatch_all(void)
 {
-    stop_machine(do_unpatch_all, 0, 0);
+    int rc = stop_machine(do_unpatch_all, 0, 0);
+
     on_each_cpu(invalidate_instructions, 0, 1);
+    if (rc != 0)
+        return rc;
+    return sites_touched() ? -5 : 0;
+}
+
+/*
+ * A module whose init returns an error is freed by the kernel, so returning
+ * an error while a jump into this module is still live would be fatal.  If a
+ * restore cannot be verified, keep this module loaded (returning 0) and say
+ * so loudly: the hooks stay valid and are pass-through in the default state.
+ */
+static int stay_loaded_if_touched(const char *why)
+{
+    int rc = unpatch_all();
+
+    if (rc == 0 && !sites_touched())
+        return 0;
+    printk("a7r3_fl4: %s: av-cam restore could not be verified (%d); "
+           "keeping module loaded so live jumps stay valid, cold boot required\n",
+           why, rc);
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -826,10 +1509,13 @@ static long hot_catalog_control(unsigned long command, uint32_t arg)
 {
     unsigned int i;
 
-    if (command > A7R3_LUT_CATALOG_HOT_BEGIN &&
-        command <= A7R3_LUT_CATALOG_HOT_BEGIN + A7R3_LUT_VISIBLE_LOOKS) {
-        if (staging_count)
-            return -16;
+    /* BEGIN+count overlaps SEL+0 (0x240) whenever count <= 64.  Only parse a
+     * BEGIN command while no upload is active; once staging is active,
+     * 0x240.. are selection commands for every catalog size. */
+    if (!hot_staging) {
+        if (command <= A7R3_LUT_CATALOG_HOT_BEGIN ||
+            command > A7R3_LUT_CATALOG_HOT_BEGIN + A7R3_LUT_VISIBLE_LOOKS)
+            return -22;
         if (!catalog_count || catalog_digest != arg)
             return -22;
         if (generation == UINT32_MAX)
@@ -838,32 +1524,74 @@ static long hot_catalog_control(unsigned long command, uint32_t arg)
         hot_staging = 1u;
         return 0;
     }
-    if (!hot_staging)
-        return -22;
+
+    if (hot_prepared) {
+        /*
+         * Preparation is complete: only COMMIT or ABORT are meaningful.  This
+         * must be checked before the SEL range below, because SEL+32 is the
+         * COMMIT opcode and SEL+33 is the ABORT opcode.  For the old order a
+         * hot reload with 32..64 looks could never commit: the commit command
+         * fell inside the SEL range and was rejected as a second SEL.
+         */
+        if (command == A7R3_LUT_CATALOG_HOT_ABORT) {
+            clear_staging();
+            return 0;
+        }
+        if (command != A7R3_LUT_CATALOG_HOT_COMMIT)
+            return -22;
+        /* Serialize the commit/publish with the Detail hooks.  If the
+         * owner cannot be acquired, leave the fully prepared staging intact
+         * so the caller can retry the COMMIT (nothing was changed). */
+        if (!detail_lock_acquire())
+            return -11;
+        for (i = 0; i < staging_count; i++)
+            memcpy(&catalog[i], &staged_catalog[i], sizeof(catalog[i]));
+        catalog_count = staging_count;
+        catalog_digest = arg;
+        adjust = hot_adjust;
+        {
+            /* The catalog/selection/generation commit is final here.  A PP/CS
+             * side-effect failure is recorded in detail_last_error and owned
+             * by the hot path/DISARM; it must not fail or undo the COMMIT. */
+            (void)publish_locked(hot_selection, snapshots[generation & 1u].mask);
+            clear_staging();
+            detail_unlock();
+            return 0;
+        }
+    }
+
+    /*
+     * Not prepared yet.  ABORT has the same numeric value as SEL+33.  Our
+     * uploader only aborts a hot upload after a failed LOAD (so not all
+     * entries are staged); when every entry is staged 0x261 is slot 33 and
+     * 0x260 is slot 32.  This keeps the existing userspace ABI working for a
+     * full 64-look catalog without changing fl4_abi.h.
+     */
     if (command == A7R3_LUT_CATALOG_HOT_ABORT) {
-        clear_staging();
-        return 0;
+        int looks_like_adjust = !(arg >> 29) &&
+                                a7r3_lut_adjust_valid(a7r3_lut_unpack_adjust(arg));
+        if (staging_count >= 33u && looks_like_adjust) {
+            /* 0x261 is also SEL+33.  Before all entries are staged, a valid
+             * adjust argument can only be a premature SEL, never the ABORT
+             * sent by our uploader (which uses arg=0 on a failed LOAD). */
+            if (staged_n != staging_count)
+                return -22;
+        } else {
+            clear_staging();
+            return 0;
+        }
     }
     if (command >= A7R3_LUT_CATALOG_HOT_SEL &&
         command <= A7R3_LUT_CATALOG_HOT_SEL + staging_count) {
-        if (hot_prepared || staged_n != staging_count ||
-            (arg >> 28) || !a7r3_lut_adjust_valid(a7r3_lut_unpack_adjust(arg)))
+        if (staged_n != staging_count ||
+            (arg >> 29) || !a7r3_lut_adjust_valid(a7r3_lut_unpack_adjust(arg)))
             return -22;
         hot_selection = (uint32_t)(command - A7R3_LUT_CATALOG_HOT_SEL);
         hot_adjust = a7r3_lut_unpack_adjust(arg);
         hot_prepared = 1u;
         return 0;
     }
-    if (command != A7R3_LUT_CATALOG_HOT_COMMIT || !hot_prepared)
-        return -22;
-    for (i = 0; i < staging_count; i++)
-        memcpy(&catalog[i], &staged_catalog[i], sizeof(catalog[i]));
-    catalog_count = staging_count;
-    catalog_digest = arg;
-    adjust = hot_adjust;
-    publish(hot_selection, snapshots[generation & 1u].mask);
-    clear_staging();
-    return 0;
+    return -22;
 }
 
 static long catalog_control(unsigned long command, uint32_t digest)
@@ -876,14 +1604,20 @@ static long catalog_control(unsigned long command, uint32_t digest)
      * so the caller can upload a fresh catalog without knowing the old digest.
      * Selection is cleared so no hook can index past the now-empty catalog. */
     if (command == A7R3_LUT_CATALOG_RESET) {
+        if (!detail_lock_acquire())
+            return -11;
         clear_staging();
         staging_count = 0;
         staged_n = 0;
         kmem_zero((void *)staged_seen, sizeof(staged_seen));
         catalog_count = 0;
         catalog_digest = 0;
+        /* Same transaction boundary as a normal publish: the catalog reset is
+         * committed, so a failed Detail restore (recorded in detail_last_error)
+         * does not make RESET report failure.  Lock timeout above is -11. */
         if (generation != UINT32_MAX)
-            publish(0u, snapshots[generation & 1u].mask);
+            (void)publish_locked(0u, snapshots[generation & 1u].mask);
+        detail_unlock();
         return 0;
     }
     if (catalog_count)
@@ -968,6 +1702,24 @@ static const struct {
 
 static volatile int bulb14_state;    /* -1 unknown, 0 off, 1 on */
 static volatile int bulb14_seen;     /* bit0: ORIG seen, bit1: PATCH seen */
+/* Set when our own write/rollback could not be verified; cleared once the
+ * complete block is back in one of the two known states.  Only such a block
+ * (and only when every byte is one of the two known values) may be
+ * re-normalised after a failed partial write. */
+static volatile int bulb14_dirty;
+
+/* True when every byte still equals the original or the patched value, i.e.
+ * the block is a mix of known halfwords rather than a foreign firmware. */
+static int bulb14_block_known(void)
+{
+    const unsigned char *live = (const unsigned char *)BULB14_VA;
+    unsigned int i;
+
+    for (i = 0; i < BULB14_LEN; i++)
+        if (live[i] != bulb14_orig[i] && live[i] != bulb14_patch[i])
+            return 0;
+    return 1;
+}
 
 static void bulb14_note_state(void)
 {
@@ -979,24 +1731,32 @@ static void bulb14_note_state(void)
     if (bytes_equal(live, bulb14_patch, BULB14_LEN))
         seen |= 2;
     bulb14_seen = seen;
-    if (seen == 1)
+    if (seen == 1) {
         bulb14_state = 0;
-    else if (seen == 2)
+        bulb14_dirty = 0;
+    } else if (seen == 2) {
         bulb14_state = 1;
-    else
+        bulb14_dirty = 0;
+    } else {
         bulb14_state = -1;
+    }
 }
 
-static void bulb14_write_words(int on)
+static int bulb14_write_words(int on)
 {
     unsigned int i;
+    int failed = 0;
     for (i = 0; i < 6u; i++) {
         unsigned short v = on ? bulb14_words[i].on : bulb14_words[i].off_val;
-        safe_write((void *)(BULB14_VA + bulb14_words[i].off), &v, 2u);
+        if (safe_write((void *)(BULB14_VA + bulb14_words[i].off), &v, 2u) != 0)
+            failed = -5;
     }
-    flush_line(BULB14_VA);
-    flush_line(BULB14_VA + BULB14_LEN - 1u);
-    __asm__ volatile("dsb" ::: "memory");
+    /* Clean every cache line covered by the 96-byte block, not just the
+     * first and last: the four lines in between must reach PoC before the
+     * I-cache invalidation too. */
+    clean_range(BULB14_VA, BULB14_LEN);
+    invalidate_instructions_is();
+    return failed;
 }
 
 struct bulb14_job { int on; };
@@ -1005,16 +1765,39 @@ static int do_bulb14_switch(void *arg)
 {
     struct bulb14_job *job = (struct bulb14_job *)arg;
     const unsigned char *want = job->on ? bulb14_patch : bulb14_orig;
+    int prev;
 
-    if (bytes_equal((const unsigned char *)BULB14_VA, want, BULB14_LEN))
+    if (bytes_equal((const unsigned char *)BULB14_VA, want, BULB14_LEN)) {
+        bulb14_dirty = 0;
         return 0;
-    /* Only ever move between the two known states. */
-    if (!bytes_equal((const unsigned char *)BULB14_VA,
-                     job->on ? bulb14_orig : bulb14_patch, BULB14_LEN))
+    }
+    /* Only ever move between the two known states.  A block left mixed by a
+     * failed rollback is accepted only while it is still made solely of
+     * known bytes (see bulb14_dirty / bulb14_block_known). */
+    if (bytes_equal((const unsigned char *)BULB14_VA, bulb14_orig, BULB14_LEN))
+        prev = 0;
+    else if (bytes_equal((const unsigned char *)BULB14_VA, bulb14_patch, BULB14_LEN))
+        prev = 1;
+    else if (bulb14_dirty && bulb14_block_known())
+        prev = 0;      /* a known partial mix is normalised back to stock on failure */
+    else
         return -22;
-    bulb14_write_words(job->on);
-    if (!bytes_equal((const unsigned char *)BULB14_VA, want, BULB14_LEN))
+    if (bulb14_write_words(job->on) != 0 ||
+        !bytes_equal((const unsigned char *)BULB14_VA, want, BULB14_LEN)) {
+        /* A partial set of halfword writes must never be left behind: try to
+         * put the previous complete block back before reporting failure. */
+        bulb14_dirty = 1;
+        (void)bulb14_write_words(prev);
+        if (bytes_equal((const unsigned char *)BULB14_VA,
+                        prev ? bulb14_patch : bulb14_orig, BULB14_LEN)) {
+            bulb14_dirty = 0;      /* rollback complete: known state again */
+            bulb14_state = prev;
+        } else {
+            bulb14_state = -1;
+        }
         return -5;
+    }
+    bulb14_dirty = 0;
     return 0;
 }
 
@@ -1027,8 +1810,11 @@ static int bulb14_apply(int on)
         return -22;
     job.on = on ? 1 : 0;
     rc = stop_machine(do_bulb14_switch, &job, 0);
+    /* Also runs after a failed switch so a rolled-back block is not left in
+     * another CPU's instruction cache.  Never call on_each_cpu from inside
+     * the stop_machine callback itself. */
+    on_each_cpu(invalidate_instructions, 0, 1);
     if (rc == 0) {
-        on_each_cpu(invalidate_instructions, 0, 1);
         bulb14_state = job.on;
         printk("a7r3_fl4: bulb14 %s\n", job.on ? "on" : "off");
     }
@@ -1049,6 +1835,9 @@ static unsigned char staple_feat_patch[A7R3_STAPLE_FEAT_LEN];
 static volatile uint32_t staple_human_hits;
 static volatile uint32_t staple_animal_hits;
 static volatile int staple_state;      /* -1 unknown, 0 off, 1 on */
+/* Set when our own write/rollback could not be verified; cleared once all
+ * sites and the feature hook are back in one known state. */
+static volatile int staple_dirty;
 
 void fl4_staple_feat_c(uint32_t fc_top, uint32_t msg)
 {
@@ -1078,19 +1867,41 @@ static int do_staple_switch(void *arg)
     struct staple_job *job = (struct staple_job *)arg;
     int cur = a7r3_staple_probe_all(staple_feat_patch);
     int want = job->on ? 1 : 0;
+    int prev;
 
-    if (cur < 0)
-        return -22;
-    if (cur == want)
-        return 0;
+    if (cur < 0) {
+        /* A previous write/rollback failed.  A mixed state made only of the
+         * known per-site patterns may be normalised by writing a complete
+         * state again; anything else is a foreign image and is refused. */
+        if (!staple_dirty || !a7r3_staple_all_known(staple_feat_patch))
+            return -22;
+        prev = 0;                 /* safe rollback target: stock state */
+    } else {
+        if (cur == want) {
+            staple_dirty = 0;
+            return 0;
+        }
+        prev = cur;
+    }
 
-    a7r3_staple_write_all_raw(staple_feat_patch, want);
-    a7r3_staple_flush_caches();
-    if (a7r3_staple_probe_all(staple_feat_patch) != want) {
-        a7r3_staple_write_all_raw(staple_feat_patch, cur);
+    if (a7r3_staple_write_all_raw(staple_feat_patch, want) != 0) {
+        staple_dirty = 1;
+        a7r3_staple_write_all_raw(staple_feat_patch, prev);
         a7r3_staple_flush_caches();
+        if (a7r3_staple_probe_all(staple_feat_patch) == prev)
+            staple_dirty = 0;
         return -5;
     }
+    a7r3_staple_flush_caches();
+    if (a7r3_staple_probe_all(staple_feat_patch) != want) {
+        staple_dirty = 1;
+        a7r3_staple_write_all_raw(staple_feat_patch, prev);
+        a7r3_staple_flush_caches();
+        if (a7r3_staple_probe_all(staple_feat_patch) == prev)
+            staple_dirty = 0;
+        return -5;
+    }
+    staple_dirty = 0;
     return 0;
 }
 
@@ -1113,8 +1924,11 @@ static int staple_apply(int on)
     staple_prepare();
     job.on = on ? 1 : 0;
     rc = stop_machine(do_staple_switch, &job, 0);
+    /* Also invalidate after a failed/rolled-back switch: the rollback inside
+     * stop_machine only ran cache maintenance on the executing CPU.  Never
+     * call on_each_cpu from inside the stop_machine callback itself. */
+    on_each_cpu(invalidate_instructions, 0, 1);
     if (rc == 0) {
-        on_each_cpu(invalidate_instructions, 0, 1);
         staple_state = job.on;
         printk("a7r3_fl4: staple %s (human=%u animal=%u)\n",
                job.on ? "on" : "off", staple_human_hits, staple_animal_hits);
@@ -1130,9 +1944,15 @@ static long staple_control(unsigned long cmd)
         return (long)(staple_human_hits + staple_animal_hits);
     staple_prepare();
     st = a7r3_staple_probe_all(staple_feat_patch);
-    if (st < 0)
-        return -22;                       /* 运行镜像与站点表不符：拒绝 */
-    staple_state = st;
+    if (st < 0) {
+        /* Only ON/OFF may repair a known mix left by our own failed write. */
+        if (!staple_dirty || !a7r3_staple_all_known(staple_feat_patch) ||
+            (cmd != A7R3_STAPLE_CMD_ON && cmd != A7R3_STAPLE_CMD_OFF))
+            return -22;                   /* 运行镜像与站点表不符：拒绝 */
+    } else {
+        staple_state = st;
+        staple_dirty = 0;
+    }
     if (cmd == A7R3_STAPLE_CMD_QUERY)
         return (long)st;
     if (cmd == A7R3_STAPLE_CMD_ON)
@@ -1148,10 +1968,17 @@ static long control(unsigned int fd, const void *buf, unsigned long count)
     uint32_t mask = snapshots[generation & 1u].mask;
     uint32_t packed = (uint32_t)(uintptr_t)buf;
     A7r3LookAdjust next = adjust;
+    A7r3Detail next_detail = detail;
+    int prc;
+    int detail_explicit = 0;      /* only FD_DETAIL SET / RESET report the side effect */
+
+    /* Every state-changing command goes through the same privileged gate.
+     * The write() hook can be reached by any local task that guesses these
+     * numeric descriptors; CAP_SYS_ADMIN is this camera's root/plugin boundary. */
+    if (!fn_capable || !fn_capable(21))
+        return -1;
 
     if (fd == A7R3_LUT_FD_LOAD || fd == A7R3_LUT_FD_CATALOG) {
-        if (!fn_capable || !fn_capable(21)) /* CAP_SYS_ADMIN */
-            return -1;
         return (fd == A7R3_LUT_FD_LOAD) ? stage_look(buf, count)
                                         : catalog_control(count, packed);
     }
@@ -1160,7 +1987,8 @@ static long control(unsigned int fd, const void *buf, unsigned long count)
         bulb14_note_state();
         if (count == A7R3_BULB14_CMD_QUERY)
             return (bulb14_state >= 0) ? (long)bulb14_state : -22;
-        if (bulb14_state < 0)
+        if (bulb14_state < 0 &&
+            !(bulb14_dirty && bulb14_block_known()))
             return -22;                       /* running image differs: refuse */
         if (count == A7R3_BULB14_CMD_ON)
             rc = bulb14_apply(1);
@@ -1211,6 +2039,32 @@ static long control(unsigned int fd, const void *buf, unsigned long count)
             return -22;
         mask = (uint32_t)count;
         break;
+    case A7R3_LUT_FD_DETAIL:
+        /* Arming control is always parsed (but only after the CAP_SYS_ADMIN
+         * gate above and the hot-staging gate).  ARM/DISARM do not publish. */
+        if (count == A7R3_DETAIL_CMD_ARM)
+            return (long)detail_arm();
+        if (count == A7R3_DETAIL_CMD_DISARM)
+            return (long)detail_disarm();
+        /* THIS TREE: default disarmed.  Reject SET/QUERY/RESET (and unknown
+         * ops) before any packed-word validation, read, write or publish. */
+        if (!detail_armed)
+            return -13;
+        if (count == A7R3_DETAIL_CMD_QUERY)
+            return (long)a7r3_lut_pack_detail(detail);
+        if (count == A7R3_DETAIL_CMD_SET) {
+            if (!a7r3_lut_detail_valid(packed))
+                return -22;
+            next_detail = a7r3_lut_unpack_detail(packed);
+            detail_explicit = 1;
+            break;
+        }
+        if (count == A7R3_DETAIL_CMD_RESET) {
+            next_detail = a7r3_lut_detail_default();
+            detail_explicit = 1;
+            break;
+        }
+        return -22;
     case A7R3_LUT_FD_STAT:
         bulb14_note_state();
         printk("a7r3_fl4: gen=%u sel=%u mask=%x str=%u cat=%u en=%d%d%d%d%d app=%u,%u byp=%u,%u pp=%u bulb=%d staple=%d hits=%u,%u\n",
@@ -1237,6 +2091,36 @@ static long control(unsigned int fd, const void *buf, unsigned long count)
                    obs_photo_seg[0], obs_photo_seg[1], obs_photo_seg[2],
                    obs_photo_seg[3], obs_photo_seg[4], obs_photo_seg[5],
                    obs_photo_seg[6], obs_photo_seg[7], obs_photo_seg[8]);
+        printk("a7r3_fl4: detail armed=%d detail support=%d cs_support=%d ovr=%d cs_active=%d saved=%d/%d last_err=%d\n",
+               detail_armed, detail_supported, cs_supported, detail_override_active,
+               cs_active, detail_saved_valid, cs_saved_valid, detail_last_error);
+        printk("a7r3_fl4: detail bits=%08x level=%d mode=%u vh=%d bw=%u limit=%u crisp=%u hi=%u ovr=%d sup=%d\n",
+               a7r3_lut_pack_detail(detail), (int)detail.level, (unsigned)detail.mode,
+               (int)detail.vh, (unsigned)detail.bw, (unsigned)detail.limit,
+               (unsigned)detail.crisp, (unsigned)detail.hi, detail_override_active,
+               detail_supported);
+        {
+            uint8_t st[7], ca[7], cb[7];
+            /* Read-only diagnostics; COPY_A is shown but never used for
+             * drift/restore decisions (it is a co-tenant writer area). */
+            if (detail_supported &&
+                detail_read_at(A7CAM_DETAIL_STATE, st) == 0 &&
+                detail_read_at(A7CAM_DETAIL_COPY_A, ca) == 0 &&
+                detail_read_at(A7CAM_DETAIL_COPY_B, cb) == 0)
+                printk("a7r3_fl4: detail raw state=%02x%02x%02x%02x%02x%02x%02x a=%02x%02x%02x%02x%02x%02x%02x b=%02x%02x%02x%02x%02x%02x%02x\n",
+                       st[0],st[1],st[2],st[3],st[4],st[5],st[6],
+                       ca[0],ca[1],ca[2],ca[3],ca[4],ca[5],ca[6],
+                       cb[0],cb[1],cb[2],cb[3],cb[4],cb[5],cb[6]);
+        }
+        {
+            uint8_t cs[2];
+            if (cs_supported && cs_read2(cs) == 0)
+                printk("a7r3_fl4: cs raw state=%02x b=%02x saved_state=%02x saved_b=%02x zero_writes=%u reasserts=%u active=%d saved=%d detail_reasserts=%u reassert_fail=%u\n",
+                       cs[0],cs[1],cs_saved[0],cs_saved[1],cs_zero_writes,cs_reasserts,
+                       cs_active,cs_saved_valid,detail_reasserts,detail_reassert_fail);
+            else
+                printk("a7r3_fl4: cs unsupported support=%d active=%d\n", cs_supported, cs_active);
+        }
         return 0;
     default:
         return -22;
@@ -1246,8 +2130,26 @@ static long control(unsigned int fd, const void *buf, unsigned long count)
         return -22;
     if (generation == UINT32_MAX)
         return -75;
+    /* Serialize the state commit + publish (including PP Detail apply /
+     * restore and CS zeroing) with detail_reassert().  The lock is taken
+     * before any global state changes; a bounded timeout returns -11 and
+     * leaves everything untouched.
+     *
+     * Transaction boundary (this tree): once the snapshot/catalog/generation
+     * is committed the LUT command HAS succeeded.  A failed PP/CS side effect
+     * is recorded in detail_last_error (STAT) and left to the hot path /
+     * DISARM; it must not make the committed ordinary command look failed
+     * (SEL/APPLY/ADJ/TONE/MASK and friends return 0).  Only FD_DETAIL SET and
+     * RESET, which exist solely to change the Detail side effect, return the
+     * publish result (-5 on failure); the lock timeout above is -11 for all. */
+    if (!detail_lock_acquire())
+        return -11;
     adjust = next;
-    publish(sel, mask);
+    detail = next_detail;
+    prc = publish_locked(sel, mask);
+    detail_unlock();
+    if (detail_explicit)
+        return (long)prc;
     return 0;
 }
 
@@ -1316,16 +2218,32 @@ int init_module(void)
         fn_copy_from_user = (void *)kallsyms_lookup_name("__copy_from_user");
     fn_probe_kernel_write = (void *)kallsyms_lookup_name("probe_kernel_write");
     fn_probe_kernel_read = (void *)kallsyms_lookup_name("probe_kernel_read");
+    /* Read-only signature probes.  They only read av-cam text/state; nothing
+     * is written until a later explicit FD_DETAIL ARM plus SET/RESET. */
+    detail_supported = detail_probe_support();
+    cs_supported = cs_probe_support();
+    detail_armed = 0;                 /* THIS TREE: never auto-arm at init */
+    printk("a7r3_fl4: detail support=%d cs_support=%d armed=%d\n",
+           detail_supported, cs_supported, detail_armed);
     fn_capable    = (void *)kallsyms_lookup_name("capable");
     syscall_table = (uint32_t *)kallsyms_lookup_name("sys_call_table");
     if (!fn_capable || !fn_copy_from_user || !syscall_table || !syscall_table[NR_WRITE])
         return -38;
+#ifndef FL4_DRYRUN
+    /* A raw-store fallback after probe_kernel_write failed can oops a readonly
+     * text page.  The real patch path requires the fault-safe writer. */
+    if (!fn_probe_kernel_write)
+        return -38;
+#endif
 
     kmem_zero((void *)catalog, sizeof(catalog));
     kmem_zero((void *)&snapshots[0], sizeof(snapshots));
     snapshots[0].grid = FL4_ZERO_GRID_1620;
     snapshots[1].grid = FL4_ZERO_GRID_1620;
-    publish(0u, 15u);
+    /* No hooks are installed yet and detail_armed is 0, so this publishes
+     * the initial observation snapshot without touching PP/CS or needing
+     * the detail_owner lock. */
+    (void)publish_locked(0u, 15u);
 
     setup_sites();
 
@@ -1334,6 +2252,7 @@ int init_module(void)
      * unload again without writing a single byte. */
     {
         unsigned int matched = 0;
+        printk("a7r3_fl4: A7R3A_FL4_PROBE_READ_ONLY_HARDENED\n");
         for (i = 0; i < SITE_COUNT; i++) {
             unsigned char cur[14];
             int good;
@@ -1356,11 +2275,20 @@ int init_module(void)
     ret = stop_machine(do_patch_all, 0, 0);
     on_each_cpu(invalidate_instructions, 0, 1);
     if (ret < 0) {
+        /* do_patch_all() already tried to roll back.  If that failed (or the
+         * failing site may still hold a prefix of the patch), retry through
+         * the same verified restore path before deciding what to do. */
+        if (sites_touched()) {
+            if (stay_loaded_if_touched("patch failure"))
+                return 0;
+            printk("a7r3_fl4: patch write/verify failed: %d (rolled back after retry)\n", ret);
+            return ret;
+        }
         printk("a7r3_fl4: patch write/verify failed: %d (rolled back)\n", ret);
         return ret;
     }
     for (i = 0; i < SITE_COUNT; i++) {
-        if (sites[i].state == 1) {
+        if (sites[i].state == SITE_PATCHED) {
             ok++;
             printk("a7r3_fl4: site %s @%08x patched -> %08x\n",
                    sites[i].name, (unsigned int)sites[i].address,
@@ -1370,8 +2298,13 @@ int init_module(void)
                    sites[i].name, (unsigned int)sites[i].address);
         }
     }
-    if (!ok) {
-        printk("a7r3_fl4: no hook matched this av-cam build; refusing to install\n");
+    if (ok != SITE_COUNT) {
+        /* All five pipeline sites are one patch unit.  Never continue with a
+         * subset of LUT hooks: that produces silently inconsistent output. */
+        printk("a7r3_fl4: only %u/%u sites matched (need all); rolling back and refusing to install\n",
+               ok, SITE_COUNT);
+        if (ok && stay_loaded_if_touched("partial match"))
+            return 0;
         return -22;
     }
 
@@ -1383,11 +2316,23 @@ int init_module(void)
             syscall_table[NR_WRITE] != hook) {
             printk("a7r3_fl4: sys_call_table[%u] is not writable (was %08x); "
                    "restoring the av-cam sites\n", (unsigned)NR_WRITE, orig_write);
-            unpatch_all();
+            /* A partial 4-byte store must not leave a caller-supplied
+             * pointer in sys_call_table.  Put the original handler back and
+             * verify it before unwinding the av-cam sites. */
+            if (syscall_table[NR_WRITE] != orig_write &&
+                (safe_write(&syscall_table[NR_WRITE], &orig_write, 4) != 0 ||
+                 syscall_table[NR_WRITE] != orig_write)) {
+                printk("a7r3_fl4: sys_call_table[%u] could not be restored to %08x; "
+                       "keeping module loaded\n", (unsigned)NR_WRITE, orig_write);
+                publish_syscall_slot();
+                return 0;
+            }
+            publish_syscall_slot();
+            if (stay_loaded_if_touched("write hook failure"))
+                return 0;
             return -5;
         }
-        flush_line((unsigned long)(uintptr_t)&syscall_table[NR_WRITE]);
-        dmb_ish();
+        publish_syscall_slot();
     }
     printk("a7r3_fl4: installed %u/%u hooks, write hook via %s (orig_write=%08x)\n",
            ok, SITE_COUNT,

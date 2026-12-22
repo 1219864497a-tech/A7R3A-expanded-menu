@@ -66,6 +66,47 @@ static int g_sat_idx      = 6; /* 0 */
 static int g_hi_idx       = 6; /* 0 */
 static int g_sh_idx       = 6; /* 0 */
 static int g_fade_idx     = 0; /* 0 */
+/* LUT Detail (ported Picture-Profile Detail group).  Value indices follow the
+ * menu option indices: Level 0..14 => -7..+7, VH 0..4 => -2..+2,
+ * BW 0..4 => Type1..Type5, Mode 0=Auto/1=Manual, Limit/Crisp 0..7, Hi 0..4.
+ * State is global like the other LUT adjustments, not per-look. */
+/* v2.4.1 defaults: Level -7, Mode Manual, V/H 0, B/W Type3,
+ * Limit 0, Crispening 0, Hi 0.  These are also re-applied on every actual
+ * LUT switch (B semantics; see a7r3_lut_select). */
+static int g_detail_level_idx = 0;  /* -7 */
+static int g_detail_mode_idx  = 1;  /* Manual */
+static int g_detail_vh_idx    = 2;  /* 0 */
+static int g_detail_bw_idx    = 2;  /* Type3 */
+static int g_detail_limit_idx = 0;  /* 0 */
+static int g_detail_crisp_idx = 0;  /* 0 */
+static int g_detail_hi_idx    = 0;  /* 0 */
+/* Detail is double-gated: kernel ABI >= 3 AND /tmp_bt/addon_lutdetail.
+ * g_detail_armed is our successful-ARM ownership mirror and starts disarmed.
+ * g_detail_off_clean records that a DISARM actually returned 0 since the
+ * last ARM/install; until then the gate-off path sends one idempotent DISARM
+ * even if this instance never armed, clearing a stale armed FL4 left by a
+ * previous addon instance.  g_detail_applied/pending only flip on a real
+ * SET rc==0 / dirty edit, so a failed SET is retried with bounded backoff. */
+#define LUT_DETAIL_GATE "/tmp_bt/addon_lutdetail"
+#define LUT_DETAIL_ARM_RETRY_FIRST_MS  1000u
+#define LUT_DETAIL_ARM_RETRY_MAX_MS    30000u
+#define LUT_DETAIL_SET_RETRY_FIRST_MS  200u
+#define LUT_DETAIL_SET_RETRY_MAX_MS    2000u
+#define LUT_DETAIL_DISARM_RETRY_FIRST_MS 200u
+#define LUT_DETAIL_DISARM_RETRY_MAX_MS   5000u
+#define LUT_DETAIL_DISARM_TEARDOWN_TRIES 8
+static int g_detail_armed;
+static int g_detail_gate_seen = -1;
+static int g_detail_applied;
+static int g_detail_pending;
+static int g_detail_off_clean;
+static unsigned g_detail_arm_next_ms;
+static int g_detail_arm_backoff_ms;
+static unsigned g_detail_set_next_ms;
+static int g_detail_set_backoff_ms;
+static unsigned g_detail_disarm_next_ms;
+static int g_detail_disarm_backoff_ms;
+static int g_lut_remove_pending;
 static uint8_t g_look_mono[A7R3_LUT_MAX_LOOKS];  /* 1 = monochrome look */
 
 static char g_look_names[A7R3_LUT_MAX_TOTAL][32];
@@ -504,6 +545,316 @@ static int kmod_check_ready(void)
     return 1;
 }
 
+/* ---- LUT Detail transport gate -------------------------------------------
+ * The FL4 module starts disarmed.  User space only sends ARM when the
+ * default-off gate exists AND the loaded kernel is ABI >= 3, and only then
+ * sends SET/RESET.  The gate is re-evaluated from install/ready/tick paths:
+ * removing it sends DISARM (retried by the kernel contract on -5), adding it
+ * arms and publishes the current user-space Detail group once. */
+static int lut_detail_gate_on(void)
+{
+    return a7r3_file_exists(LUT_DETAIL_GATE) ? 1 : 0;
+}
+
+static int lut_detail_time_due(unsigned now, unsigned next_ms)
+{
+    return next_ms == 0u || (int)(now - next_ms) >= 0;
+}
+
+/* Exponential, capped retry scheduling.  Times are 32-bit ms with wrap-safe
+ * comparisons; callers always retry only a bounded number of attempts per
+ * call and never sleep/loop here. */
+static void lut_detail_schedule(unsigned *next_ms, int *backoff_ms,
+                                unsigned first_ms, unsigned max_ms,
+                                unsigned now)
+{
+    unsigned b;
+
+    if (*backoff_ms < (int)first_ms)
+        b = first_ms;
+    else {
+        b = (unsigned)*backoff_ms;
+        if (b < max_ms) {
+            b <<= 1;
+            if (b > max_ms)
+                b = max_ms;
+        }
+    }
+    *backoff_ms = (int)b;
+    *next_ms = now + b;
+}
+
+/* Observe the gate edge: re-opening it permits one fresh ARM attempt (and SET
+ * retry) immediately; closing it permits an immediate cleanup attempt.  This
+ * is where a gateway reopen resets a -95 ARM backoff. */
+static int lut_detail_gate_observe(void)
+{
+    int gate = lut_detail_gate_on();
+
+    if (g_detail_gate_seen != gate) {
+        g_detail_gate_seen = gate;
+        a7r3_log_hex("SDK_LUT_DETAIL_GATE=", gate ? 1UL : 0UL);
+        g_detail_disarm_next_ms = 0u;
+        g_detail_disarm_backoff_ms = 0;
+        if (gate) {
+            g_detail_arm_next_ms = 0u;
+            g_detail_arm_backoff_ms = 0;
+            g_detail_set_next_ms = 0u;
+            g_detail_set_backoff_ms = 0;
+        }
+    }
+    return gate;
+}
+
+static void lut_detail_mark_dirty(void)
+{
+    g_detail_pending = 1;
+    g_detail_applied = 0;
+    g_detail_set_next_ms = 0u;
+    g_detail_set_backoff_ms = 0;
+}
+
+static A7r3Detail current_detail(void)
+{
+    A7r3Detail d;
+    int li = g_detail_level_idx;
+    int vi = g_detail_vh_idx;
+
+    if (li < 0) li = 0; else if (li > 14) li = 14;
+    if (vi < 0) vi = 0; else if (vi > 4) vi = 4;
+    d.level = (int8_t)(li - 7);
+    d.mode  = (uint8_t)(g_detail_mode_idx ? 1u : 0u);
+    d.vh    = (int8_t)(vi - 2);
+    d.bw    = (uint8_t)g_detail_bw_idx;
+    d.limit = (uint8_t)g_detail_limit_idx;
+    d.crisp = (uint8_t)g_detail_crisp_idx;
+    d.hi    = (uint8_t)g_detail_hi_idx;
+    return d;
+}
+
+static int lut_detail_arm(unsigned now)
+{
+    long rc;
+
+    if (g_detail_armed)
+        return 1;
+    if (!g_lut_installed || !g_kmod_ready || g_kmod_abi < 3)
+        return 0;
+    if (!lut_detail_time_due(now, g_detail_arm_next_ms))
+        return 0;
+    rc = kmod_write(A7R3_LUT_FD_DETAIL, 0UL, (unsigned long)A7R3_DETAIL_CMD_ARM);
+    if (rc == 0L) {
+        g_detail_armed = 1;
+        g_detail_off_clean = 0;      /* the kernel may now be armed again */
+        g_detail_applied = 0;
+        g_detail_pending = 1;        /* always publish the current group after ARM */
+        g_detail_arm_next_ms = 0u;
+        g_detail_arm_backoff_ms = 0;
+        g_detail_set_next_ms = 0u;
+        g_detail_set_backoff_ms = 0;
+        a7r3_log_hex("SDK_LUT_DETAIL_ARM=", 1UL);
+        return 1;
+    }
+    /* -95: Detail/CS signature unsupported; other errors are retryable.
+     * Back off so ready polls / the 200 ms tick cannot hammer ARM or logs.
+     * A gate edge (observe) resets this schedule. */
+    a7r3_log_hex("SDK_LUT_DETAIL_ARM_RC=", (unsigned long)rc & 0xffffUL);
+    lut_detail_schedule(&g_detail_arm_next_ms, &g_detail_arm_backoff_ms,
+                        LUT_DETAIL_ARM_RETRY_FIRST_MS,
+                        LUT_DETAIL_ARM_RETRY_MAX_MS, now);
+    return 0;
+}
+
+/* One periodic DISARM attempt.  Returns 1 when the kernel is known clean,
+ * 0 when not due / no ABI3 transport, -1 when the attempt failed (the
+ * backoff is advanced and armed/off_clean ownership is left untouched). */
+static int lut_detail_disarm_service(unsigned now)
+{
+    long rc;
+
+    if (!g_kmod_ready || g_kmod_abi < 3)
+        return 0;
+    if (!g_detail_armed && g_detail_off_clean)
+        return 1;
+    if (!lut_detail_time_due(now, g_detail_disarm_next_ms))
+        return 0;
+    rc = kmod_write(A7R3_LUT_FD_DETAIL, 0UL,
+                    (unsigned long)A7R3_DETAIL_CMD_DISARM);
+    if (rc == 0L) {
+        /* Only an acknowledged DISARM clears ownership / claims recovery. */
+        g_detail_armed = 0;
+        g_detail_pending = 0;
+        g_detail_applied = 0;
+        g_detail_off_clean = 1;
+        g_detail_disarm_next_ms = 0u;
+        g_detail_disarm_backoff_ms = 0;
+        g_detail_set_next_ms = 0u;
+        g_detail_set_backoff_ms = 0;
+        g_detail_arm_next_ms = 0u;
+        g_detail_arm_backoff_ms = 0;
+        a7r3_log_hex("SDK_LUT_DETAIL_DISARM=", 1UL);
+        return 1;
+    }
+    a7r3_log_hex("SDK_LUT_DETAIL_DISARM_RC=", (unsigned long)rc & 0xffffUL);
+    lut_detail_schedule(&g_detail_disarm_next_ms,
+                        &g_detail_disarm_backoff_ms,
+                        LUT_DETAIL_DISARM_RETRY_FIRST_MS,
+                        LUT_DETAIL_DISARM_RETRY_MAX_MS, now);
+    return -1;
+}
+
+/* Teardown/remove path: bounded deep retry (hot staging -16 / restore -5 may
+ * become clean shortly after).  On failure the ownership mirror (armed/
+ * pending/applied/off_clean) is kept untouched, so a later sync/remove retry
+ * -- or the next instance's gate-off unconditional DISARM -- remains
+ * responsible for the cleanup.  NEVER loops forever. */
+int a7r3_lut_detail_disarm(void)
+{
+    int tries;
+    unsigned now;
+
+    if (!g_kmod_ready || g_kmod_abi < 3)
+        return 0;
+    if (!g_detail_armed && g_detail_off_clean)
+        return 0;
+    for (tries = 0; tries < LUT_DETAIL_DISARM_TEARDOWN_TRIES; tries++) {
+        long rc = kmod_write(A7R3_LUT_FD_DETAIL, 0UL,
+                             (unsigned long)A7R3_DETAIL_CMD_DISARM);
+        if (rc == 0L) {
+            g_detail_armed = 0;
+            g_detail_pending = 0;
+            g_detail_applied = 0;
+            g_detail_off_clean = 1;
+            g_detail_disarm_next_ms = 0u;
+            g_detail_disarm_backoff_ms = 0;
+            g_detail_set_next_ms = 0u;
+            g_detail_set_backoff_ms = 0;
+            g_detail_arm_next_ms = 0u;
+            g_detail_arm_backoff_ms = 0;
+            a7r3_log_hex("SDK_LUT_DETAIL_DISARM=", 1UL);
+            return 0;
+        }
+        a7r3_log_hex("SDK_LUT_DETAIL_DISARM_RC=", (unsigned long)rc & 0xffffUL);
+        if (tries + 1 < LUT_DETAIL_DISARM_TEARDOWN_TRIES)
+            a7r3_nanosleep_ms(10u);
+    }
+    now = a7r3_now_ms();
+    lut_detail_schedule(&g_detail_disarm_next_ms,
+                        &g_detail_disarm_backoff_ms,
+                        LUT_DETAIL_DISARM_RETRY_FIRST_MS,
+                        LUT_DETAIL_DISARM_RETRY_MAX_MS, now);
+    a7r3_log_hex("SDK_LUT_DETAIL_DISARM_FAIL=", 1UL);
+    return -1;
+}
+
+static int lut_detail_try_set(unsigned now)
+{
+    uint32_t bits;
+    long rc;
+
+    if (!g_detail_armed || !g_kmod_ready || g_kmod_abi < 3)
+        return 0;
+    if (!g_detail_pending)
+        return 1;
+    if (!lut_detail_time_due(now, g_detail_set_next_ms))
+        return 0;
+    bits = a7r3_lut_pack_detail(current_detail());
+    rc = kmod_write(A7R3_LUT_FD_DETAIL, (unsigned long)bits,
+                    (unsigned long)A7R3_DETAIL_CMD_SET);
+    a7r3_log_hex("SDK_LUT_DETAIL=", (unsigned long)bits);
+    if (rc == 0L) {
+        g_detail_pending = 0;
+        g_detail_applied = 1;
+        g_detail_set_next_ms = 0u;
+        g_detail_set_backoff_ms = 0;
+        return 1;
+    }
+    g_detail_applied = 0;             /* a failed SET is never "applied" */
+    a7r3_log_hex("SDK_LUT_DETAIL_RC=", (unsigned long)rc & 0xffffUL);
+    if (rc == -13L) {
+        /* Kernel says it is disarmed: drop the stale ownership mirror and let
+         * a later ARM attempt (with its own backoff) re-establish it. */
+        g_detail_armed = 0;
+        g_detail_off_clean = 0;
+        g_detail_set_next_ms = 0u;
+        g_detail_set_backoff_ms = 0;
+        a7r3_log_hex("SDK_LUT_DETAIL_LOST_ARM=", 1UL);
+        lut_detail_schedule(&g_detail_arm_next_ms, &g_detail_arm_backoff_ms,
+                            LUT_DETAIL_SET_RETRY_FIRST_MS,
+                            LUT_DETAIL_DISARM_RETRY_MAX_MS, now);
+    } else {
+        lut_detail_schedule(&g_detail_set_next_ms, &g_detail_set_backoff_ms,
+                            LUT_DETAIL_SET_RETRY_FIRST_MS,
+                            LUT_DETAIL_SET_RETRY_MAX_MS, now);
+    }
+    return 0;
+}
+
+/* One state-machine step: gate ON -> ARM (if needed) + pending SET;
+ * gate OFF -> cleanup, even when this instance never armed (stale FL4).
+ * Never spins; failures only advance a bounded backoff schedule. */
+static void lut_detail_step(unsigned now)
+{
+    int gate;
+
+    if (!g_lut_installed || !g_kmod_ready || g_kmod_abi < 3)
+        return;
+    if (g_lut_remove_pending)
+        return;
+    gate = lut_detail_gate_observe();
+    if (gate) {
+        if (!g_detail_armed && !lut_detail_arm(now))
+            return;
+        if (g_detail_pending)
+            (void)lut_detail_try_set(now);
+    } else {
+        (void)lut_detail_disarm_service(now);
+    }
+}
+
+static void push_detail_apply(void)
+{
+    /* A userland value change invalidates applied immediately; only a later
+     * SET rc==0 may mark it applied again. */
+    lut_detail_mark_dirty();
+    lut_detail_step(a7r3_now_ms());
+}
+
+static void lut_detail_finish_remove(void)
+{
+    g_selected_idx = 0;
+    if (g_kmod_ready)
+        kmod_write(A7R3_LUT_FD_SEL, 0UL, 0UL);
+    g_lut_installed = 0;
+    g_lut_remove_pending = 0;
+    a7r3_log_hex("SDK_LUT_RESTORED=", 1UL);
+}
+
+void a7r3_lut_detail_sync(void)
+{
+    unsigned now;
+
+    if (!g_lut_installed)
+        return;
+    now = a7r3_now_ms();
+    if (g_lut_remove_pending) {
+        /* A teardown was deferred because DISARM failed (-16/-5).  Retry via
+         * the bounded DISARM backoff; finish the removal only on rc==0. */
+        if (lut_detail_disarm_service(now) == 1)
+            lut_detail_finish_remove();
+        return;
+    }
+    lut_detail_step(now);
+}
+
+int a7r3_lut_detail_available(void)
+{
+    return g_lut_installed && !g_lut_remove_pending &&
+           g_kmod_ready && g_kmod_abi >= 3 &&
+           g_detail_gate_seen == 1 && lut_detail_gate_on() &&
+           g_detail_armed && g_detail_applied && !g_detail_pending;
+}
+
 static int lut_strength_max(void)
 {
     return (g_kmod_abi >= 2) ? (int)A7R3_LUT_STRENGTH_MAX - 1 : 9;
@@ -862,7 +1213,9 @@ static int acquire_drive(char drive, void **out_drv, int *out_mutex, uint8_t *ou
 {
     char root_path[8];
     void *drv = NULL;
-    int mutex_id = 0;
+    int mutex_id;
+    int rc;
+    const uint32_t *state_ptr;
 
     if (!g_fsys_get_drv || !g_fsys_get_mutex || !g_fsys_unlock_dev)
         return -1;
@@ -871,23 +1224,67 @@ static int acquire_drive(char drive, void **out_drv, int *out_mutex, uint8_t *ou
     root_path[2] = '\\';
     root_path[3] = '\0';
 
-    (void)g_fsys_get_drv(root_path, &drv);   /* writes the object */
-    *out_fs_type = 0u;                        /* prfile branch */
-    if (!drv || !a7r3_pm_readable(drv, 0x980u))
+    rc = g_fsys_get_drv(root_path, &drv);
+    a7r3_log_hex("SDK_LUT_DRV=",
+                 ((unsigned long)(unsigned char)drive << 24) |
+                 (((unsigned long)(unsigned)rc & 0xffffu) << 8) |
+                 (drv ? 1u : 0u));
+    if (rc != 0 || !drv)
         return -1;
-    {
-        const char *dn = (const char *)drv + 0x954;
-        if (a7r3_pm_readable(dn, 11u) && a7r3_bytes_eq(dn, "/dev/nflash", 11u))
-            return -1;   /* internal flash: never lock it */
-    }
+
+    /* A7R3A: g_fsys_get_drv() locks the device on success and returns 0 with
+     * the mutex held.  Once get_mutex() gives us a valid id, every exit path
+     * below MUST unlock it before returning.  If get_mutex() itself fails we
+     * have no id to pass to g_fsys_unlock_dev(); that is an unresolved locked
+     * state (logged below), not a second success path.  It must stay visible
+     * as acquisition failure rather than silently retrying the same drive. */
     mutex_id = g_fsys_get_mutex((const char *)((const uint8_t *)drv + 0x954));
     a7r3_log_hex("SDK_LUT_MUT=",
                  ((unsigned long)(unsigned char)drive << 16) |
                  ((unsigned long)mutex_id & 0xffffUL));
-    if (mutex_id < 0)
+    if (mutex_id < 0) {
+        a7r3_log_hex("SDK_LUT_ACQ_FAIL=", ((unsigned long)(unsigned char)drive << 8) | 1u);
+        a7r3_log_hex("SDK_LUT_LOCK_NOID=", (unsigned long)(unsigned char)drive);
         return -1;
+    }
+
+    if (!a7r3_pm_readable(drv, 0x980u)) {
+        a7r3_log_hex("SDK_LUT_SKIP_PM=", (unsigned long)(unsigned char)drive);
+        a7r3_log_hex("SDK_LUT_UNLOCK=", ((unsigned long)(unsigned char)drive << 16) | ((unsigned long)mutex_id & 0xffffu));
+        g_fsys_unlock_dev(mutex_id);
+        return -1;
+    }
+    {
+        const char *dn = (const char *)drv + 0x954;
+        if (a7r3_pm_readable(dn, 11u) && a7r3_bytes_eq(dn, "/dev/nflash", 11u)) {
+            a7r3_log_hex("SDK_LUT_SKIP_NFLASH=", (unsigned long)(unsigned char)drive);
+            a7r3_log_hex("SDK_LUT_UNLOCK=", ((unsigned long)(unsigned char)drive << 16) | ((unsigned long)mutex_id & 0xffffu));
+            g_fsys_unlock_dev(mutex_id);
+            return -1;
+        }
+    }
+    if (!a7r3_pm_readable((const uint8_t *)drv + 0x135c, 4u)) {
+        a7r3_log_hex("SDK_LUT_SKIP_STATE_PTR=", (unsigned long)(unsigned char)drive);
+        a7r3_log_hex("SDK_LUT_UNLOCK=", ((unsigned long)(unsigned char)drive << 16) | ((unsigned long)mutex_id & 0xffffu));
+        g_fsys_unlock_dev(mutex_id);
+        return -1;
+    }
+    state_ptr = *(const uint32_t *const *)((const uint8_t *)drv + 0x135c);
+    if (!state_ptr || !a7r3_pm_readable(state_ptr, 4u) || ((*state_ptr) & 0x140u) != 0u) {
+        a7r3_log_hex("SDK_LUT_STATE=",
+                     ((unsigned long)(unsigned char)drive << 16) |
+                     (state_ptr ? ((unsigned long)(*state_ptr) & 0xffffu) : 0xffffu));
+        a7r3_log_hex("SDK_LUT_UNLOCK=", ((unsigned long)(unsigned char)drive << 16) | ((unsigned long)mutex_id & 0xffffu));
+        g_fsys_unlock_dev(mutex_id);
+        return -1;
+    }
     *out_drv = drv;
     *out_mutex = mutex_id;
+    *out_fs_type = a7r3_pm_readable((const uint8_t *)drv + 0x920, 1u)
+                 ? *((const uint8_t *)drv + 0x920) : 0u;
+    a7r3_log_hex("SDK_LUT_ACQ=",
+                 ((unsigned long)(unsigned char)drive << 16) |
+                 ((unsigned long)mutex_id & 0xffffu));
     return 0;
 }
 
@@ -1063,11 +1460,13 @@ static int try_load_bundle_internal(int prefer_sd)
     if (!found && g_fsys_mount_drives) {
         unsigned drives = g_fsys_mount_drives();
         int d_idx;
+        a7r3_log_hex("SDK_LUT_DRIVES=", (unsigned long)drives);
         if (drives == 0u)
-            drives = 0x7u;
-        for (d_idx = 1; d_idx < 26; d_idx++) {   /* skip A: internal flash */
+            drives = 0x3u;   /* A+B fallback: A7R3A mount mask is 0x3 on this body */
+        for (d_idx = 0; d_idx < 26; d_idx++) {   /* follow mount mask; include A */
             unsigned dir_i, got = 0u;
-            (void)drives;   /* A7R3A: probe all 26 letters like the sfx scan */
+            if (!(drives & (1u << (unsigned)d_idx)))
+                continue;
             g_merge_count = 0u;
             g_pack_num = 0;
             for (dir_i = 0u; dir_i < 2u; dir_i++) {
@@ -1076,6 +1475,10 @@ static int try_load_bundle_internal(int prefer_sd)
                     ((unsigned long)(unsigned char)('A' + d_idx) << 16) |
                     (unsigned long)(unsigned char)dirs[dir_i][0]);
                 n = try_read_sd_dir((char)('A' + d_idx), dirs[dir_i], &len);
+                a7r3_log_hex("SDK_LUT_TRY_RET=",
+                    ((unsigned long)(unsigned char)('A' + d_idx) << 24) |
+                    ((unsigned long)(unsigned char)dirs[dir_i][0] << 16) |
+                    ((unsigned long)(unsigned)(n & 0xffff)));
                 if (n > 0)
                     got += (unsigned)n;
             }
@@ -1101,8 +1504,13 @@ static int try_load_bundle_internal(int prefer_sd)
         }
     }
 
-    if (!found)
+    if (!found) {
+        /* The drive loop reset g_pack_num; keep selection in range after a
+         * failed scan instead of leaving a stale pack index (e.g. 4 vs count 1). */
+        if (g_pack_sel > g_pack_num)
+            g_pack_sel = 0;
         return 0;
+    }
 
     new_cnt = (int)g_merge_count;
     refresh_mono_flags(new_cnt);
@@ -1113,6 +1521,13 @@ static int try_load_bundle_internal(int prefer_sd)
         str_copy_cap(g_look_names[i], g_merge_names[i], 32u);
     g_num_looks = new_cnt;
     g_selected_idx = 0;
+    /* A rescan always drops the active look to Off; treat that actual
+     * selection change like pack-clear (review finding): reset LUT Detail
+     * before the Off state is committed.  Failed scans return above and
+     * preserve both selection and detail state.  This only resets Detail:
+     * the donor explicitly does not claim the native UI LUT selection is
+     * refreshed by a rescan. */
+    a7r3_lut_detail_reset();
     if (g_pack_sel > g_pack_num)
         g_pack_sel = 0;
     push_live_apply();
@@ -1159,25 +1574,54 @@ int a7r3_lut_install(void)
         g_tntfs_fread    = (lut_tntfs_fread_fn)(uintptr_t)(mc_base + MC_TNTFS_FREAD);
     }
 
-    try_load_bundle_internal(0);
-    push_live_apply();
-
+    /* A7R3A: defer SD scan.  The upstream scan of A:..Z: can block the
+     * worker forever when no card is present (ISSUE-TOUCH-V132).  Leave the
+     * list empty/ready; user can trigger "刷新 SD 卡 LUT 包" explicitly. */
+    /* New instance: force one idempotent DISARM on the gate-off ready path
+     * even though BSS g_detail_armed is 0 (clears a stale FL4 left armed by
+     * a previous addon instance).  Re-injection restarts all backoffs. */
+    g_lut_remove_pending = 0;
+    g_detail_off_clean = 0;
+    g_detail_gate_seen = -1;
+    g_detail_arm_next_ms = 0u;
+    g_detail_arm_backoff_ms = 0;
+    g_detail_set_next_ms = 0u;
+    g_detail_set_backoff_ms = 0;
+    g_detail_disarm_next_ms = 0u;
+    g_detail_disarm_backoff_ms = 0;
     g_lut_installed = 1;
+    /* Gate defaults off: reset only stores the defaults and never writes
+     * Detail unless /tmp_bt/addon_lutdetail exists and the ABI is >= 3. */
+    a7r3_lut_detail_reset();
     a7r3_log_hex("SDK_LUT_READY=",
                  ((unsigned long)(g_kmod_ready ? 1u : 0u) << 16) |
                  ((unsigned long)(unsigned)g_num_looks & 0xffffu));
     return 0;
 }
 
-void a7r3_lut_remove(void)
+int a7r3_lut_try_remove(void)
 {
     if (!g_lut_installed)
-        return;
-    g_selected_idx = 0;
-    if (g_kmod_ready)
-        kmod_write(A7R3_LUT_FD_SEL, 0UL, 0UL);
-    g_lut_installed = 0;
-    a7r3_log_hex("SDK_LUT_RESTORED=", 1UL);
+        return 0;               /* nothing installed / already removed */
+    if (g_lut_remove_pending)
+        return -1;              /* sync() owns the bounded retry */
+    /* LUT_VIEW is retired before LUT in the lifecycle order.  DISARM first so
+     * the kernel restores PP Detail and Creative-Style Sharpness baselines,
+     * then drop the look selection. */
+    if (a7r3_lut_detail_disarm() != 0) {
+        /* Keep installed/armed/pending ownership intact: worker sync (or the
+         * next instance's gate-off unconditional DISARM) will retry. */
+        g_lut_remove_pending = 1;
+        a7r3_log_hex("SDK_LUT_REMOVE_DEFERRED=", 1UL);
+        return -1;
+    }
+    lut_detail_finish_remove();
+    return 0;
+}
+
+void a7r3_lut_remove(void)
+{
+    (void)a7r3_lut_try_remove();
 }
 
 void a7r3_lut_reset(void)
@@ -1189,6 +1633,7 @@ void a7r3_lut_reset(void)
     g_hi_idx       = 6;
     g_sh_idx       = 6;
     g_fade_idx     = 0;
+    a7r3_lut_detail_reset();
     push_live_apply();
 }
 
@@ -1200,8 +1645,14 @@ int a7r3_lut_is_ready(void)
         g_kmod_ready = 1;
         try_load_bundle_internal(0);
     }
-    /* A7R3A: a loaded bundle is worth listing even when the kmod is absent. */
-    return g_kmod_ready || g_num_looks > 0;
+    /* Re-evaluate the /tmp_bt/addon_lutdetail gate on every ready poll: a
+     * removed gate disarms (restores PP/CS), a newly created gate arms and
+     * publishes the current Detail group once. */
+    a7r3_lut_detail_sync();
+    /* A7R3A: report ready after install so the menu can expose the explicit
+     * SD refresh action even before a pack is loaded.  Applying a LUT still
+     * requires the fl4 kernel module (push_live_apply checks it). */
+    return g_lut_installed;
 }
 
 /* ---- pack view ----------------------------------------------------------
@@ -1273,10 +1724,18 @@ int a7r3_lut_get_selected(void)
 void a7r3_lut_select(int idx)
 {
     int g = lut_visible_to_global(idx);
+    int changed;
 
     if (g < 0 || g > g_num_looks)
         g = 0;
+    changed = (g != g_selected_idx);
     g_selected_idx = g;
+    /* B semantics (v2.4.1): every actual LUT switch re-applies the default
+     * Detail group before the new look is committed.  Selecting the
+     * already-active look again is not a switch and keeps manual edits
+     * until the next actual switch. */
+    if (changed)
+        a7r3_lut_detail_reset();
     push_live_apply();
     a7r3_log_hex("SDK_LUT_SEL=", (unsigned long)(unsigned)g);
     a7r3_log_hex("SDK_LUT_MONO=",
@@ -1313,6 +1772,9 @@ void a7r3_lut_set_pack(int idx)
     g_pack_sel = idx;
     if (g_selected_idx != 0 && lut_global_to_visible(g_selected_idx) == 0) {
         g_selected_idx = 0;
+        /* pack filter made the active look invisible: that is an actual
+         * selection change (to Off), so reset the detail group too. */
+        a7r3_lut_detail_reset();
         push_live_apply();
     }
     a7r3_log_hex("SDK_LUT_PACKSEL=", (unsigned long)(unsigned)idx);
@@ -1383,6 +1845,91 @@ void a7r3_lut_set_fade(int idx)
     if (idx > 9) idx = 9;
     g_fade_idx = idx;
     push_live_apply();
+}
+
+/* ---- LUT Detail (PP Detail group) ---- */
+
+int a7r3_lut_detail_get_level(void) { return g_detail_level_idx; }
+void a7r3_lut_detail_set_level(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 14) idx = 14;
+    g_detail_level_idx = idx;
+    a7r3_log_hex("SDK_LUT_DETAIL_LEVEL=", (unsigned long)(idx - 7));
+    push_detail_apply();
+}
+
+int a7r3_lut_detail_get_mode(void) { return g_detail_mode_idx; }
+void a7r3_lut_detail_set_mode(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 1) idx = 1;
+    g_detail_mode_idx = idx;
+    a7r3_log_hex("SDK_LUT_DETAIL_MODE=", (unsigned long)idx);
+    push_detail_apply();
+}
+
+int a7r3_lut_detail_get_vh(void) { return g_detail_vh_idx; }
+void a7r3_lut_detail_set_vh(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 4) idx = 4;
+    g_detail_vh_idx = idx;
+    a7r3_log_hex("SDK_LUT_DETAIL_VH=", (unsigned long)(idx - 2));
+    push_detail_apply();
+}
+
+int a7r3_lut_detail_get_bw(void) { return g_detail_bw_idx; }
+void a7r3_lut_detail_set_bw(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 4) idx = 4;
+    g_detail_bw_idx = idx;
+    a7r3_log_hex("SDK_LUT_DETAIL_BW=", (unsigned long)(idx + 1));
+    push_detail_apply();
+}
+
+int a7r3_lut_detail_get_limit(void) { return g_detail_limit_idx; }
+void a7r3_lut_detail_set_limit(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 7) idx = 7;
+    g_detail_limit_idx = idx;
+    a7r3_log_hex("SDK_LUT_DETAIL_LIMIT=", (unsigned long)idx);
+    push_detail_apply();
+}
+
+int a7r3_lut_detail_get_crisp(void) { return g_detail_crisp_idx; }
+void a7r3_lut_detail_set_crisp(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 7) idx = 7;
+    g_detail_crisp_idx = idx;
+    a7r3_log_hex("SDK_LUT_DETAIL_CRISP=", (unsigned long)idx);
+    push_detail_apply();
+}
+
+int a7r3_lut_detail_get_hi(void) { return g_detail_hi_idx; }
+void a7r3_lut_detail_set_hi(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 4) idx = 4;
+    g_detail_hi_idx = idx;
+    a7r3_log_hex("SDK_LUT_DETAIL_HI=", (unsigned long)idx);
+    push_detail_apply();
+}
+
+void a7r3_lut_detail_reset(void)
+{
+    g_detail_level_idx = 0;   /* -7 */
+    g_detail_mode_idx  = 1;   /* Manual */
+    g_detail_vh_idx    = 2;   /* 0 */
+    g_detail_bw_idx    = 2;   /* Type3 */
+    g_detail_limit_idx = 0;   /* 0 */
+    g_detail_crisp_idx = 0;   /* 0 */
+    g_detail_hi_idx    = 0;   /* 0 */
+    a7r3_log_hex("SDK_LUT_DETAIL_RESET=", 1UL);
+    push_detail_apply();
 }
 
 int a7r3_lut_rescan_sd_sync(void)

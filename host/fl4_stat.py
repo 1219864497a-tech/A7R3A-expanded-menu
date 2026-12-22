@@ -235,7 +235,11 @@ def connect(repo: Path):
 
     ctx = D.open_usb_drivers()
     driver = ctx.__enter__()
-    dev = D.ensure_service_terminal(driver, force=False)
+    # Read-only diagnostic: it is normally run while the camera already sits in
+    # Service Mode (after an injection), where CameraInfo is not available.
+    # It sends no injected code and no model-dependent offsets, so the online
+    # model gate is deliberately not applied here.
+    dev = D.ensure_service_terminal(driver, force=False, require_model=False)
     backend = D.SenserPlatformBackend(D.SonySenserCamera(dev))
     sh = lambda cmd, timeout=120: D.shell_command(dev, cmd, timeout=timeout)  # noqa: E731
     return D, ctx, backend, sh

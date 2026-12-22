@@ -1094,13 +1094,13 @@
     "k": "VU2_PAS_GRID_SET_SIZE",
     "lib": "vu2",
     "kind": "const",
-    "value": 5523420,
+    "value": 5523421,
     "r3": 5524613,
     "port": 5524613,
-    "note": "stores w/h to +0x1c8/+0x1cc then clamps; sits in PAS_Grid TU next to cast 0x544739",
-    "resolved": 5523420,
-    "verdict": "STRUCT_OK",
-    "evidence": "stores w/h to +0x1c8/+0x1cc then clamps; sits in PAS_Grid TU next to cast 0x544739"
+    "note": "A7R3A Thumb call target 0x005447DD; the previous even value 0x005447DC was not a valid A7R3A target",
+    "resolved": 5523421,
+    "verdict": "FIX",
+    "evidence": "A7R3A-customized frame_mask.c + SDK_MASK_INSTALLED/SDK_MASK_DRAW device evidence; corrected Thumb bit"
   },
   {
     "k": "VU4_VIEW_FN_VPTR",

@@ -1,0 +1,56 @@
+name: offline-checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Python regression tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: C lifecycle regression
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -I local tests/test_lifecycle.c -o /tmp/test_lifecycle
+          /tmp/test_lifecycle
+      - name: Host syntax-check of patched C sources
+        run: |
+          cc -std=gnu11 -fsyntax-only -Wno-attributes -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast -Ikmod/fl4 kmod/fl4/fl4.c
+          cc -std=gnu11 -fsyntax-only -Wno-attributes -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast \
+            -I local -I local/core -I local/modules \
+            -I vendor/upstream-src/core -I vendor/upstream-src/modules -I vendor/upstream-src/kmod -I include \
+            local/a7r3a_entry.c
+      - name: Release artifact hashes
+        run: python tools/check_release_hashes.py
+      - name: Windows PowerShell 5.1 BOM guard
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          for name in ("test.ps1", "build.ps1"):
+              data = Path(name).read_bytes()
+              assert data.startswith(b"\xef\xbb\xbf"), f"{name}: missing UTF-8 BOM (needed by Windows PowerShell 5.1)"
+              print(f"{name}: UTF-8 BOM ok")
+          PY
+      - name: PowerShell syntax
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($f in @('test.ps1', 'build.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $f), [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) {
+              $bad++
+              $errors | ForEach-Object { Write-Error ("{0}: {1}" -f $f, $_.Message) }
+            }
+          }
+          if ($bad -gt 0) { exit 1 }

@@ -103,6 +103,7 @@ static volatile a7r3_nonnative_cb g_nonnative_cb;
 static volatile a7r3_key_intercept_cb g_key_intercept_cb;
 static volatile a7r3_key_intercept_cb g_panel_cb;
 static volatile a7r3_key_intercept_cb g_shortcut_cb;
+static volatile a7r3_key_raw_cb g_ev_hold_cb;
 static volatile unsigned g_ext_code;
 static volatile unsigned g_ext_status;
 static volatile int g_ext_pending;
@@ -244,6 +245,16 @@ static int nm_osal_rcv_hook(unsigned qid, void **msg_out, int timeout)
                 if (!is_pass && g_shortcut_cb) {
                     a7r3_key_intercept_cb scb = g_shortcut_cb;
                     if (scb(w[0], w[2])) {
+                        if (g_osal_free_msg) {
+                            g_osal_free_msg(qid, msg);
+                            continue;
+                        }
+                        return rc;
+                    }
+                }
+                if (!is_pass && g_ev_hold_cb) {
+                    a7r3_key_raw_cb ecb = g_ev_hold_cb;
+                    if (ecb(w[0], w[1], w[2])) {
                         if (g_osal_free_msg) {
                             g_osal_free_msg(qid, msg);
                             continue;
@@ -612,6 +623,7 @@ void a7r3_input_remove(void)
     g_key_intercept_cb = NULL;
     g_panel_cb = NULL;
     g_shortcut_cb = NULL;
+    g_ev_hold_cb = NULL;
     a7r3_dsb();
     if (g_get_phy_got) {
         *g_get_phy_got = g_orig_get_phy_got;
@@ -766,6 +778,12 @@ void a7r3_input_set_shortcut_cb(a7r3_key_intercept_cb cb)
 void a7r3_input_set_panel_cb(a7r3_key_intercept_cb cb)
 {
     g_panel_cb = cb;
+    a7r3_dsb();
+}
+
+void a7r3_input_set_ev_hold_cb(a7r3_key_raw_cb cb)
+{
+    g_ev_hold_cb = cb;
     a7r3_dsb();
 }
 

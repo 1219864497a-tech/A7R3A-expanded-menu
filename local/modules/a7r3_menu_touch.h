@@ -25,6 +25,8 @@ int  a7r3_menu_touch_menu_open(void);
 /* Fn belt (live-view 2x6 tile strip, viewUnified4 ViewFnMenu).  The tap itself
  * is executed from the action vtable hook; these are the cross-module queries. */
 int  a7r3_menu_touch_fn_belt_open(void);   /* 1 = Fn belt has focus right now */
+int  a7r3_menu_touch_fn_open(void);        /* 1 = any Fn view (strip or upper) */
+int  a7r3_menu_touch_wb_open(void);        /* 1 = white-balance picker open */
 int  a7r3_menu_touch_fn_dial_step(int dir);/* simulate rear dial on the belt (A5) */
 int  a7r3_menu_touch_fn_hooked(void);      /* 1 = the four Fn slots are ours */
 unsigned a7r3_menu_touch_fn_hits(void);    /* accepted Fn tile taps */

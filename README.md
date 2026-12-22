@@ -1,9 +1,27 @@
-# A7R3A 拓展菜单 V1.80
+# A7R3A 拓展菜单 V1.82（首轮＋续测实机）
 
 > 适用机型：**ILCE-7RM3A（A7R3A）**，fw 1.00 / build `37161_01.2021032401`
 > 其它机型（A7R3 / A7M3…）偏移完全不同，程序会**拒绝注入**。
 >
 > **纯 RAM 注入 · 不写 Flash · 不碰固件文件**；拔电池即完全恢复。
+>
+> **最新构建（2026-12-21 晚，V1.82，首轮＋续测实机）**：本轮从最新
+> A7R3A-customized v2.4.2 移植 **LUT 细节完整栈**（PP Detail 七项 + Creative Style
+> Sharpness 接管，FL4 ABI 3），并加入 LUT 冷启动自动扫描重试、SFX v2.2 状态加固、
+> Fn 上下滑手势（opt-in）以及主机侧 PMCA/ARW 验证工具。
+> `build/addon_lut.so`（1,987,060 B，SHA-256 `E793A3DA…01CA4CE2`）与
+> `build/a7r3_fl4_r3a.ko`（34,620 B）已冷启后成对加载：**LUT Detail/CS Sharpness、
+> 自动扫描、第4页/浮窗 8+7 行、MENU 保留/取消、Fn 上下滑主路径已实机通过**。续测又通过
+> **dcal 9轴升级（旧预设/新轴/实时浮窗基础）**与 **SFX v2.2（试听、电子快门触发、机械模式
+> 过滤）**。Fn swipe 在 ISO 较大向下拖动的边界由用户接受；dcal 蓝增益单项、Fn对比日志级确认、
+> SFX SD WAV 等未单独验收，详见实机记录。
+> LUT 细节需
+> `/tmp_bt/addon_lutdetail` 且必须与新 ABI3 FL4 成对使用，Fn 上下滑需
+> `/tmp_bt/addon_fnswipe`，两者默认关闭。细节和未验证边界见
+> [docs/PORT-V1.82-CANDIDATE.md](docs/PORT-V1.82-CANDIDATE.md) 与
+> [docs/DEVICE-SESSION-2026-12-21-V182.md](docs/DEVICE-SESSION-2026-12-21-V182.md)。
+> 旧 `dist/`、`prebuilt/` 仍是旧构建，新主机脚本会拒绝它们。驱动切换会修改 Windows
+> 驱动库（结束时会只还原本工具安装的包），因此“纯 RAM”仅指相机侧。
 
 把 [a7r3-ram-extension-menu](https://github.com/Kevin2651486613/a7r3-ram-extension-menu)（A7R3 v3.10）
 移植到 A7R3A，并在其上加入 LUT 内核管线、实时浮窗、B门 14-bit RAW、**STAPLE 追踪 AF** 等扩展。
@@ -14,7 +32,7 @@
 
 ## 一、包含的功能
 
-菜单在相机 **MENU → 第 7 个大类**，共三页。
+菜单在相机 **MENU → 第 7 个大类**，共四页（第 4 页为 LUT 细节入口）。
 
 | 页 | 项目 | 说明 |
 |---|---|---|
@@ -29,14 +47,19 @@
 | | **STAPLE 增强** | 主体跟踪从 Bayes Tracker 换成 STAPLE，人脸与动物都生效 |
 | | **5GHz WiFi** | 六档：关闭 / 自动 / 信道 36 / 44 / 149 / 161；纯内存切换，改完重开传输生效 |
 | | 恢复全部默认 | 二次确认弹窗 |
-| | **插件版本** | 只读显示：标题=版本号（当前 `V1.80`）；高亮时状态行显示 `内核 ABI · 菜单触摸开/关` |
+| | **插件版本** | 只读显示：标题=版本号（当前 `V1.82`）；高亮时状态行显示 `内核 ABI · 菜单触摸开/关` |
+| | **画幅遮罩（opt-in）** | 需 `/tmp_bt/addon_grid` 且模块安装成功，否则灰显；二级菜单可选 4:3 / 1:1 / 2.35:1 与半透明 / 纯黑 / 仅框线 |
 | **第 3 页** | LUT 参数与浮窗 | 二级菜单 2 页：实时浮窗设置 + 强度/对比/饱和/高光/阴影/褪色 |
 | | SD 卡 LUT 包 | 选 `全部` 或单个包（`.bin` / `.zplook` 可混放） |
 | | LUT 风格 | 选一个 look 即生效；「关闭」恢复原生色彩 |
 | | 刷新 SD 卡 LUT 包 | 重新扫描卡上的 `LUT\` / `ZVC\` |
+| | **屏幕校色（opt-in）** | 仅完整构建且 `addon_dcal` 门存在时可用；二级菜单 4 页：启用/6 旧预设/原 5 轴（色温/色调/饱和度/对比度/伽马）+ 新 4 轴（色相/R/G/B 增益），均 −30..+30；另有 1/4 屏实时校色浮窗、长按快捷键、Fn 对比原厂/左右位置/S1 退出。只调机背 LCD/EVF，纯内存 VPH，不写 Flash/Backup；默认灰显 |
+| | **EV 长按调曝光（opt-in）** | 仅完整构建且 `/tmp_bt/addon_evdial` 存在时可用；在第 3 页“长按按键调曝光补偿”选择关闭 / Fn / MENU / C1–C4 / AEL / 录像键；需同时开启 EV 波轮屏蔽 |
+| | **SD 卡配置（opt-in）** | 仅完整构建且 `/tmp_bt/addon_config` 存在时可用；读取 `A7R3EXT\CONFIG.CFG` 并在设置变化 1.5 秒后写回，不写 Flash/Backup；仅支持 PRFILE/FAT 的 SD 卡 |
+| **第 4 页** | **LUT 细节（opt-in）** | 需 `/tmp_bt/addon_lutdetail`、FL4 ABI3 且当前已选中 LUT；独立二级菜单两页：Level / Mode / V/H 平衡 / B/W 平衡；Limit / Crispening / Highlights。LUT 浮窗也增加第 8 行和 7 行详情页。每次实际切换 LUT 重置为 `−7 / Manual / 0 / Type3 / 0 / 0 / 0`，同 LUT 重选保留手调 |
 
 **另有**：实时 LUT 浮窗（长按 Fn 唤出，1/4 屏侧边）、触摸双指缩放 / 滑动、二级菜单滑动翻页、
-右下角触摸返回。
+右下角触摸返回；Fn 上下滑唤出/关闭需 `/tmp_bt/addon_fnswipe`（默认关闭）。
 
 功能细节见 [docs/FEATURE-MATRIX.md](docs/FEATURE-MATRIX.md)、LUT 见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)。
 
@@ -107,8 +130,11 @@ a7r3_fl4: installed 5/5 hooks ...
 .\test.ps1 -OneClick -Build release   # 无 LUT，用来对照"触摸坏在哪一层"
 ```
 
-**卸载**：`卸载.cmd`（= `test.ps1 -Quit`）。卸载会把 `addon_live / addon_quit / addon_off`
-一起清掉，所以卸载完可以**直接再注入，不必拔电池**；只有真正断电才会清 RAM。
+**卸载**：`卸载.cmd`（= `test.ps1 -Quit`）。卸载会等待模块逐项撤销并写出
+`addon_quit_done`，确认后才清理本次开机的 `addon_*` 门/标记（保留 `addon.log`）；
+未收到确认时拒绝重注。FL4 内核模块及其全局 write 钩子按设计仍留到冷启动，不能 rmmod。
+重新注入需要重新进行 CameraInfo 机型校验；若相机停在无法读取 CameraInfo 的 Service Mode，
+必须先回到大容量存储，未独立确认机型/固件时不要用 `-Force`。
 
 ### 4. 使用
 
@@ -161,7 +187,9 @@ a7r3_fl4: installed 5/5 hooks ...
 
 ## 四、许可
 
-本工程 **MIT**（全文见 [LICENSE.md](LICENSE.md)），其中：
+本工程是**混合许可**（组件清单见 [LICENSE.md](LICENSE.md)）：端口自有代码按 MIT，
+但包含 GPL-3.0 衍生代码的菜单 `.so` 必须以 GPL-3.0 分发，LUT 素材、部分 host
+工具与随包第三方程序也各有其许可，不能笼统称为“全部 MIT”。
 
 - 从上游 v3.1 移植的文件（`local/core/*`、`a7r3_lut_view.*`、字模生成器、`kmod/fl4` 上游部分）
   按上游 **GPL-3.0** 授权；**STAPLE 内核补丁**取自上游 `feat/native-tab7-a1`，同为 GPL-3.0。
@@ -173,3 +201,5 @@ a7r3_fl4: installed 5/5 hooks ...
 - `host/win_driver/wdi-simple.exe`：**libwdi**，同上许可。
 
 > 固件只改运行内存，不写 Flash，也不分发任何固件。面向个人自用，不提供担保。
+> 源码仓库目前也无法单独重建发布用 `.so`：仍需外部 P5 源码树（CARRIED 偏移）和
+> 从自有相机提取的 sysroot 库；详见 [docs/HARDENING.md](docs/HARDENING.md)。

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -27,7 +28,17 @@ from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parent
 SDK_DIR = TOOLS_DIR.parent
+
+try:
+    from usb_runtime import install_bundled_libusb_backend
+
+    install_bundled_libusb_backend()
+except Exception:
+    # Offline/status helpers must stay importable without pyusb.
+    pass
+
 WDI_SIMPLE_EXE = TOOLS_DIR / "win_driver" / "wdi-simple.exe"
+WDI_SIMPLE_SHA256 = "53D32227AE79B757476F628E0703583DF1C720ECB0216E7DD295A7EA496F91E8"
 # Zadig 2.8（libwdi v1.5.0 资产）。MSC 节点必须用它绑：项目自带的 wdi-simple 1.5.1
 # 会装 libusb-win32 1.4.0，在本机实测打不开（libusb_open -> ACCESS）。
 ZADIG_EXE = TOOLS_DIR / "win_driver" / "zadig-2.8.exe"
@@ -40,6 +51,14 @@ ZADIG_URL = "https://github.com/pbatard/libwdi/releases/download/v1.5.0/zadig-2.
 LIBUSB1273_DIR = TOOLS_DIR / "win_driver" / "drv" / "libusb-win32-1.2.7.3"
 LIBUSB1273_INF = LIBUSB1273_DIR / "ilce-7rm3a.inf"
 LIBUSB1273_VERSION = "1.2.7.3"
+LIBUSB1273_SHA256 = {
+    "ilce-7rm3a.inf": "7C7A29F577B444936AF265C8BD13E59A93771E43D0338620A617E1EBEFDDCC50",
+    "ILCE-7RM3A.cat": "802F6097DC8943B95BA6096852CDDA4EC54ACD2461D04E1AFFE14026A14442A5",
+    "amd64/libusb0.sys": "F5B6360ECC9CB4C3F7CFECEE0A989C67A6DB85866B5735E86854BA13470C792B",
+    "amd64/libusb0.dll": "4B9BD625DB0C027F8B5FDA8178836CA6920F144562118E9C64277E1B4591EFDB",
+    "amd64/libusbk.dll": "0690CD87D0069EDAC3A867E0B51F379AFA77159EDA3B45CD02740FC6AFB546D8",
+    "x86/libusb0_x86.dll": "241F333C701B47589CD376C2CAEF102ED2DF3FB0B36E480041953FD7959391B3",
+}
 A7R3A_MSC_PID = 0x0D99
 BACKUP_FILE = SDK_DIR / "build" / "driver_backup.json"
 WINDOWS_INF_DIR = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "INF"
@@ -274,6 +293,8 @@ def install_libusb_1273(pid: int = A7R3A_MSC_PID, timeout: int = 180) -> None:
             "首次使用请用 host\\win_driver\\zadig-2.8.exe 手动绑一次（它会登记驱动签名证书），"
             "之后本工具就能全自动。"
         )
+    verify_libusb1273_package()
+    _ensure_driver_backup()
 
     print(f"[*] 安装随包 libusb-win32 {LIBUSB1273_VERSION} 到 0x{SONY_VID:04X}:0x{pid:04X} ...")
     res = subprocess.run(
@@ -333,10 +354,28 @@ def snapshot_driver_state() -> dict:
     }
 
 
-def save_backup(state: dict | None = None) -> Path:
+def save_backup(state: dict | None = None, overwrite: bool = False) -> Path:
     BACKUP_FILE.parent.mkdir(parents=True, exist_ok=True)
+    # The backup is an ownership baseline: the packages present before this
+    # tool changed anything.  Never overwrite it from a later call in the same
+    # (possibly crashed) session, otherwise tool-installed packages would
+    # become "pre-existing" and could never be restored.
+    if BACKUP_FILE.is_file() and not overwrite:
+        return BACKUP_FILE
     data = state if state is not None else snapshot_driver_state()
-    BACKUP_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    text = json.dumps(data, ensure_ascii=False, indent=2)
+    # Atomic replace: a crash mid-write must not leave a truncated baseline
+    # that load_backup() reads as "no backup" while packages are installed.
+    tmp = BACKUP_FILE.with_name(BACKUP_FILE.name + f".tmp{os.getpid()}")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, BACKUP_FILE)
+    finally:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
     return BACKUP_FILE
 
 
@@ -346,6 +385,107 @@ def clear_backup() -> None:
             BACKUP_FILE.unlink()
     except OSError:
         pass
+
+
+def load_backup() -> dict | None:
+    try:
+        data = json.loads(BACKUP_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _ensure_driver_backup() -> dict:
+    """Pin the driver-store state from before this tool's first modification."""
+    if BACKUP_FILE.exists():
+        existing = load_backup()
+        if existing is not None and _backup_baseline_names(existing) is not None:
+            return existing
+        # Do NOT replace a damaged/unrecognised baseline with a fresh snapshot:
+        # that snapshot could contain packages this tool installed in an
+        # earlier (crashed) session, making them "pre-existing" forever.
+        raise RuntimeError(
+            f"驱动所有权基线文件损坏或格式不受支持: {BACKUP_FILE}\n"
+            "为避免把本工具此前安装的驱动包误当作原有驱动（从而永远无法自动还原），拒绝覆盖它。\n"
+            "请先用设备管理器 / Zadig 手动还原相机驱动，确认没有本工具残留的 Sony libusb-win32 "
+            "驱动包后，删除该基线文件再重试。"
+        )
+    state = snapshot_driver_state()
+    save_backup(state, overwrite=True)
+    return state
+
+
+def _backup_baseline_names(backup: dict | None) -> set[str] | None:
+    """Return the lower-cased package names of a well-formed baseline, else None.
+
+    ``None`` means "ownership cannot be proven" and must never be treated as
+    an empty baseline (which would make every current package "ours").
+    """
+    if not isinstance(backup, dict):
+        return None
+    raw = backup.get("libusb_infs")
+    if not isinstance(raw, list):
+        return None
+    names: set[str] = set()
+    for item in raw:
+        # Every entry of a real snapshot has a published_name.  A partial or
+        # damaged list must invalidate the baseline instead of silently
+        # shrinking it (which would make unrelated packages look "ours").
+        if not isinstance(item, dict):
+            return None
+        name = item.get("published_name")
+        if not isinstance(name, str) or not name.strip():
+            return None
+        names.add(name.strip().lower())
+    return names
+
+
+def driver_packages_to_restore(current_infos: list[dict], backup: dict | None) -> list[dict]:
+    """Return only packages introduced after the saved ownership baseline.
+
+    Missing/unreadable backup data deliberately returns an empty list.  The
+    old behaviour deleted every Sony VID_054C libusb/libwdi INF on the machine,
+    which could break unrelated Sony devices and drivers installed by other
+    applications.  With no baseline there is no safe automatic deletion.
+    """
+    baseline = _backup_baseline_names(backup)
+    if baseline is None:
+        return []
+    selected: list[dict] = []
+    for info in current_infos:
+        if not isinstance(info, dict):
+            continue
+        name = str(info.get("published_name") or "").strip()
+        if not name:
+            continue
+        if name.lower() not in baseline:
+            selected.append(info)
+    return selected
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest().upper()
+
+
+def verify_bundled_binary(path: Path, expected_sha256: str, label: str) -> None:
+    """Refuse to execute a bundled admin helper unless its bytes are pinned."""
+    if not path.is_file():
+        raise FileNotFoundError(f"缺少随包 {label}: {path}")
+    actual = _sha256_file(path)
+    if actual != expected_sha256.upper():
+        raise RuntimeError(
+            f"随包 {label} 的 SHA-256 不匹配，拒绝以管理员权限执行。\n"
+            f"  expected: {expected_sha256.upper()}\n  actual:   {actual}"
+        )
+
+
+def verify_libusb1273_package() -> None:
+    for rel, expected in LIBUSB1273_SHA256.items():
+        verify_bundled_binary(LIBUSB1273_DIR / rel, expected, f"libusb-win32 {LIBUSB1273_VERSION} / {rel}")
 
 
 def install_libusb0_for_pid(
@@ -362,6 +502,8 @@ def install_libusb0_for_pid(
     require_admin("安装临时 libusb-win32 驱动")
     if not WDI_SIMPLE_EXE.is_file():
         raise FileNotFoundError(f"缺少 Windows 驱动工具: {WDI_SIMPLE_EXE}")
+    verify_bundled_binary(WDI_SIMPLE_EXE, WDI_SIMPLE_SHA256, "wdi-simple.exe")
+    _ensure_driver_backup()
 
     inf_name = f"a7r3_temp_{vid:04x}_{pid:04x}.inf"
     print(f"[*] 正在为 USB 设备 0x{vid:04x}:0x{pid:04x} 安装临时 libusb-win32 驱动...")
@@ -372,6 +514,9 @@ def install_libusb0_for_pid(
         drv_dir.mkdir(parents=True, exist_ok=True)
         # Copy content only so Windows MIC Low Mandatory Label / MOTW from the repo/download folder is not inherited.
         shutil.copyfile(WDI_SIMPLE_EXE, staged_exe)
+        # Re-check the copy that is actually executed (the repo path could be
+        # swapped between the first verification and the copy).
+        verify_bundled_binary(staged_exe, WDI_SIMPLE_SHA256, "staged wdi-simple.exe")
         cmd = [
             str(staged_exe),
             "--vid", f"0x{vid:04x}",
@@ -444,10 +589,13 @@ def zadig_hint(pid: int | None = None) -> str:
 
 
 def verify_zadig_binary() -> bool:
-    """随包的 Zadig 是否在、且大小正确（不做签名校验，离线环境无法验）。"""
+    """Check the bundled Zadig's pinned SHA-256 (size alone proves nothing)."""
     if not ZADIG_EXE.is_file():
         return False
-    return abs(ZADIG_EXE.stat().st_size - 5256264) < 65536
+    try:
+        return _sha256_file(ZADIG_EXE) == ZADIG_SHA256.upper()
+    except OSError:
+        return False
 
 
 def ensure_camera_driver_for_entry() -> dict:
@@ -464,6 +612,8 @@ def ensure_camera_driver_for_entry() -> dict:
             "请确认相机已开机、使用数据线直连电脑，"
             "且相机 MENU -> 设置 -> USB连接 设为「大容量存储 (Mass Storage)」。"
         )
+    # Pin the pre-tool state before any branch below can install/uninstall.
+    _ensure_driver_backup()
 
     for d in present:
         if d["pid"] in SENSER_PIDS:
@@ -501,9 +651,32 @@ def ensure_camera_driver_for_entry() -> dict:
             if ok:
                 print(f"[*] 大容量存储 0x054C:0x{pid:04X} 已绑定 libusb-win32（{why}）。")
                 return {"mode": "msc", "pid": pid, "driver": "libusb0"}
-            # 装的是旧版/坏版本（典型是 libwdi 1.5.1 的 1.4.0）：删掉重装 1.2.7.3
-            print(f"[!] 已绑定 libusb，但打不开设备（{why}）；改绑 {LIBUSB1273_VERSION} ...", file=sys.stderr)
-            restore_all_sony_drivers(verbose=False)
+            # An old/broken binding (typically libwdi 1.4.0) must only be
+            # removed when this tool installed it in an earlier session.
+            # A pre-existing package belongs to the user; deleting all Sony
+            # libusb INFs to "fix" one camera can break another device.
+            owned = driver_packages_to_restore(find_sony_libusb_infs(), load_backup())
+            if not owned:
+                raise RuntimeError(
+                    f"相机已绑定 libusb，但打不开设备（{why}）。\n"
+                    "这个驱动包不是本工具此前安装的（没有可证明的所有权记录），"
+                    "因此不会自动删除其它 Sony 设备的驱动包。\n"
+                    "请先用 Zadig 2.8 对这台相机 Replace Driver 为 libusb-win32 "
+                    f"{LIBUSB1273_VERSION}，或由你手动卸载旧的 libusb0 包后再重试。"
+                )
+            print(
+                f"[!] 已绑定 libusb，但打不开设备（{why}）；"
+                f"仅还原本工具此前安装的驱动包，然后改绑 {LIBUSB1273_VERSION} ...",
+                file=sys.stderr,
+            )
+            res = restore_all_sony_drivers(verbose=True)
+            if res.get("errors") or res.get("remaining"):
+                raise RuntimeError(
+                    "无法完整移除本工具此前安装的旧 libusb-win32 驱动包；"
+                    "为避免新旧驱动包叠加，本次不再继续自动绑定。\n"
+                    f"仍残留: {', '.join(str(x.get('published_name')) for x in res.get('remaining', [])) or '(见上方错误)'}\n"
+                    "请根据上方 pnputil 错误处理，或手动在设备管理器中恢复原生驱动后重试。"
+                )
             time.sleep(1.5)
 
         cur_drv = d["service"] or "无驱动"
@@ -542,18 +715,50 @@ def ensure_service_mode_driver_ready(seen_pids: set[int] | None = None) -> bool:
             seen_pids.add(d["pid"])
         cur_drv = d["service"] or "无驱动"
         print(f"[*] 检测到新进入 Service Mode 的设备 0x054C:0x{d['pid']:04X} (Status={d['status']}, Service={cur_drv})，正在自动装配临时 libusb-win32...")
-        install_libusb0_for_pid(SONY_VID, d["pid"], "Sony ILCE-7RM3A Service Mode (Temp libusb)")
+        try:
+            install_libusb0_for_pid(SONY_VID, d["pid"], "Sony ILCE-7RM3A Service Mode (Temp libusb)")
+        except Exception:
+            # Let a later wait-loop iteration / _open_terminal retry the same
+            # PID after a transient failure instead of blacklisting it forever.
+            if seen_pids is not None:
+                seen_pids.discard(d["pid"])
+            raise
         return True
     return False
 
 
 def restore_all_sony_drivers(verbose: bool = True) -> dict:
-    """Remove ALL Sony (VID 054C) libusb-win32 INF packages and re-scan PnP to restore USBSTOR."""
+    """Remove only Sony libusb packages installed after this tool's baseline.
+
+    Unrelated Sony devices and packages that existed before the baseline are
+    left untouched.  Without a readable baseline, no package is deleted.
+    """
     if not is_windows():
         return {"removed": [], "remaining": [], "errors": []}
     require_admin("还原相机原生 USB 驱动")
 
-    infs = find_sony_libusb_infs()
+    all_infs = find_sony_libusb_infs()
+    backup = load_backup()
+    baseline = _backup_baseline_names(backup)
+    if baseline is None:
+        if not all_infs:
+            # Nothing that looks like a Sony libusb package exists, so there
+            # is provably nothing to remove even though the baseline is
+            # missing/corrupt.  Drop the unusable baseline file; do not claim
+            # any package was removed.
+            if verbose:
+                print("[*] 未找到可用的所有权基线，但系统里也没有 Sony libusb 驱动包；无需还原。")
+            clear_backup()
+            return {"removed": [], "remaining": [], "errors": []}
+        msg = (
+            "没有找到本次工具安装驱动前的有效所有权基线 "
+            f"({BACKUP_FILE})；为避免误删其它 Sony 设备的驱动，拒绝自动卸载。"
+            "如确认相机仍由本工具旧版本占用，请手动在设备管理器中恢复。"
+        )
+        if verbose:
+            print(f"[!] {msg}", file=sys.stderr)
+        return {"removed": [], "remaining": list(all_infs), "errors": [msg]}
+    infs = driver_packages_to_restore(all_infs, backup)
     removed: list[dict] = []
     errors: list[str] = []
 
@@ -594,16 +799,11 @@ def restore_all_sony_drivers(verbose: bool = True) -> dict:
     )
     time.sleep(1.0)
 
-    remaining = find_sony_libusb_infs()
+    remaining = driver_packages_to_restore(find_sony_libusb_infs(), backup)
     if not remaining and not errors:
         clear_backup()
         if verbose:
-            present = [d for d in list_sony_pnp_devices() if d["present"]]
-            usbstor_devs = [d for d in present if d["service_lower"] == "usbstor"]
-            if usbstor_devs:
-                print("[+] 相机已恢复为 Windows 原生 USBSTOR 驱动。")
-            else:
-                print("[+] 全部 Sony 临时 libusb-win32 驱动已清除；下次以大容量存储模式连接将直接使用原生 USBSTOR。")
+            print(f"[+] 已清除了本工具安装的 {len(removed)} 个驱动包；未触碰原有驱动包。")
     return {"removed": removed, "remaining": remaining, "errors": errors}
 
 
@@ -634,9 +834,9 @@ class SonyDriverGuard:
             return False
         try:
             res = restore_all_sony_drivers(verbose=True)
-            if res["errors"]:
+            if res["errors"] or res["remaining"]:
                 print(
-                    "[!] 提示：部分临时驱动未完全移除，请稍后运行 `python tools/a7r3_addon_console.py restore-driver`。",
+                    "[!] 提示：部分临时驱动未完全移除，请稍后运行 `.\\test.ps1 -Restore`。",
                     file=sys.stderr,
                 )
         except Exception as restore_exc:

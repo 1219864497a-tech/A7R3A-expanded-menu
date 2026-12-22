@@ -1,10 +1,44 @@
 A7R3A 拓展菜单
-版本：V1.80（2026-12-13）
+版本：V1.82 离线候选（2026-12-21）
 项目名：A7R3A-拓展菜单（A7R3A Expanded Menu）
 性质：纯 RAM 注入 · 低风险 · 未固化（不写 Flash，拔电池即完全恢复）
 适用：ILCE-7RM3A（A7R3A），fw 1.00 / build 37161_01.2021032401
-日期：2026-12-13（V1.80）
+日期：2026-12-21 晚（V1.82 候选）
 作者：A7R3A port（基于 Kevin2651486613/a7r3-ram-extension-menu，MIT/GPL-3.0）
+
+V1.82 离线候选（2026-12-21 晚，**尚未实机验证**）
+  一、LUT 细节完整栈（A7R3A-customized v2.3 → v2.4.2；FL4 ABI 2 → 3）
+    - 原生第 7 类第 4 页独立「LUT细节」子菜单，LUT 浮窗增加第 8 行与 7 行详情页；
+      七项：Level -7..+7、Mode Auto/Manual、V/H -2..+2、B/W Type1..5、Limit 0..7、
+      Crispening 0..7、Highlight Detail 0..4；默认 -7/Manual/0/Type3/0/0/0。
+    - FL4 新 FD_DETAIL 0x7E61；PP Detail 状态/copy + Creative Style Sharpness state/
+      snapshot 漂移重写；用户态 gate `/tmp_bt/addon_lutdetail` + FL4 arming 双门，默认关；
+      owner 锁串行化热路径写入与 DISARM/SEL=0；普通 LUT 命令提交仍返回成功，Detail 失败
+      记 STAT last_err；DISARM 失败保持 armed 并重试。
+    - 冷启动 LUT 列表自动扫描最多 8 次重试，成功才完成；仅 Detail reset，不声称 UI 关闭。
+  二、屏幕校色升级（opt-in `addon_dcal`，沿用 A7R3A 已验证 VPH 后端）
+    - 旧 5 轴 + 6 旧预设/公式全部保留；新增 Hue、R/G/B 增益 4 轴，共 9 轴（−30..+30）。
+    - 新增 168×416 实时校色浮窗两页、ENTER确认/MENU回滚/Fn对比原厂/S1退出/可配置长按快捷键；
+      原生 dcal 子菜单扩为 4 页；新 PROC 0x7f41..0x7f48、STR 0x7f0102c4..0x2dc。
+    - 新 config key dcal.hue/rgain/ggain/bgain/shortcut/side/s1_exit；旧 dcal.* 键兼容；
+      冲突优先级 EV > LUT > dcal。无新线程；输入回调只入队，tick 写 VPH。
+  三、SFX v2.2 加固
+    - 逐触发重读 SILENT_SHUTTER raw==2 判定，非2/读失败清旧 ON；EFCS 仅诊断；
+      hook 单字快照 mode/es + dsb 发布，entry 唯一 100ms 轮询。
+  四、Fn 上下滑手势（opt-in `/tmp_bt/addon_fnswipe`，默认关）
+    - R3 fire_vertical_swipe 移植；底部上滑唤出 Fn/下滑关闭；补 menu_touch fn_open/wb_open
+      与 pb_focus is_liveview helper（pb_focus 默认关闭仍可查询）。
+  五、主机侧
+    - PMCA 空 bulk/ZLP 最多 8 次重试；新增 tools/verify_arw14.py（离线 ARW 低两位验证，
+      R3 阈值待 A7R3A 实拍校准）。
+  六、产物（离线构建）
+    - build/addon_lut.so 1,987,060 B；
+      SHA-256 E793A3DA78A357A4427936BC6DF51AB68B1A690CD7AF8C88A1189F0B01CA4CE2
+    - build/a7r3_fl4_r3a.ko 34,620 B（ABI3；需冷启动加载）；
+      SHA-256 B8DC9419048B5939CDC1ADDE2E287E31A3A8589571FDD61BA40F589A665D78D7
+    - Core/Release 各 586,288 B（SHA-256 0561C5F2…CC229）；303 Python tests OK。
+    - **当前相机里仍是旧 ABI2 FL4；新 .so/.ko 未上机验收，须先冷启再成对加载。**
+  详细残余风险与上机清单见 docs/PORT-V1.82-CANDIDATE.md。
 
 V1.80（2026-12-13）——相册显示增强（移植上游 v3.10 的 pb_wave）
   一、菜单：第 1 页第 3 行改为二级菜单「相册显示增强」
@@ -392,4 +426,3 @@ V1.1 变更
   - 新增 docs/ISSUE-1-LUT-GAMMA-SITE.md：社区 issue #1 给的 b.w 照片 gamma 站点
     （0x63DC41CA → 0x63BDE354，cave 0x635C62E0）核对通过；本项目未采用该路径，
     LUT-PROGRESS 里“R3A 没有等价 b.w 站点”的旧结论已标注作废
-

@@ -7,8 +7,10 @@ rem ARM mode (-marm) on purpose: the module area is too far from the kernel
 rem text for Thumb BL, and every module proven to load on this camera is ARM.
 rem Needs arm-none-eabi-gcc (tested with Arm GNU Toolchain 13.3) and python.
 setlocal
-set GCC=C:\tools\arm-gnu\bin\arm-none-eabi-gcc.exe
-set LD=C:\tools\arm-gnu\bin\arm-none-eabi-ld.exe
+if not defined ARM_GCC set ARM_GCC=C:\tools\arm-gnu\bin\arm-none-eabi-gcc.exe
+if not defined ARM_LD set ARM_LD=C:\tools\arm-gnu\bin\arm-none-eabi-ld.exe
+set GCC=%ARM_GCC%
+set LD=%ARM_LD%
 if not exist "%GCC%" (
     echo [!] missing %GCC%
     exit /b 1

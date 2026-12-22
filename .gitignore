@@ -9,12 +9,16 @@
 # --- 构建产物（build.ps1 生成，勿入库）------------------------------------
 build/src/
 build/*.so
+build/*.ko
 build/*.o
 build/*.bin
 build/*.elf
 build/*.map
 build/*.log
 build/*.bak*
+build/reduced/
+build/re_analysis/
+build/zig-*/
 build/last.log
 build/tmp/
 
@@ -71,6 +75,7 @@ kmod/fl4/build/
 
 # --- 固件派生库不入库（见 sysroot/README.md） ---
 sysroot/*.so
+sysroot/*.a
 # --- 相机固件与提取物（严禁入库） -------------------------------------------
 # 固件分区镜像 / 提取目录 / 反编译产物：不含 Sony 的任何原始代码或数据。
 sysroot/*.so
@@ -89,3 +94,7 @@ extract/
 firmware/
 dumps*/
 A7R3A-dumps*/
+
+# Offline C regression binaries (built locally / in CI outside the tree)
+/tests/test_lifecycle.exe
+/tests/*.out

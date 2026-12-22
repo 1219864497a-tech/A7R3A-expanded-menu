@@ -91,7 +91,7 @@
 #define VU2_GOT_GRID_SET_AREA          0x008CBB7Cu
 #define VU2_GOT_GRID_SCROLL_IIB        0x008CC414u
 #define VU2_PLT0_OFF                   0x00152C84u
-#define VU2_PAS_GRID_SET_SIZE          0x005447DCu
+#define VU2_PAS_GRID_SET_SIZE          0x005447DDu
 #define VU2_BELTFN_GET_ID_REAL         0x00554F87u
 #define VU2_BELTFN_GET_ID1_REAL        0x00554FADu
 #define VU2_BELTFN_STOP_AN_REAL        0x0055569Du

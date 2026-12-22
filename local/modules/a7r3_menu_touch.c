@@ -792,6 +792,24 @@ int a7r3_menu_touch_fn_belt_open(void)
     return (sub == 2 || sub == 3) ? 1 : 0;
 }
 
+/* Any Fn view is open: the 2x6 tile strip AND either upper-panel state.
+ * Gesture module uses this for swipe-down-to-close (fn_belt_open alone
+ * intentionally excludes the tile strip). */
+int a7r3_menu_touch_fn_open(void)
+{
+    const uint8_t *fn = NULL;
+    if (!g_mt_installed || !g_menu_touch_enabled || caution_active())
+        return 0;
+    return fn_view_valid(&fn);
+}
+
+/* White-balance picker view is open. Gesture module uses this to suppress
+ * the vertical Fn gesture while WB is being operated. */
+int a7r3_menu_touch_wb_open(void)
+{
+    return (g_wb_hooked && g_cur_wb_view != NULL) ? 1 : 0;
+}
+
 int a7r3_menu_touch_fn_dial_step(int dir)
 {
     if (!a7r3_menu_touch_fn_belt_open())

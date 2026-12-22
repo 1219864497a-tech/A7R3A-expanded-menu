@@ -106,16 +106,13 @@ static inline int a7r3_staple_bytes_eq(const unsigned char *a,
     return 1;
 }
 
-static inline void a7r3_staple_write_bytes(uint32_t addr, const unsigned char *src, unsigned int n)
+static inline int a7r3_staple_write_bytes(uint32_t addr, const unsigned char *src, unsigned int n)
 {
-    if (a7r3_staple_pw != 0 && a7r3_staple_pw((void *)(uintptr_t)addr, src, (unsigned long)n) == 0)
-        return;
-    {
-        volatile unsigned char *dst = (volatile unsigned char *)(uintptr_t)addr;
-        unsigned int i;
-        for (i = 0u; i < n; i++)
-            dst[i] = src[i];
-    }
+    /* Never fall back to a raw store after probe_kernel_write refused a
+     * page: that turns a safe failure into a possible kernel oops. */
+    if (a7r3_staple_pw == 0)
+        return -1;
+    return (int)a7r3_staple_pw((void *)(uintptr_t)addr, src, (unsigned long)n);
 }
 
 static inline void a7r3_staple_build_feat_patch(unsigned char out[A7R3_STAPLE_FEAT_LEN],
@@ -199,23 +196,58 @@ static inline int a7r3_staple_probe_live(const unsigned char feat_patch[A7R3_STA
     return -22;
 }
 
-static inline void a7r3_staple_write_all_raw(const unsigned char feat_patch[A7R3_STAPLE_FEAT_LEN],
-                                             int enable)
+static inline int a7r3_staple_write_all_raw(const unsigned char feat_patch[A7R3_STAPLE_FEAT_LEN],
+                                            int enable)
 {
     unsigned int i;
+    int failed = 0;
     for (i = 0u; i < A7R3_STAPLE_SITE_COUNT; i++) {
         const unsigned char *src = enable ? A7R3_STAPLE_SITES[i].patch : A7R3_STAPLE_SITES[i].orig;
-        a7r3_staple_write_bytes(A7R3_STAPLE_SITES[i].addr, src, A7R3_STAPLE_SITES[i].len);
+        if (a7r3_staple_write_bytes(A7R3_STAPLE_SITES[i].addr, src, A7R3_STAPLE_SITES[i].len) != 0)
+            failed = -5;
     }
-    a7r3_staple_write_bytes(A7R3_STAPLE_FEAT_VA,
-                            enable ? feat_patch : A7R3_STAPLE_FEAT_ORIG,
-                            A7R3_STAPLE_FEAT_LEN);
+    if (a7r3_staple_write_bytes(A7R3_STAPLE_FEAT_VA,
+                                enable ? feat_patch : A7R3_STAPLE_FEAT_ORIG,
+                                A7R3_STAPLE_FEAT_LEN) != 0)
+        failed = -5;
+    return failed;
 }
 
 /* 与上游同名同义：只看 10 个代码站点 + 16B 钩子是否同处一个已知状态。 */
 static inline int a7r3_staple_probe_all(const unsigned char feat_patch[A7R3_STAPLE_FEAT_LEN])
 {
     return a7r3_staple_probe_live(feat_patch);
+}
+
+/*
+ * True when every byte of every code site and the feature hook is one of the
+ * two known bytes at that exact offset (original or patched).  A probe write
+ * can fail after copying only a prefix of a multi-byte site, so comparing
+ * whole sites would classify that recoverable state as a foreign image.
+ * Any third byte value still makes the image unknown and stay refused.
+ */
+static inline int a7r3_staple_all_known(const unsigned char feat_patch[A7R3_STAPLE_FEAT_LEN])
+{
+    unsigned int i, j;
+
+    for (i = 0u; i < A7R3_STAPLE_SITE_COUNT; i++) {
+        const unsigned char *live = (const unsigned char *)(uintptr_t)A7R3_STAPLE_SITES[i].addr;
+        for (j = 0u; j < A7R3_STAPLE_SITES[i].len; j++) {
+            unsigned char v = live[j];
+            if (v != A7R3_STAPLE_SITES[i].orig[j] &&
+                v != A7R3_STAPLE_SITES[i].patch[j])
+                return 0;
+        }
+    }
+    {
+        const unsigned char *feat_live = (const unsigned char *)(uintptr_t)A7R3_STAPLE_FEAT_VA;
+        for (j = 0u; j < A7R3_STAPLE_FEAT_LEN; j++) {
+            unsigned char v = feat_live[j];
+            if (v != A7R3_STAPLE_FEAT_ORIG[j] && v != feat_patch[j])
+                return 0;
+        }
+    }
+    return 1;
 }
 
 static inline int a7r3_staple_apply_all(const unsigned char feat_patch[A7R3_STAPLE_FEAT_LEN],
@@ -229,7 +261,11 @@ static inline int a7r3_staple_apply_all(const unsigned char feat_patch[A7R3_STAP
     if (cur == want)
         return 0;
 
-    a7r3_staple_write_all_raw(feat_patch, want);
+    if (a7r3_staple_write_all_raw(feat_patch, want) != 0) {
+        a7r3_staple_write_all_raw(feat_patch, cur);
+        a7r3_staple_flush_caches();
+        return -5;
+    }
     a7r3_staple_flush_caches();
     if (a7r3_staple_probe_all(feat_patch) != want) {
         a7r3_staple_write_all_raw(feat_patch, cur);

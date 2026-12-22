@@ -19,9 +19,8 @@ $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 Set-Location $root
 
-$py   = "C:\Espressif\tools\python\python.exe"
-if (-not (Test-Path -LiteralPath $py -ErrorAction SilentlyContinue)) { $py = "python" }
-# zig lookup: honour ZIG_EXE first, then the shared toolchain, then the bundled copy.
+$py = if ($env:A7R3A_PYTHON) { $env:A7R3A_PYTHON } else { "python" }
+# zig lookup: honour ZIG_EXE first, then the two repo-local locations.
 # Every probe uses -ErrorAction SilentlyContinue so an unreadable candidate path
 # (ACL / sandbox) falls through instead of aborting the build.
 $zig = ""
@@ -29,8 +28,7 @@ $zigCandidates = @()
 if ($env:ZIG_EXE) { $zigCandidates += $env:ZIG_EXE }
 $zigCandidates += @(
     (Join-Path $root ".toolchain\ziglang\zig.exe"),
-    (Join-Path $root ".toolchain\zig.exe"),
-    "C:\Users\12198\Documents\deepseek-harness\default-workspace\.toolchain\ziglang\zig.exe"
+    (Join-Path $root ".toolchain\zig.exe")
 )
 foreach ($c in $zigCandidates) {
     if ($c -and (Test-Path -LiteralPath $c -ErrorAction SilentlyContinue)) { $zig = $c; break }
@@ -41,13 +39,20 @@ $src  = Join-Path $root "build\src"
 $sys  = Join-Path $root "sysroot"
 
 # This repository no longer ships the firmware-derived glibc copies that the
-# link step needs.  Using the prebuilt addon_*.so is fine; rebuilding requires
-# extracting libc/libdl/libpthread from your own camera dump (sysroot\README.md).
+# link step needs.  Rebuilding requires extracting libc/libdl/libpthread from
+# your own camera dump (sysroot\README.md).  Old prebuilt/dist binaries still
+# lack the hardened markers and are deliberately rejected by the fixed host.
 foreach ($n in "libc-2.11.2.so", "libdl-2.11.2.so", "libpthread-2.11.2.so") {
     if (-not (Test-Path (Join-Path $sys $n))) {
-        throw ("sysroot\$n 缺失：本仓库不分发固件派生库。用 prebuilt/dist 里的 .so 即可；" +
-               "要重编就自行从相机 dump 提取 glibc 放到 sysroot\（见 sysroot\README.md）")
+        throw ("sysroot\$n 缺失：本仓库不分发固件派生库；当前旧 prebuilt/dist 产物会被加固主机拒绝。" +
+               "要重编就必须自行从相机 dump 提取 glibc 放到 sysroot\（见 sysroot\README.md）")
     }
+}
+$crt = Join-Path $sys "libcompiler_rt_pic.a"
+if ((-not $Core) -and (-not $Release) -and (-not $Minimal) -and
+    (-not (Test-Path -LiteralPath $crt))) {
+    throw ("sysroot\libcompiler_rt_pic.a 缺失：完整构建的屏幕校色使用软浮点 double 运算，" +
+           "需要该编译器运行时归档（见 sysroot\README.md 与 LICENSE.md）。")
 }
 if (-not $Out) { $Out = Join-Path $root ("build\" + ($(if ($Core) { "addon_core" } else { "addon_all" }) + ".so")) }
 
@@ -57,6 +62,7 @@ Write-Host "[1/4] rebase: vendor -> build/src" -ForegroundColor Cyan
 if (-not $P5) {
     foreach ($c in @(
         $env:A7R3A_P5_SRC,
+        (Join-Path $root "tools\recovered_p5"),
         (Join-Path $root "..\A7R3A-Expanded-Menu-P5\src"),
         (Join-Path $root "..\_x_p1\A7R3A-Expanded-Menu-P5-main\src"),
         (Join-Path $root "..\port\_x_p1\A7R3A-Expanded-Menu-P5-main\src"),
@@ -68,11 +74,16 @@ if (-not $P5) {
         }
     }
 }
-if (-not $P5) { throw "P5 source not found; pass -P5 <...\A7R3A-Expanded-Menu-P5-main\src> or set A7R3A_P5_SRC" }
-& $py (Join-Path $root "tools\merge_port.py") `
+if (-not $P5) { throw "P5 offsets/source not found; pass -P5 <...\A7R3A-Expanded-Menu-P5-main\src>, use tools\recovered_p5, or set A7R3A_P5_SRC" }
+# Capture the full output first: piping a native command into
+# Select-Object -First 4 can stop it early, and the old code never checked
+# merge_port.py's exit code before compiling whatever was in build/src.
+$mergeOut = & $py (Join-Path $root "tools\merge_port.py") `
     --base (Join-Path $root "vendor\upstream-src") `
     --port $P5 `
-    --out $src | Select-Object -First 4
+    --out $src
+if ($LASTEXITCODE -ne 0) { throw "merge_port.py failed (exit=$LASTEXITCODE)" }
+if ($mergeOut) { $mergeOut | Select-Object -First 4 }
 & $py (Join-Path $root "tools\port_patches.py") $src
 # A ported feature whose anchor vanished must stop here: the .so would build,
 # inject, and silently behave as "the feature is off".
@@ -102,6 +113,48 @@ if (Test-Path $kabi) {
     Copy-Item $kabi (Join-Path $src "kmod\a7r3_fl4_abi.h") -Force
     Write-Host "    abi   : kmod\fl4\fl4_abi.h"
 }
+# Remove a generated leftover from the old compat-stub build; merge_port does
+# not delete files that disappeared from local/overrides.
+$staleCompat = Join-Path $src "modules\a7r3_display_cal_compat.c"
+if (Test-Path -LiteralPath $staleCompat) {
+    Remove-Item -LiteralPath $staleCompat -Force
+}
+# A7R3A dual HUD fallback payload: the verified raw 2380 B payload is kept as
+# ASCII base64 in local\*.b64 (no proprietary binary in git) and decoded into
+# the generated module tree.  The runtime /tmp_bt payload still takes priority.
+$dualB64 = Join-Path $root "local\dual_hud_payload.b64"
+if (Test-Path -LiteralPath $dualB64) {
+    $b64 = ((Get-Content -LiteralPath $dualB64 -Raw) -replace '\s', '')
+    try { $payload = [Convert]::FromBase64String($b64) } catch { throw "invalid local\dual_hud_payload.b64" }
+    if ($payload.Length -ne 2380) { throw "dual HUD fallback must be 2380 bytes, got $($payload.Length)" }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $digest = ([BitConverter]::ToString($sha.ComputeHash($payload)) -replace '-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+    if ($digest -ne "bc3c2a74c332aa2ba294103c4f0f0212f05be3f17c85275053ca20bb443ef070") {
+        throw "dual HUD fallback SHA-256 mismatch: $digest"
+    }
+    $hdr = New-Object System.Collections.Generic.List[string]
+    $hdr.Add("#ifndef A7R3_DUAL_HUD_PAYLOAD_FALLBACK_H")
+    $hdr.Add("#define A7R3_DUAL_HUD_PAYLOAD_FALLBACK_H")
+    $hdr.Add("")
+    $hdr.Add("#include <stdint.h>")
+    $hdr.Add("")
+    $hdr.Add("#define A7R3_DUAL_HUD_PAYLOAD_FALLBACK_LEN 2380u")
+    $hdr.Add("")
+    $hdr.Add("/* A7R3A viewStlrec.uxc-derived dual-HUD payload; generated during build. */")
+    $hdr.Add("static const uint8_t a7r3_dual_hud_payload_fallback[A7R3_DUAL_HUD_PAYLOAD_FALLBACK_LEN] = {")
+    for ($i = 0; $i -lt $payload.Length; $i += 16) {
+        $take = [Math]::Min(16, $payload.Length - $i)
+        $bytes = for ($j = 0; $j -lt $take; $j++) { '0x{0:x2}' -f $payload[$i + $j] }
+        $comma = if ($i + 16 -lt $payload.Length) { ',' } else { '' }
+        $hdr.Add("    " + ($bytes -join ', ') + $comma)
+    }
+    $hdr.Add("};")
+    $hdr.Add("")
+    $hdr.Add("#endif /* A7R3_DUAL_HUD_PAYLOAD_FALLBACK_H */")
+    Set-Content -LiteralPath (Join-Path $src "modules\a7r3_dual_hud_payload.local.h") -Value $hdr -Encoding ASCII
+    Write-Host ("    dual_hud: embedded A7R3A fallback ({0} B)" -f $payload.Length)
+}
 if ($RebaseOnly) { return }
 
 # ---------------------------------------------------------------- 2. compile
@@ -125,33 +178,39 @@ $sources = @(
     (Join-Path $src "modules\a7r3_dual_hud.c")
 )
 if ($Release) {
-    # proven-on-device set: fb + input + dual_hud + pb_focus + touch + tab7.
-    # shutter_sfx / gesture / frame_mask / lut stay as weak stubs.
-    # Release = everything proven on the device. LUT and the frame mask stay
-    # stubbed: both need object layouts that differ from A7R3.
+    # Release: proven core set.  pb_focus and shutter_sfx are linked only so
+    # an explicit i4/i5 bisect gate can use them; full_features is 0 here, so
+    # the no-gate default never installs them.  gesture / perf_fix / frame_mask
+    # / LUT / display_cal stay weak stubs and are not installed.
     $sources += @(
         (Join-Path $src "modules\a7r3_pb_focus.c"),
-        (Join-Path $src "modules\a7r3_shutter_sfx.c"),
-        (Join-Path $src "modules\a7r3_gesture.c")
+        (Join-Path $src "modules\a7r3_shutter_sfx.c")
     )
     $Out = Join-Path $root "build\addon_release.so"
 } else {
     $sources += @(
         (Join-Path $src "modules\a7r3_pb_focus.c"),
-        (Join-Path $src "modules\a7r3_shutter_sfx.c"),
-        (Join-Path $src "modules\a7r3_perf_fix.c")
+        (Join-Path $src "modules\a7r3_shutter_sfx.c")
     )
+    if (-not $Core) {
+        # full build only: Core leaves perf_fix as a weak stub (entry installs
+        # it only when A7R3A_FULL_BUILD is defined).
+        $sources += (Join-Path $src "modules\a7r3_perf_fix.c")
+    }
 }
 if ((-not $Core) -and (-not $Release)) {
     $sources += @(
         (Join-Path $src "modules\a7r3_gesture.c"),
         (Join-Path $src "modules\a7r3_frame_mask.c"),
         (Join-Path $src "modules\a7r3_lut.c"),
-        # V1.50: live-view LUT sidebar + its display-calibration compat query
+        # V1.50: live-view LUT sidebar; V1.81: real display-calibration module
         (Join-Path $src "modules\a7r3_lut_view.c"),
         (Join-Path $src "modules\a7r3_bulb14.c"),
         (Join-Path $src "modules\a7r3_staple_track.c"),
-        (Join-Path $src "modules\a7r3_display_cal_compat.c"),
+        (Join-Path $src "modules\a7r3_display_cal.c"),
+        (Join-Path $src "modules\a7r3_config.c"),
+        (Join-Path $src "modules\a7r3_ev_dial.c"),
+        (Join-Path $src "modules\a7r3_lcd60_probe.c"),
         # V1.77: 5GHz Wi-Fi channel selector (pure RAM; fails closed on its own)
         (Join-Path $src "modules\a7r3_wifi5g.c"),
         # V1.80: playback info-page luma waveform (needs the fb overlay API)
@@ -181,6 +240,16 @@ $zargs = @(
     (Join-Path $sys "libdl-2.11.2.so"),
     (Join-Path $sys "libpthread-2.11.2.so")
 )
+if ((-not $Minimal) -and (-not $Core) -and (-not $Release)) {
+    # soft-float double helpers (__aeabi_dadd/__aeabi_dmul/...) for display cal
+    $zargs += @($crt)
+}
+
+# Core/Release builds leave several helpers as weak stubs; only the full source
+# set advertises the optional feature profile.
+if (-not $Minimal -and -not $Core -and -not $Release) {
+    $zargs = @('-DA7R3A_FULL_BUILD') + $zargs
+}
 
 & $zig cc @zargs
 if ($LASTEXITCODE -ne 0) { throw "compile failed" }
@@ -190,7 +259,9 @@ if ($LASTEXITCODE -ne 0) { throw "compile failed" }
 # walks it and segfaults. Rewrite the tag to DT_DEBUG (ignored for a DSO).
 Write-Host "[3/4] DT_RELCOUNT -> DT_DEBUG" -ForegroundColor Cyan
 $env:PYTHONIOENCODING = 'utf-8'
-& $py (Join-Path $root "tools\so_doctor.py") fix $Out | Select-Object -Last 1
+$fixOut = & $py (Join-Path $root "tools\so_doctor.py") fix $Out
+if ($LASTEXITCODE -ne 0) { throw "so_doctor.py fix failed (exit=$LASTEXITCODE)" }
+$fixOut | Select-Object -Last 1
 
 # ------------------------------------------------------- 4. symbol sanity
 # Strong undefined symbols make dlopen(RTLD_NOW) return NULL with no message.
@@ -200,8 +271,3 @@ if ($LASTEXITCODE -ne 0) { throw "strong undefined symbols present" }
 
 Write-Host ""
 Write-Host "[OK] $Out ($((Get-Item $Out).Length) B)" -ForegroundColor Green
-
-
-
-
-

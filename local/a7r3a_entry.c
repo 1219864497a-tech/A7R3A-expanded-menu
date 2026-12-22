@@ -4,16 +4,17 @@
  *   1. preflight: before a single hook is written, verify every hard-coded
  *      offset against the *running* firmware and log the verdict. A wrong
  *      offset then shows up as SDK_PF_<name>=bad instead of a crash.
- *   2. staging: the six proven modules start first; the newer ones
- *      (gesture / frame mask / LUT) only start when /tmp_bt/addon_new exists,
- *      so a regression can be bisected without rebuilding.
+ *   2. staging: explicit addon_iN gates can isolate the proven core.  Optional
+ *      modules are part of the complete default configuration and are never
+ *      brought up by a partial bisect run.  Teardown is driven by what was
+ *      actually installed, never by a gate file.
  *   3. the poisoned GetDispType hook is simply never installed (see PORT-NOTES).
  *
  * Gates (same paths as upstream, so tooling keeps working):
  *   /tmp_bt/addon_arm   must exist  -> arm
  *   /tmp_bt/addon_off   must not     -> disabled
  *   /tmp_bt/addon_quit  must not     -> unload on sight
- *   /tmp_bt/addon_new   optional     -> enable gesture/frame_mask/lut
+ *   /tmp_bt/addon_nogesture / addon_nolut / addon_grid -> opt out
  */
 
 #include "a7r3_sys.h"
@@ -26,6 +27,10 @@
 #include "a7r3_gesture.h"
 #include "a7r3_frame_mask.h"
 extern unsigned long a7r3_frame_mask_stat(int idx);
+#include "a7r3_ev_dial.h"
+#include "a7r3_lcd60_probe.h"
+#include "a7r3_display_cal.h"
+#include "a7r3_config.h"
 #include "a7r3_lut.h"
 #include "a7r3_lut_view.h"
 #include "a7r3_bulb14.h"
@@ -35,14 +40,19 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #include "a7r3_pb_wave.h"
 #include "a7r3_native_tab7.h"
 #include "a7r3a_offsets.h"
+#include "a7r3a_lifecycle.h"
 
 #define GATE_ARM  "/tmp_bt/addon_arm"
 #define GATE_OFF  "/tmp_bt/addon_off"
 #define GATE_QUIT "/tmp_bt/addon_quit"
-#define GATE_NEW  "/tmp_bt/addon_new"
 #define GATE_GRID "/tmp_bt/addon_grid"
 #define GATE_NOSFX "/tmp_bt/addon_nosfx"   /* A7R3A: UI-only bisect (no sfx) */
 #define GATE_NOLVIEW "/tmp_bt/addon_nolview" /* V1.50: LUT stays, sidebar off */
+#define GATE_DCAL "/tmp_bt/addon_dcal"     /* opt-in: direct VPH display calibration */
+#define GATE_CONFIG "/tmp_bt/addon_config" /* opt-in: SD config persistence */
+#define GATE_EVDIAL "/tmp_bt/addon_evdial" /* opt-in: hold key + dial exposure */
+#define GATE_LCD60PROBE "/tmp_bt/addon_lcd60probe" /* opt-in: read-only Bkup_Read probe */
+#define GATE_LUTDETAIL "/tmp_bt/addon_lutdetail" /* opt-in: LUT Detail (ABI>=3, default off) */
 
 extern int pthread_create(unsigned long *tid, const void *attr,
                           void *(*fn)(void *), void *arg)
@@ -172,7 +182,7 @@ static void maps_diag(void)
     a7r3_log_hex("SDK_MAPS_MPR=", (unsigned long)mpr);
 }
 
-static void preflight(void)
+static int preflight(void)
 {
     unsigned i;
     int bad = 0;
@@ -195,6 +205,9 @@ static void preflight(void)
         if (!base) {
             a7r3_log_str("SDK_PF_NOBASE=");
             a7r3_log_str(PF[i].lib);
+            a7r3_log_str(" name=");
+            a7r3_log_str(PF[i].name);
+            a7r3_log_str("\n");
             bad++;
             continue;
         }
@@ -218,6 +231,7 @@ static void preflight(void)
         }
     }
     a7r3_log_hex("SDK_PF_BAD=", (unsigned long)bad);
+    return bad;
 }
 
 /* ---------------------------------------------------------------- tp probe
@@ -278,6 +292,76 @@ static unsigned install_mask(void)
         if (a7r3_file_exists(gates[i]))
             m |= (1u << i);
     return m;                   /* 0 = install everything */
+}
+
+/*
+ * Undo exactly what this worker installed, in dependency order.  The same
+ * routine is used for an explicit quit and for an aborted partial install.
+ * The host must not delete /tmp_bt/addon_live until this has completed.
+ */
+static void retire_modules(unsigned *live)
+{
+    unsigned i;
+
+    for (i = 0u; i < sizeof(A7R3A_TEARDOWN_ORDER) / sizeof(A7R3A_TEARDOWN_ORDER[0]); i++) {
+        unsigned bit = A7R3A_TEARDOWN_ORDER[i];
+        int deferred = 0;
+        if ((*live & bit) == 0u)
+            continue;
+        switch (bit) {
+        case A7R3A_LIFE_LCD60PROBE: a7r3_lcd60_probe_remove();    break;
+        case A7R3A_LIFE_CONFIG:   a7r3_config_remove();          break;
+        case A7R3A_LIFE_TAB7:     a7r3_native_tab7_remove();     break;
+        case A7R3A_LIFE_EVDIAL:   a7r3_ev_dial_remove();         break;
+        case A7R3A_LIFE_DCAL:     a7r3_display_cal_remove();     break;
+        case A7R3A_LIFE_MASK:     a7r3_frame_mask_remove();      break;
+        case A7R3A_LIFE_WIFI5G:   a7r3_wifi5g_remove();          break;
+        case A7R3A_LIFE_STAPLE:   a7r3_staple_track_remove();    break;
+        case A7R3A_LIFE_BULB14:   a7r3_bulb14_remove();          break;
+        case A7R3A_LIFE_LUT_VIEW: a7r3_lut_view_remove();        break;
+        case A7R3A_LIFE_LUT:
+            /* LUT_VIEW is already gone.  a7r3_lut_try_remove() restores PP
+             * Detail / CS baselines and only then drops the look.  If DISARM
+             * still fails after its bounded deep retry, keep the lifecycle
+             * bit (and installed/armed state) so the quit loop can retry. */
+            if (a7r3_lut_try_remove() != 0) {
+                deferred = 1;
+                a7r3_log_hex("SDK_TEARDOWN_LUT_DEFERRED=", 1UL);
+            }
+            break;
+        case A7R3A_LIFE_GESTURE:  a7r3_gesture_remove();         break;
+        case A7R3A_LIFE_PERF:     a7r3_perf_fix_remove();        break;
+        case A7R3A_LIFE_TOUCH:    a7r3_menu_touch_remove();      break;
+        case A7R3A_LIFE_SFX:      a7r3_shutter_sfx_uninstall();  break;
+        case A7R3A_LIFE_PB_WAVE:  a7r3_pb_wave_remove();         break;
+        case A7R3A_LIFE_PB_FOCUS: a7r3_pb_focus_remove();        break;
+        case A7R3A_LIFE_DUAL:     a7r3_dual_hud_remove();        break;
+        case A7R3A_LIFE_INPUT:    a7r3_input_remove();           break;
+        case A7R3A_LIFE_FB_HOOK:  a7r3_fb_remove_ioctl_hook();   break;
+        case A7R3A_LIFE_FB_OPEN:  a7r3_fb_close();               break;
+        default:                                                  break;
+        }
+        if (deferred) {
+            a7r3_log_hex("SDK_TEARDOWN_KEEP=", (unsigned long)bit);
+            a7r3_dsb();
+            continue;
+        }
+        *live &= ~bit;
+        a7r3_dsb();
+    }
+    a7r3_log_hex("SDK_TEARDOWN_REMAINDER=", (unsigned long)*live);
+}
+
+static void abort_init(unsigned *live, const char *where)
+{
+    a7r3_log_str("SDK_INIT_ABORT=");
+    a7r3_log_str(where);
+    a7r3_log_str("\n");
+    retire_modules(live);
+    /* All attempted modules have been retired; this copy stays mapped but
+     * inert, so allow a corrected build to be loaded in the same boot. */
+    a7r3_unlink("/tmp_bt/addon_live");
+    a7r3_log_str("SDK_INIT_ABORTED\n");
 }
 
 /* ---------------------------------------------------------------- worker */
@@ -366,8 +450,15 @@ static void *port_worker(void *arg)
     unsigned last_stat_ms = 0u;
     unsigned last_sfx_ms = 0u;
     unsigned last_wave_ms = 0u;
-    int new_features;
+    unsigned quit_lut_tries = 0u;
     int want_gesture = 0, want_lut = 0, want_grid = 0, want_lview = 0;
+    int want_dcal = 0, want_config = 0, want_evdial = 0, want_lcd60probe = 0;
+    int full_features;
+    int default_config;
+    int rc;
+    /* Some optional modules lazily call a7r3_fb_open() themselves.  Track the
+     * cleanup from the start so a partial gate mask cannot leave an mmap/fd. */
+    unsigned live = A7R3A_LIFE_FB_OPEN;
     unsigned mask;
 
     (void)arg;
@@ -387,14 +478,17 @@ static void *port_worker(void *arg)
     if (a7r3_file_exists("/tmp_bt/addon_live")) {
         a7r3_log_str("SDK_ALREADY_LOADED\n");
         return (void *)0;
-    } else {
-        int fd = a7r3_open("/tmp_bt/addon_live", A7R3_O_WRONLY | A7R3_O_CREAT, 0644);
-        if (fd >= 0)
-            a7r3_close(fd);
     }
 
-    preflight();
+    rc = preflight();
     tp_probe();
+    a7r3_log_hex("SDK_PREFLIGHT_BAD=", (unsigned long)rc);
+    if (rc != 0) {
+        /* Do not install a single hook when any preflight row is implausible.
+         * No addon_live marker was written, so a corrected module may retry. */
+        a7r3_log_str("SDK_PREFLIGHT_ABORT\n");
+        return (void *)0;
+    }
 
     /* dry run: prove the loader + preflight on the real firmware without
      * installing a single hook. Create /tmp_bt/addon_dry to use it. */
@@ -403,16 +497,44 @@ static void *port_worker(void *arg)
         return (void *)0;
     }
 
+    /* The live marker means "hooks were installed", not merely "constructor
+     * ran".  Set it after read-only preflight/dry-run so those modes cannot
+     * poison the rest of the boot with a false ALREADY_LOADED. */
+    {
+        int fd = a7r3_open("/tmp_bt/addon_live", A7R3_O_WRONLY | A7R3_O_CREAT, 0644);
+        if (fd >= 0)
+            a7r3_close(fd);
+    }
+
     mask = install_mask();
-    /* no gate at all = everything proven on the device, shutter sound included. */
+    default_config = (mask == 0u);
+    /* No gate = the full feature mask.  The two modules with recorded crash
+     * reports (pb_focus, shutter_sfx) still require explicit iN gates below. */
     if (mask == 0u)
-        mask = 0x7Fu;   /* i1 i2 i3 i4 i5 i6 i7 - sfx is proven now */
+        mask = 0x7Fu;   /* i1 i2 i3 i4 i5 i6 i7 */
     a7r3_log_hex("SDK_INSTALL_MASK=", (unsigned long)mask);
+    /* -Core / -Release link only a subset; their unincluded helpers are weak
+     * stubs returning -1.  Do not treat those absent features as fatal install
+     * failures.  Only the full build advertises the complete optional set. */
+#ifdef A7R3A_FULL_BUILD
+    full_features = a7r3a_lifecycle_full_default(mask);
+#else
+    full_features = 0;
+#endif
+    a7r3_log_hex("SDK_FULL_DEFAULT=", (unsigned long)full_features);
 
     if (mask == 0u || (mask & 1u)) {
         int ioctl_rc;
-        if (a7r3_fb_open() != 0) {
+        int fb_rc = a7r3_fb_open();
+        /* a7r3_fb_open() can leave a partial mmap/fd behind when it fails, so
+         * record the attempt before testing the result: abort_init() then
+         * reaches a7r3_fb_close() for the cleanup as well. */
+        live |= A7R3A_LIFE_FB_OPEN;
+        if (fb_rc != 0) {
             a7r3_log_str("SDK_FB_FAIL\n");
+            /* addon_live was already created above; it must be removed on
+             * every failure path or the boot is wedged as ALREADY_LOADED. */
+            abort_init(&live, "fb_open");
             return (void *)0;
         }
         ioctl_rc = a7r3_fb_install_ioctl_hook();
@@ -420,125 +542,282 @@ static void *port_worker(void *arg)
          * failure here would only show up much later as "no overlay". */
         a7r3_log_hex("SDK_IOCTL_RC=",
                      (ioctl_rc >= 0) ? 1UL : (unsigned long)(-ioctl_rc));
+        if (ioctl_rc != 0) {
+            abort_init(&live, "fb_hook");
+            return (void *)0;
+        }
+        live |= A7R3A_LIFE_FB_HOOK;
         a7r3_fb_set_guard_active(0);
     }
 
     /* ---- proven core, one level at a time --------------------------- */
     if (mask == 0u || (mask & 2u)) {
-        a7r3_input_install();
+        rc = a7r3_input_install();
+        live |= A7R3A_LIFE_INPUT;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_INPUT_INSTALL_ERR=", (unsigned long)(-rc));
+            abort_init(&live, "input");
+            return (void *)0;
+        }
         a7r3_input_set_swallow(0, 0);
     }
-    if (mask == 0u || (mask & 4u))
-        a7r3_dual_hud_install();
-    if (mask == 0u || (mask & 8u))
-        a7r3_pb_focus_install();
-    /* V1.80: 相册显示增强的波形图。只读映射 /dev/mem（回放缓冲 + VPH 页），
-     * 靠 fb 叠加层绘制；默认关闭，由菜单开启。需要 pb_focus 的回放状态与
-     * fb ioctl 钩子，所以放在两者之后。 */
-    if (mask == 0u || ((mask & 8u) && (mask & 1u)))
-        a7r3_pb_wave_install();
-    if (mask == 0u || (mask & 16u)) {
-        /* A7R3A: /tmp_bt/addon_nosfx keeps the whole menu but never installs
-         * the shutter-sound module, so "menu/touch broken" and "sfx broken"
-         * can be told apart in one boot. */
+    if (mask == 0u || (mask & 4u)) {
+        rc = a7r3_dual_hud_install();
+        live |= A7R3A_LIFE_DUAL;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_DUAL_INSTALL_ERR=", (unsigned long)(-rc));
+            abort_init(&live, "dual_hud");
+            return (void *)0;
+        }
+    }
+    if (mask == 0u || (mask & 8u)) {
+        if (default_config) {
+            /* DEVICE-SESSION-RESULTS records crashes from the VSPB hooks even
+             * with GetDispType disabled.  Keep the code in the build, but do
+             * not install it in the no-gate configuration until re-validated;
+             * explicit addon_i4 gates remain the opt-in path. */
+            a7r3_log_str("SDK_PB_SKIPPED_DEFAULT\n");
+        } else {
+            rc = a7r3_pb_focus_install();
+            live |= A7R3A_LIFE_PB_FOCUS;
+            if (rc != 0) {
+                a7r3_log_hex("SDK_PB_INSTALL_ERR=", (unsigned long)(-rc));
+                abort_init(&live, "pb_focus");
+                return (void *)0;
+            }
+        }
+    }
+
+    /* ---- optional modules: complete default configuration only ------ */
+    want_gesture = full_features && !a7r3_file_exists("/tmp_bt/addon_nogesture");
+    want_lut     = full_features && !a7r3_file_exists("/tmp_bt/addon_nolut");
+    want_lview   = want_lut && !a7r3_file_exists(GATE_NOLVIEW);
+    want_grid    = full_features && a7r3_file_exists(GATE_GRID);
+    want_dcal    = full_features && a7r3_file_exists(GATE_DCAL);
+    want_config  = full_features && a7r3_file_exists(GATE_CONFIG);
+    want_evdial  = full_features && a7r3_file_exists(GATE_EVDIAL);
+    want_lcd60probe = full_features && a7r3_file_exists(GATE_LCD60PROBE);
+    a7r3_log_hex("SDK_WANT_GESTURE=", (unsigned long)want_gesture);
+    a7r3_log_hex("SDK_WANT_LUT=", (unsigned long)want_lut);
+    a7r3_log_hex("SDK_WANT_LVIEW=", (unsigned long)want_lview);
+    a7r3_log_hex("SDK_WANT_GRID=", (unsigned long)want_grid);
+    a7r3_log_hex("SDK_WANT_DCAL=", (unsigned long)want_dcal);
+    a7r3_log_hex("SDK_WANT_CONFIG=", (unsigned long)want_config);
+    a7r3_log_hex("SDK_WANT_EVDIAL=", (unsigned long)want_evdial);
+    a7r3_log_hex("SDK_WANT_LCD60P=", (unsigned long)want_lcd60probe);
+    a7r3_log_hex("SDK_WANT_LUTDETAIL=", a7r3_file_exists(GATE_LUTDETAIL) ? 1UL : 0UL);
+
+    /* V1.80: read-only playback mapping + fb overlay. */
+    /* pb_wave hard-codes R3 physical playback/VPH addresses that have not
+     * been proven on A7R3A.  Keep it behind its own opt-in even when explicit
+     * iN gates turn on the rest of the full feature set, and require that
+     * pb_focus actually installed (it supplies the playback state). */
+    if (full_features && !default_config &&
+        (live & A7R3A_LIFE_PB_FOCUS) &&
+        a7r3_file_exists("/tmp_bt/addon_pbwave")) {
+        rc = a7r3_pb_wave_install();
+        live |= A7R3A_LIFE_PB_WAVE;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_PBWAVE_INSTALL_ERR=", (unsigned long)(-rc));
+            abort_init(&live, "pb_wave");
+            return (void *)0;
+        }
+    }
+    if (mask & 16u) {
         if (a7r3_file_exists(GATE_NOSFX)) {
             a7r3_log_str("SDK_SFX_SKIPPED\n");
+        } else if (default_config) {
+            /* DEVICE-SESSION-RESULTS records a crash inside the installer;
+             * never enable it without an explicit gate opt-in. */
+            a7r3_log_str("SDK_SFX_SKIPPED_DEFAULT\n");
         } else {
-            a7r3_shutter_sfx_install();
+            rc = a7r3_shutter_sfx_install();
+            live |= A7R3A_LIFE_SFX;
+            if (rc != 0) {
+                a7r3_log_hex("SDK_SFX_INSTALL_ERR=", (unsigned long)(-rc));
+                abort_init(&live, "shutter_sfx");
+                return (void *)0;
+            }
             a7r3_shutter_sfx_refresh_state();
         }
     }
-    if (mask == 0u || (mask & 32u))
-        a7r3_menu_touch_install();
-    if (mask == 0u || (mask & 64u)) {
-        if (a7r3_native_tab7_install() != 0)
-            a7r3_log_str("SDK_TAB7_INSTALL_ERR\n");
+    if (mask & 32u) {
+        rc = a7r3_menu_touch_install();
+        live |= A7R3A_LIFE_TOUCH;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_MTOUCH_INSTALL_ERR=", (unsigned long)(-rc));
+            abort_init(&live, "menu_touch");
+            return (void *)0;
+        }
+        /* Enable touch before the optional modules.  If one of them stalls
+         * during install, the already-installed native UI input path is at
+         * least left in its enabled state. */
+        if (a7r3_menu_touch_get_enabled() == 0) {
+            a7r3_menu_touch_set_enabled(1);
+            a7r3_log_hex("SDK_MTOUCH_DEFAULT=", (unsigned long)a7r3_menu_touch_get_enabled());
+            a7r3_log_hex("SDK_GESTURE_DEFAULT=", (unsigned long)a7r3_gesture_get_enabled());
+        }
     }
-    /* V1.50 UI 60 fps: on by default (user request).  The 7th-tab switch still
-     * turns it off, and a module whose hooks failed to install stays inert
-     * because set_enabled() checks readiness. */
-    a7r3_perf_fix_install();
-    if (a7r3_perf_fix_is_ready()) {
+    if (mask & 64u) {
+        rc = a7r3_native_tab7_install();
+        live |= A7R3A_LIFE_TAB7;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_TAB7_INSTALL_ERR=", (unsigned long)(-rc));
+            abort_init(&live, "native_tab7");
+            return (void *)0;
+        }
+    }
+    if (want_evdial) {
+        rc = a7r3_ev_dial_install();
+        live |= A7R3A_LIFE_EVDIAL;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_EVDIAL_INSTALL_ERR=", (unsigned long)(-rc));
+            a7r3_ev_dial_remove();
+            live &= ~A7R3A_LIFE_EVDIAL;
+            a7r3_log_str("SDK_EVDIAL_DISABLED\n");
+        } else {
+            a7r3_log_hex("SDK_EVDIAL_INSTALLED=", 1UL);
+        }
+    } else if (full_features) {
+        a7r3_log_str("SDK_EVDIAL_SKIPPED_OPT_IN\n");
+    }
+    if (want_lcd60probe) {
+        rc = a7r3_lcd60_probe_install();
+        live |= A7R3A_LIFE_LCD60PROBE;
+        if (rc != 0 || !a7r3_lcd60_probe_is_ready()) {
+            a7r3_log_hex("SDK_LCD60P_INSTALL_ERR=", (unsigned long)(-rc));
+            /* Diagnostic only: a rejected GOT/hook must not tear down the
+             * already-installed optional modules. */
+            a7r3_lcd60_probe_remove();
+            live &= ~A7R3A_LIFE_LCD60PROBE;
+            a7r3_log_str("SDK_LCD60P_DISABLED\n");
+            a7r3_dsb();
+        } else {
+            a7r3_log_hex("SDK_LCD60P_INSTALLED=", 1UL);
+        }
+    } else if (full_features) {
+        a7r3_log_str("SDK_LCD60P_SKIPPED_OPT_IN\n");
+    }
+    if (want_dcal) {
+        rc = a7r3_display_cal_install();
+        live |= A7R3A_LIFE_DCAL;
+        if (rc != 0 || !a7r3_display_cal_is_ready()) {
+            a7r3_log_hex("SDK_DCAL_INSTALL_ERR=", (unsigned long)(-rc));
+            /* Optional direct-VPH feature: if /dev/mem is unavailable or the
+             * display is in an unrecognised mode, disable only calibration.
+             * Do not tear down the rest of the already-installed addon. */
+            a7r3_display_cal_remove();
+            live &= ~A7R3A_LIFE_DCAL;
+            a7r3_log_str("SDK_DCAL_DISABLED\n");
+            a7r3_dsb();
+        } else {
+            a7r3_log_hex("SDK_DCAL_INSTALLED=", 1UL);
+        }
+    } else if (full_features) {
+        a7r3_log_str("SDK_DCAL_SKIPPED_OPT_IN\n");
+    }
+    if (full_features) {
+        rc = a7r3_perf_fix_install();
+        live |= A7R3A_LIFE_PERF;
+        if (rc != 0 || !a7r3_perf_fix_is_ready()) {
+            a7r3_log_str("SDK_PERF_NOT_READY\n");
+            abort_init(&live, "perf_fix");
+            return (void *)0;
+        }
         a7r3_perf_fix_set_enabled(1);
         a7r3_log_hex("SDK_PERF_DEFAULT=", 1UL);
         a7r3_log_hex("SDK_PERF_EN=", (unsigned long)a7r3_perf_fix_get_enabled());
-    } else {
-        a7r3_log_str("SDK_PERF_NOT_READY\n");
-    }
-
-    /* ---- newer modules, opt-in -------------------------------------- */
-    new_features = a7r3_file_exists(GATE_NEW);
-    /* gesture / lut are on by default: they are proven-safe and the 7th-tab
-     * items look "disabled" when the module is not installed. Opt out with
-     * addon_nogesture / addon_nolut; frame mask stays opt-in (offsets pending). */
-    want_gesture = !a7r3_file_exists("/tmp_bt/addon_nogesture");
-    /* LUT stays opt-in: its SD scan still calls into the camera FS stack and
-     * has crashed on this firmware. Use -Gates lut only when debugging it. */
-    /* LUT is on by default now: the drive acquisition follows the shutter-sound
-     * pattern (proven on this body) and listing needs no kernel module. Opt out
-     * with addon_nolut. */
-    want_lut     = !a7r3_file_exists("/tmp_bt/addon_nolut");
-    want_grid    = a7r3_file_exists(GATE_GRID);
-    a7r3_log_hex("SDK_WANT_GESTURE=", (unsigned long)want_gesture);
-    a7r3_log_hex("SDK_WANT_LUT=", (unsigned long)want_lut);
-    a7r3_log_hex("SDK_WANT_GRID=", (unsigned long)want_grid);
-    /* Enable touch (and gesture) BEFORE the optional modules: if one of them
-     * stalls, the UI must still come up with touch working. */
-    if ((mask == 0u || (mask & 32u)) && a7r3_menu_touch_get_enabled() == 0) {
-        a7r3_menu_touch_set_enabled(1);
-        a7r3_log_hex("SDK_MTOUCH_DEFAULT=", (unsigned long)a7r3_menu_touch_get_enabled());
-        a7r3_log_hex("SDK_GESTURE_DEFAULT=", (unsigned long)a7r3_gesture_get_enabled());
     }
     if (want_gesture) {
         a7r3_log_str("SDK_NEW_GESTURE_BEFORE\n");
         a7r3_gesture_install();
-        /* install() leaves the module disabled by design; the switch lives in
-         * the 7th tab. Enable it here so a bare gate run is testable. */
+        live |= A7R3A_LIFE_GESTURE;
+        /* install() leaves the module disabled by design; enable it for the
+         * default configuration. */
         a7r3_gesture_set_enabled(1);
         a7r3_log_hex("SDK_GESTURE_EN=", (unsigned long)a7r3_gesture_get_enabled());
         a7r3_log_str("SDK_NEW_GESTURE_AFTER\n");
     }
     if (want_lut) {
         a7r3_log_str("SDK_NEW_LUT_BEFORE\n");
-        a7r3_lut_install();
+        rc = a7r3_lut_install();
+        live |= A7R3A_LIFE_LUT;
         a7r3_log_str("SDK_NEW_LUT_AFTER\n");
-        /* V1.50: the sidebar needs the frame buffer + input hooks, so it only
-         * comes up when i1 and i2 are in the mask and addon_nolview is absent. */
-        want_lview = want_lut &&
-                     (mask == 0u || ((mask & 1u) && (mask & 2u))) &&
-                     !a7r3_file_exists(GATE_NOLVIEW);
-        a7r3_log_hex("SDK_WANT_LVIEW=", (unsigned long)want_lview);
+        if (rc != 0) {
+            a7r3_log_hex("SDK_LUT_INSTALL_ERR=", (unsigned long)(-rc));
+            abort_init(&live, "lut");
+            return (void *)0;
+        }
+        /* Idempotent gate check: ARMs only when the gate exists and the
+         * loaded kernel reports ABI >= 3, then publishes the current Detail
+         * group once.  Gate off leaves FL4 disarmed and writes no PP/CS. */
+        a7r3_lut_detail_sync();
         if (want_lview) {
             a7r3_log_str("SDK_LUTVIEW_BEFORE\n");
-            a7r3_lut_view_install();
+            rc = a7r3_lut_view_install();
+            live |= A7R3A_LIFE_LUT_VIEW;
             a7r3_log_str("SDK_LUTVIEW_AFTER\n");
+            if (rc != 0) {
+                a7r3_log_hex("SDK_LUTVIEW_INSTALL_ERR=", (unsigned long)(-rc));
+                abort_init(&live, "lut_view");
+                return (void *)0;
+            }
         }
     }
-    /* 14-bit BULB RAW: the user-space half only caches state; the kernel module
-     * verifies the running image before touching the 96-byte block. */
-    a7r3_bulb14_install();
-    /* STAPLE 追踪 AF：内核侧才真正改内存，这里只登记状态（默认关）。 */
-    a7r3_staple_track_install();
-    /* V1.77: 5GHz Wi-Fi。只挂 GOT 槽与三处 .text imm8，未开启时全程透传；
-     * 库或字节位点不符时 install() 内部置 ready=0，菜单行自动置灰。 */
-    a7r3_wifi5g_install();
-    /* frame mask still has 8 unverified offsets; it fails closed on its own
-     * (SDK_MASK_MISMATCH) but we keep it behind its own gate anyway. */
-    /* Touch and gesture share one tap stream: enabling touch also enables
-     * gesture. Do it once, after every install, so a fresh injection is usable
-     * without touching the 7th-tab switches first. */
-    if ((mask == 0u || (mask & 32u)) && a7r3_menu_touch_get_enabled() == 0) {
-        a7r3_menu_touch_set_enabled(1);
-        a7r3_log_hex("SDK_MTOUCH_DEFAULT=", (unsigned long)a7r3_menu_touch_get_enabled());
-        a7r3_log_hex("SDK_GESTURE_DEFAULT=", (unsigned long)a7r3_gesture_get_enabled());
+    if (full_features) {
+        rc = a7r3_bulb14_install();
+        live |= A7R3A_LIFE_BULB14;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_BULB14_INSTALL_ERR=", (unsigned long)(-rc));
+            abort_init(&live, "bulb14");
+            return (void *)0;
+        }
+        rc = a7r3_staple_track_install();
+        live |= A7R3A_LIFE_STAPLE;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_STAPLE_INSTALL_ERR=", (unsigned long)(-rc));
+            abort_init(&live, "staple_track");
+            return (void *)0;
+        }
+        rc = a7r3_wifi5g_install();
+        live |= A7R3A_LIFE_WIFI5G;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_WIFI5G_INSTALL_ERR=", (unsigned long)(-rc));
+            abort_init(&live, "wifi5g");
+            return (void *)0;
+        }
     }
-
     if (want_grid) {
         a7r3_log_str("SDK_NEW_GRID_BEFORE\n");
-        a7r3_frame_mask_install();
+        rc = a7r3_frame_mask_install();
+        live |= A7R3A_LIFE_MASK;
         a7r3_log_str("SDK_NEW_GRID_AFTER\n");
+        if (rc != 0) {
+            a7r3_log_hex("SDK_MASK_INSTALL_ERR=", (unsigned long)(-rc));
+            abort_init(&live, "frame_mask");
+            return (void *)0;
+        }
         a7r3_log_hex("SDK_GRID_ENABLED=", 1UL);
     }
+    if (want_config) {
+        rc = a7r3_config_install();
+        live |= A7R3A_LIFE_CONFIG;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_CFG_INSTALL_ERR=", (unsigned long)(-rc));
+            a7r3_config_remove();
+            live &= ~A7R3A_LIFE_CONFIG;
+            a7r3_log_str("SDK_CFG_DISABLED\n");
+        } else {
+            a7r3_log_hex("SDK_CFG_INSTALLED=", 1UL);
+        }
+    } else if (full_features) {
+        a7r3_log_str("SDK_CFG_SKIPPED_OPT_IN\n");
+    }
+
+    /* Terminal success marker for the host-side admission gate.  It is only
+     * reached after every module for this install mask has been attempted,
+     * default touch has been enabled, and no abort path was taken. */
+    a7r3_log_str("SDK_INSTALL_COMPLETE\n");
 
     for (;;) {
         unsigned now;
@@ -570,40 +849,42 @@ static void *port_worker(void *arg)
         if ((unsigned)(now - last_gate_ms) >= 200u) {
             last_gate_ms = now;
             if (a7r3_file_exists(GATE_QUIT)) {
-                a7r3_input_set_ev_dial_shield(0);
-                a7r3_dual_hud_set_enabled(0);
-                a7r3_pb_focus_set_enabled(0);
-                a7r3_shutter_sfx_set_enabled(0);
-                a7r3_menu_touch_set_enabled(0);
-                a7r3_perf_fix_remove();
-                if (new_features) {
-                    a7r3_gesture_set_enabled(0);
-                    a7r3_lut_select(0);
-                    if (want_lview)
-                        a7r3_lut_view_remove();
-                    a7r3_bulb14_remove();
-                    a7r3_staple_track_remove();
-                    a7r3_wifi5g_remove();
-                    a7r3_native_tab7_remove();
-                    a7r3_lut_remove();
-                    a7r3_gesture_remove();
+                /* Unconditional teardown of everything this worker installed.
+                 * Never gate cleanup on addon_new: optional features are part
+                 * of the normal configuration. */
+                retire_modules(&live);
+                a7r3_log_hex("SDK_QUIT_LIVE=", (unsigned long)live);
+                if (live != 0u && quit_lut_tries < 25u) {
+                    /* LUT Detail DISARM is still failing (-16/-5): keep the
+                     * worker alive for a bounded 5 s so the normal 200 ms LUT
+                     * sync can retry with backoff.  On success the next pass
+                     * clears the last lifecycle bit and quits normally. */
+                    quit_lut_tries++;
+                    a7r3_log_hex("SDK_QUIT_RETRY=", (unsigned long)quit_lut_tries);
                 } else {
-                    a7r3_native_tab7_remove();
+                    if (live != 0u)
+                        a7r3_log_hex("SDK_QUIT_UNRESTORED=", (unsigned long)live);
+                    /* The host waits for this acknowledgement before deleting
+                     * the live marker or claiming that re-injection is safe. */
+                    a7r3_unlink("/tmp_bt/addon_live");
+                    a7r3_unlink(GATE_QUIT);
+                    {
+                        int fd = a7r3_open("/tmp_bt/addon_quit_done",
+                                           A7R3_O_WRONLY | A7R3_O_CREAT, 0644);
+                        if (fd >= 0)
+                            a7r3_close(fd);
+                    }
+                    a7r3_log_str("SDK_A7R3A_PORT_QUIT\n");
+                    return (void *)0;
                 }
-                a7r3_menu_touch_remove();
-                a7r3_shutter_sfx_uninstall();
-                a7r3_pb_focus_remove();
-                a7r3_pb_wave_remove();
-                a7r3_dual_hud_remove();
-                a7r3_input_remove();
-                a7r3_fb_remove_ioctl_hook();
-                a7r3_fb_close();
-                a7r3_log_str("SDK_A7R3A_PORT_QUIT\n");
-                return (void *)0;
             }
+            /* Live gate switch: removing /tmp_bt/addon_lutdetail sends DISARM
+             * (restores PP/CS); adding it arms and publishes once. */
+            if (live & A7R3A_LIFE_LUT)
+                a7r3_lut_detail_sync();
         }
 
-        if ((unsigned)(now - last_sfx_ms) >= 500u) {
+        if ((unsigned)(now - last_sfx_ms) >= 100u) {
             last_sfx_ms = now;
             a7r3_shutter_sfx_refresh_state();
         }
@@ -614,6 +895,12 @@ static void *port_worker(void *arg)
             a7r3_lut_view_tick();
         if (want_grid)
             a7r3_frame_mask_tick();
+        if (live & A7R3A_LIFE_DCAL)
+            a7r3_display_cal_tick();
+        if (live & A7R3A_LIFE_CONFIG)
+            a7r3_config_tick();
+        if (live & A7R3A_LIFE_EVDIAL)
+            a7r3_ev_dial_tick();
         a7r3_menu_touch_tick();
         /* pb_focus tick is optional: /tmp_bt/addon_notick keeps the hooks but
          * stops the 20 ms poll, to tell a bad hook apart from a bad poll. */
@@ -635,6 +922,34 @@ static void *port_worker(void *arg)
     }
 }
 
+#ifndef A7R3A_FULL_BUILD
+/*
+ * -Core / -Release do not link a7r3_lut.c (a7r3a_stubs.c covers the old LUT
+ * API).  Keep those builds linkable now that entry + native_tab7 reference
+ * the ABI3 Detail helpers; in the full build the real module symbols win.
+ */
+#define A7R3A_LUTDET_WEAK __attribute__((weak))
+A7R3A_LUTDET_WEAK int  a7r3_lut_detail_get_level(void) { return 0; }
+A7R3A_LUTDET_WEAK void a7r3_lut_detail_set_level(int idx) { (void)idx; }
+A7R3A_LUTDET_WEAK int  a7r3_lut_detail_get_mode(void) { return 0; }
+A7R3A_LUTDET_WEAK void a7r3_lut_detail_set_mode(int idx) { (void)idx; }
+A7R3A_LUTDET_WEAK int  a7r3_lut_detail_get_vh(void) { return 2; }
+A7R3A_LUTDET_WEAK void a7r3_lut_detail_set_vh(int idx) { (void)idx; }
+A7R3A_LUTDET_WEAK int  a7r3_lut_detail_get_bw(void) { return 2; }
+A7R3A_LUTDET_WEAK void a7r3_lut_detail_set_bw(int idx) { (void)idx; }
+A7R3A_LUTDET_WEAK int  a7r3_lut_detail_get_limit(void) { return 0; }
+A7R3A_LUTDET_WEAK void a7r3_lut_detail_set_limit(int idx) { (void)idx; }
+A7R3A_LUTDET_WEAK int  a7r3_lut_detail_get_crisp(void) { return 0; }
+A7R3A_LUTDET_WEAK void a7r3_lut_detail_set_crisp(int idx) { (void)idx; }
+A7R3A_LUTDET_WEAK int  a7r3_lut_detail_get_hi(void) { return 0; }
+A7R3A_LUTDET_WEAK void a7r3_lut_detail_set_hi(int idx) { (void)idx; }
+A7R3A_LUTDET_WEAK void a7r3_lut_detail_reset(void) {}
+A7R3A_LUTDET_WEAK int  a7r3_lut_detail_available(void) { return 0; }
+A7R3A_LUTDET_WEAK void a7r3_lut_detail_sync(void) {}
+A7R3A_LUTDET_WEAK int  a7r3_lut_detail_disarm(void) { return 0; }
+A7R3A_LUTDET_WEAK int  a7r3_lut_try_remove(void) { return 0; }
+#endif /* !A7R3A_FULL_BUILD */
+
 __attribute__((constructor)) static void a7r3a_port_ctor(void)
 {
     unsigned long tid = 0;
@@ -648,27 +963,3 @@ __attribute__((constructor)) static void a7r3a_port_ctor(void)
     if (pcreate)
         pcreate(&tid, NULL, port_worker, NULL);
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

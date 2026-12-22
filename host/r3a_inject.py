@@ -27,14 +27,21 @@ import sys
 import time
 from pathlib import Path
 
-# 发布版路径（与开发工作区不同）：
+# 发布版路径：
 #   WS       仓库根
-#   TOOLS    tools/  （内含 deploy_ram.py、ram_loader/、vendor/pmca/）
+#   HOST     host/  （内含 deploy_ram.py、ram_loader/、vendor/pmca/、.toolchain 依赖）
 #   SYSROOT  需要用户从自己的相机 dump 里提取 glibc 放到这里
 WS = Path(__file__).resolve().parents[1]
-TOOLS = WS / "tools"
-VENDOR = TOOLS / "vendor"
+HOST = Path(__file__).resolve().parent
+VENDOR = HOST / "vendor"
 SYSROOT = WS / "sysroot"
+
+# Make the direct CLI form (``python host\r3a_inject.py ...``) equivalent to
+# test.ps1's PYTHONPATH.  Needed for pyusb and the bundled pycryptodome, which
+# live in .toolchain; host/vendor covers the vendored PMCA package.
+for _p in (WS / ".toolchain", HOST, VENDOR):
+    if _p.is_dir() and str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 TARGET_NAMES = ("dlopen", "dlerror")
 
@@ -130,7 +137,7 @@ def _senser_wait_callback():
     return _cb
 
 
-def _open_terminal(D, driver, force, on_wait):
+def _open_terminal(D, driver, force, on_wait, require_model=True, model_verified=False):
     """ensure_service_terminal + bind the Service Mode node if it is not open yet.
 
     Binding MSC to libusb-win32 makes the camera re-enumerate as Service Mode
@@ -142,7 +149,13 @@ def _open_terminal(D, driver, force, on_wait):
     last = None
     for attempt in range(6):
         try:
-            return D.ensure_service_terminal(driver, force=force, on_wait_senser=on_wait)
+            return D.ensure_service_terminal(
+                driver,
+                force=force,
+                on_wait_senser=on_wait,
+                require_model=require_model,
+                model_verified=model_verified,
+            )
         except Exception as exc:
             last = exc
             msg = str(exc)
@@ -168,11 +181,20 @@ def main() -> int:
     ap.add_argument("--quit", action="store_true",
                     help="让模块干净卸载钩子（关机前/重注前必做）")
     ap.add_argument("--force", action="store_true", help="跳过 PID/型号检查（自己确认过再用）")
+    ap.add_argument(
+        "--model-verified",
+        action="store_true",
+        help="仅由同一次 test.ps1 会话在前一步 --kmod 已通过 CameraInfo 校验后传入",
+    )
     ap.add_argument("--cmd", type=str, default=None,
                     help="在相机上执行一条 shell 命令并打印输出")
     ap.add_argument("--kmod", type=Path, default=None,
                     help="改为加载内核模块：上传到 /tmp_bt 并 insmod（不注入 .so）")
+    ap.add_argument("--probe-kmod", type=Path, default=None,
+                    help="只读探针专用：上传 FL4 DRYRUN 探针，只接受 probe 5/5 结果，不写任何钩子")
     a = ap.parse_args()
+    if a.kmod is not None and a.probe_kmod is not None:
+        ap.error("--kmod（真实模块）与 --probe-kmod（只读探针）不能同时使用")
 
     off = resolve()
     wait_cb = _senser_wait_callback()
@@ -193,37 +215,88 @@ def main() -> int:
 
     # ---- 干净卸载：写 addon_quit，让模块自己 remove 所有钩子 ----
     if a.quit:
-        sys.path.insert(0, str(TOOLS))
-        sys.path.insert(0, str(VENDOR))
         import deploy_ram as D  # noqa: E402
-        import time
 
         with D.open_usb_drivers() as driver:
-            dev = _open_terminal(D, driver, False, wait_cb)
+            dev = _open_terminal(D, driver, False, wait_cb, require_model=False)
             sh = lambda cmd, timeout=15: D.shell_command(dev, cmd, timeout=timeout)
             print("[*] 写入卸载标记 /tmp_bt/addon_quit ...")
-            print(sh(": > /tmp_bt/addon_quit; echo QUIT_RC_$?"))
-            time.sleep(1.5)
-            print("[*] 等待模块卸载钩子...")
-            time.sleep(1.0)
+            # Clear a stale acknowledgement before asking the module to quit.
+            wrote = sh("rm -f /tmp_bt/addon_quit_done; : > /tmp_bt/addon_quit; echo QUIT_RC_$?")
+            print(wrote)
+            if D.parse_trailing_rc(wrote, "QUIT_RC_") != 0:
+                print("[X] 无法写入 /tmp_bt/addon_quit（未看到 QUIT_RC_0）；未确认撤销，保留 addon_live。")
+                return 3
+            print("[*] 等待模块逐项撤销并写出完成标记...")
+            acknowledged = False
+            deadline = time.monotonic() + 6.0
+            while time.monotonic() < deadline:
+                time.sleep(0.2)
+                try:
+                    state = sh(
+                        "if [ -f /tmp_bt/addon_quit_done ]; then echo DONE; fi; "
+                        "if [ -f /tmp_bt/addon_live ]; then echo LIVE; fi",
+                        timeout=1.5,
+                    )
+                except Exception as exc:
+                    print(f"[!] 查询卸载状态失败: {exc}")
+                    continue
+                # Acknowledged means BOTH: the worker wrote addon_quit_done
+                # (after retiring every hook) AND it removed addon_live.
+                if "DONE" in state and "LIVE" not in state:
+                    acknowledged = True
+                    break
+            if not acknowledged:
+                # Do not delete addon_live here.  It is the only reliable
+                # record that old hooks may still be live; removing it would
+                # let the next injection stack another copy on top.
+                print("[X] 模块没有确认完成撤销（6 秒内未同时看到 addon_quit_done 且 addon_live 已清除）。")
+                print("    保留 addon_live；请勿在同一开机周期重新注入。拔电池 10 秒冷启动后再试。")
+                return 3
             print("\n[*] 卸载后的日志尾部:")
-            print(sh("/bin/busybox tail -n 8 /tmp_bt/addon.log 2>/dev/null || echo '(无日志)'"))
-            # 标记文件必须一起清掉。addon_live 是模块自己写的，只有真正断电才消失；
-            # 留着它，下一次注入会被 test.ps1 的 "still has a live module" 拦住，
-            # 用户只能拔电池 —— 而实际上钩子已经全部 remove 干净了。
-            print("\n[*] 清理注入标记（addon_live / addon_quit / addon_off）...")
-            print(sh("rm -f /tmp_bt/addon_live /tmp_bt/addon_quit /tmp_bt/addon_off; echo CLEAN_RC_$?"))
-            print("\n[+] 现在可以安全关机 / 重新注入了（不必拔电池）。")
+            try:
+                print(sh("/bin/busybox tail -n 8 /tmp_bt/addon.log 2>/dev/null || echo '(无日志)'"))
+            except Exception as exc:
+                print(f"[!] 读取 addon.log 失败: {exc}")
+            # Only after the module has confirmed teardown may the host clear
+            # every /tmp_bt/addon_* control marker (but not addon.log).  This
+            # also clears stale addon_iN / opt-out gates from older builds.
+            print("\n[*] 已确认撤销；清理本次开机的控制标记（保留 addon.log）...")
+            # NOTE: plain `rm -f /tmp_bt/addon_*` would also delete addon.log.
+            cleanup_cmd = (
+                'for f in /tmp_bt/addon_*; do '
+                'case "$f" in /tmp_bt/addon.log) ;; *) rm -f "$f";; esac; '
+                'done; echo CLEAN_DONE'
+            )
+            try:
+                print(sh(cleanup_cmd))
+                leftovers_raw = sh("/bin/busybox ls -1 /tmp_bt/addon_* 2>/dev/null || true", timeout=5)
+            except Exception as exc:
+                print(f"[X] 清理控制标记失败: {exc}（模块已确认撤销，但请先冷启动再重试）")
+                return 4
+            leftovers = [
+                line.strip() for line in leftovers_raw.splitlines()
+                if line.strip() and line.strip() != "/tmp_bt/addon.log"
+            ]
+            if leftovers:
+                print("[X] 控制标记未清理干净，仍残留: " + ", ".join(leftovers[:12]))
+                print("    模块已确认撤销，但请先拔电池冷启动，不要直接重新注入。")
+                return 4
+            try:
+                log_state = sh("if [ -f /tmp_bt/addon.log ]; then echo LOG_OK; fi", timeout=5)
+                if "LOG_OK" not in log_state:
+                    print("[!] 注意: 清理后未看到 /tmp_bt/addon.log（清理命令本身不删除它）。")
+            except Exception as exc:
+                print(f"[!] 检查 addon.log 失败: {exc}")
+            print("\n[+] 模块已逐项撤销并确认；现在可重新注入（内核 FL4 钩子仍待冷启动清空）。")
         return 0
 
     # ---- 只读：看模块自己的日志 ----
     if a.status:
-        sys.path.insert(0, str(TOOLS))
-        sys.path.insert(0, str(VENDOR))
         import deploy_ram as D  # noqa: E402
 
         with D.open_usb_drivers() as driver:
-            dev = _open_terminal(D, driver, False, wait_cb)
+            dev = _open_terminal(D, driver, False, wait_cb, require_model=False)
             sh = lambda cmd, timeout=15: D.shell_command(dev, cmd, timeout=timeout)
             print("[*] /proc/mounts 里的 tmp_bt:")
             print(sh("/bin/busybox grep ' /tmp_bt ' /proc/mounts || echo '(未挂载)'"))
@@ -235,8 +308,6 @@ def main() -> int:
         return 0
 
     # ---- 真正注入 ----
-    sys.path.insert(0, str(TOOLS))
-    sys.path.insert(0, str(VENDOR))
     import deploy_ram as D  # noqa: E402
 
     D.LIBC_SVC_OFF = off["svc"]
@@ -260,6 +331,55 @@ def main() -> int:
 
     D.get_verified_im_pid = _patched_pid
 
+    if a.probe_kmod is not None:
+        ko = Path(a.probe_kmod)
+        if not ko.is_file():
+            raise SystemExit(f"找不到 --probe-kmod {ko}")
+        data = ko.read_bytes()
+        D.require_hardened_probe_module(data)
+        remote = "/tmp_bt/" + ko.name
+        try:
+            D.validate_tmpbt_path(remote)
+            D.validate_kmod_module_name(ko.stem)
+        except ValueError as exc:
+            raise SystemExit(f"[X] {exc}")
+        with D.open_usb_drivers() as driver:
+            dev = _open_terminal(D, driver, a.force, wait_cb)
+            backend = D.SenserPlatformBackend(D.SonySenserCamera(dev))
+            sh = lambda cmd, timeout=240: D.shell_command(dev, cmd, timeout=timeout)
+            print(sh("cat /proc/version").strip()[:120])
+            print(f"[*] 上传只读探针 {ko.name} ({len(data)} B) -> {remote}")
+            m = sh("/bin/busybox grep ' /tmp_bt ' /proc/mounts").strip()
+            if "tmpfs" not in m:
+                sh("if [ ! -d /tmp_bt ]; then mkdir -p /tmp_bt; fi")
+                sh("mount -t tmpfs -o size=16M none /tmp_bt")
+            sh(f"rm -f {remote} 2>&1; echo RM_$?")
+            D.upload_tmpbt(backend, sh, remote, data)
+            print("[*] insmod read-only probe（它应按设计返回非零并自行卸载）")
+            insmod_out = sh(f"insmod {remote} 2>&1; echo RC_$?").strip()
+            print(insmod_out)
+            dmesg_out = sh(
+                "/bin/busybox dmesg | /bin/busybox tail -30 2>/dev/null || dmesg | tail -30"
+            ).strip()
+            print("[*] probe dmesg:")
+            print(dmesg_out)
+            # Probe admission is separate from the real FL4 gate.  A probe
+            # must identify itself as the new read-only build and report ALL
+            # FIVE sites matching.  It is expected to return -22 so the kernel
+            # unloads it again; never treat that as a loadable patching module.
+            ok = (
+                "A7R3A_FL4_PROBE_READ_ONLY_HARDENED" in dmesg_out
+                and "probe done 5/5 matched, nothing written (dry run)" in dmesg_out
+            )
+            if not ok:
+                print("[X] 探针没有报告加固只读构建的 5/5 匹配；禁止进入真实注入。")
+                return 6
+            if D.parse_trailing_rc(insmod_out, "RC_") == 0:
+                print("[X] 探针 insmod 意外返回 0；只读探针应按设计自行卸载，拒绝继续。")
+                return 6
+            print("FL4_PROBE_5_OF_5_READ_ONLY")
+            return 0
+
     if a.cmd is not None:
         with D.open_usb_drivers() as driver:
             dev = _open_terminal(D, driver, a.force, wait_cb)
@@ -271,7 +391,15 @@ def main() -> int:
         if not ko.is_file():
             raise SystemExit(f"找不到 --kmod {ko}")
         data = ko.read_bytes()
+        D.require_hardened_kernel_module(data)
         remote = "/tmp_bt/" + ko.name
+        # Validate BEFORE any of these values is interpolated into a camera
+        # shell command (upload_tmpbt would validate later, after `rm -f`).
+        try:
+            D.validate_tmpbt_path(remote)
+            module_name = D.validate_kmod_module_name(ko.stem)
+        except ValueError as exc:
+            raise SystemExit(f"[X] {exc}")
         with D.open_usb_drivers() as driver:
             dev = _open_terminal(D, driver, a.force, wait_cb)
             backend = D.SenserPlatformBackend(D.SonySenserCamera(dev))
@@ -288,14 +416,35 @@ def main() -> int:
                 sh("mount -t tmpfs -o size=16M none /tmp_bt")
             sh(f"rm -f {remote} 2>&1; echo RM_$?")
             D.upload_tmpbt(backend, sh, remote, data)
-            sh(f"rmmod {ko.stem} 2>/dev/null; echo UNLOAD_$?")
+            sh(f"rmmod {module_name} 2>/dev/null; echo UNLOAD_$?")
             print("[*] insmod")
-            print(sh(f"insmod {remote} 2>&1; echo RC_$?").strip())
+            insmod_out = sh(f"insmod {remote} 2>&1; echo RC_$?").strip()
+            print(insmod_out)
             print("[*] lsmod")
             print(sh("/bin/busybox lsmod 2>/dev/null || lsmod").strip())
             print("[*] dmesg")
-            print(sh("/bin/busybox dmesg | /bin/busybox tail -12 2>/dev/null || dmesg").strip())
-        return 0
+            dmesg_out = sh(
+                "/bin/busybox dmesg | /bin/busybox tail -12 2>/dev/null || dmesg"
+            ).strip()
+            print(dmesg_out)
+            # Only a trailing RC_0 is success; a substring anywhere in the
+            # error text (e.g. an echoed path) must not turn into a pass.
+            rc = D.parse_trailing_rc(insmod_out, "RC_")
+            if rc != 0:
+                print(f"[X] insmod 未确认成功 (status={rc!r})；不要继续注入 .so。")
+                return 5
+            # The hardened module can deliberately keep itself loaded when a
+            # rollback cannot be verified.  Insmod then returns 0 without the
+            # normal 5/5 success line; never report success in that case.
+            if "installed 5/5 hooks" not in dmesg_out:
+                print("[X] insmod 返回 0，但 dmesg 没有五个钩子的完整安装确认；"
+                      "可能进入了保留已加载模块的安全出口。拒绝继续注入 .so。")
+                return 6
+            # Machine-readable admission token.  The failure message above is
+            # deliberately free of this token and of the kernel success text,
+            # so a caller can never mistake an error explanation for success.
+            print("FL4_READY_5_OF_5")
+            return 0
 
     if not a.so.is_file():
         raise SystemExit(f"找不到 --so {a.so}")
@@ -303,7 +452,14 @@ def main() -> int:
     print(f"[*] 待注入: {a.so}  ({a.so.stat().st_size:,} B)")
 
     with D.open_usb_drivers() as driver:
-        dev = _open_terminal(D, driver, a.force, wait_cb)
+        dev = _open_terminal(
+            D,
+            driver,
+            a.force,
+            wait_cb,
+            require_model=True,
+            model_verified=a.model_verified,
+        )
         backend = D.SenserPlatformBackend(D.SonySenserCamera(dev))
         sh = lambda cmd, timeout=15: D.shell_command(dev, cmd, timeout=timeout)
         return D.cmd_deploy(backend, sh, a.so, False, force=a.force)
@@ -311,8 +467,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-
-
-
-

@@ -20,11 +20,53 @@ WEAK void a7r3_gesture_tick(void) {}
 /* ---- frame mask ------------------------------------------------------ */
 WEAK int  a7r3_frame_mask_install(void) { return -1; }
 WEAK void a7r3_frame_mask_remove(void) {}
+WEAK int  a7r3_frame_mask_is_ready(void) { return 0; }
 WEAK void a7r3_frame_mask_set_ratio(int ratio) { (void)ratio; }
 WEAK int  a7r3_frame_mask_get_ratio(void) { return 0; }
 WEAK void a7r3_frame_mask_set_style(int style) { (void)style; }
 WEAK int  a7r3_frame_mask_get_style(void) { return 0; }
 WEAK void a7r3_frame_mask_tick(void) {}
+
+/* ---- display calibration (opt-in; full build supplies the real module) -- */
+WEAK int  a7r3_display_cal_install(void) { return -1; }
+WEAK void a7r3_display_cal_remove(void) {}
+WEAK int  a7r3_display_cal_is_ready(void) { return 0; }
+WEAK int  a7r3_display_cal_get_enabled(void) { return 0; }
+WEAK void a7r3_display_cal_set_enabled(int enable) { (void)enable; }
+WEAK int  a7r3_display_cal_get_preset(void) { return 0; }
+WEAK void a7r3_display_cal_set_preset(int preset) { (void)preset; }
+WEAK int  a7r3_display_cal_get_param(int param) { (void)param; return 0; }
+WEAK void a7r3_display_cal_set_param(int param, int val) { (void)param; (void)val; }
+WEAK void a7r3_display_cal_reset(void) {}
+WEAK void a7r3_display_cal_tick(void) {}
+WEAK int  a7r3_display_cal_is_view_open(void) { return 0; }
+WEAK int  a7r3_display_cal_get_shortcut(void) { return 0; }
+WEAK void a7r3_display_cal_set_shortcut(int mode) { (void)mode; }
+WEAK int  a7r3_display_cal_get_side(void) { return 0; }
+WEAK void a7r3_display_cal_set_side(int side) { (void)side; }
+WEAK int  a7r3_display_cal_get_s1_exit(void) { return 1; }
+WEAK void a7r3_display_cal_set_s1_exit(int enable) { (void)enable; }
+WEAK void a7r3_display_cal_request_open_from_menu(void) {}
+WEAK void a7r3_display_cal_view_force_close(int save_cfg) { (void)save_cfg; }
+
+/* ---- SD config persistence (full build only, opt-in) ------------------- */
+WEAK int  a7r3_config_install(void) { return -1; }
+WEAK void a7r3_config_remove(void) {}
+WEAK void a7r3_config_tick(void) {}
+
+/* ---- EV hold-key exposure dial (opt-in; full build real module) -------- */
+WEAK int  a7r3_ev_dial_install(void) { return -1; }
+WEAK void a7r3_ev_dial_remove(void) {}
+WEAK int  a7r3_ev_dial_is_ready(void) { return 0; }
+WEAK int  a7r3_ev_dial_get_hold_key(void) { return 0; }
+WEAK void a7r3_ev_dial_set_hold_key(int mode) { (void)mode; }
+WEAK void a7r3_ev_dial_reset(void) {}
+WEAK void a7r3_ev_dial_tick(void) {}
+
+/* ---- LCD60 phase-1 read-only diagnostic probe (full build, opt-in) ------ */
+WEAK int  a7r3_lcd60_probe_install(void) { return -1; }
+WEAK void a7r3_lcd60_probe_remove(void) {}
+WEAK int  a7r3_lcd60_probe_is_ready(void) { return 0; }
 
 /* ---- lut ------------------------------------------------------------- */
 WEAK int  a7r3_lut_install(void) { return -1; }

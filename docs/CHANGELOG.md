@@ -5,6 +5,21 @@
 
 ---
 
+## V1.81（2026-12-19，离线构建）
+
+- 并入 `A7R3A-customized` 的 A7R3A 专用修订：
+  - 屏幕校色完整后端（VPH `/dev/mem` CCM A + 3×33 1D LUT；6 预设、5 参数、LCD/EVF 重施）；
+    仅完整构建且 `/tmp_bt/addon_dcal` 存在时安装，默认灰显/不生效；
+  - dual HUD `WID_HISTOGRAM=0xd9d2f364` + 2380 B A7R3A payload 内嵌回退（runtime 文件仍优先）；
+  - LUT `acquire_drive` 所有路径解锁、按 mount mask 扫描、延迟启动扫描、首开包列表自动重扫；
+  - `pb_focus` vptr、`shutter_sfx` 6 个 PM 值、`frame_mask` 8 个值 + Thumb 位纠错。
+- 保留当前加固：双显槽满/恢复 W0/route mismatch fail-closed，不恢复 `GetDispType` GOT；
+  pb_focus/shutter_sfx/pb_wave 仍默认跳过，frame_mask 仍需 `addon_grid`。
+- 恢复 `addon_grid` 下的画幅遮罩二级菜单（比率/样式），未安装时灰显。
+- 新增 `tests/test_port_integration.py` 静态回归；Python 测试 114 项通过。完整/Core/Release
+  离线构建通过，强未定义 0。**新 `.so` 未经相机验证**；详见
+  [PORT-V1.81.md](PORT-V1.81.md)。
+
 ## V1.80（2026-12-13）
 
 **新增：相册显示增强（移植上游 v3.10 `a7r3_pb_wave`）**

@@ -13,9 +13,37 @@
 #define A7R3_KEY_C2    0x70e7u /* KEY_TACT_CUSTOM2 */
 #define A7R3_KEY_C3    0x70ecu /* KEY_TACT_CUSTOM3 */
 #define A7R3_KEY_C4    0x01f8u /* KEY_TACT_DELETE (C4 / trash button) */
+#define A7R3_KEY_AEL   0x7090u /* KEY_TACT_AEL */
+#define A7R3_KEY_REC   0x01f0u /* KEY_TACT_STARTSTOP (Movie REC) */
 #define A7R3_KEY_VG_C1 0x70ddu /* KEY_OTHER_VER_GRIP_CUSTOM1 */
 #define A7R3_KEY_VG_C2 0x70edu /* KEY_OTHER_VER_GRIP_CUSTOM2 */
 #define A7R3_KEY_VG_C3 0x70eeu /* KEY_OTHER_VER_GRIP_CUSTOM3 */
+#define A7R3_KEY_VG_AEL 0x709bu /* KEY_OTHER_VER_GRIP_AEL */
+#define A7R3_KEY_KURU_LEFT       0x10000000u
+#define A7R3_KEY_KURU_RIGHT      0x10000001u
+#define A7R3_KEY_WHEEL_LEFT      0x10000003u
+#define A7R3_KEY_WHEEL_RIGHT     0x10000004u
+#define A7R3_KEY_KURU2_LEFT      0x10000005u
+#define A7R3_KEY_KURU2_RIGHT     0x10000006u
+#define A7R3_KEY_RING_LEFT       0x10000007u
+#define A7R3_KEY_RING_RIGHT      0x10000008u
+#define A7R3_KEY_WHEEL2_LEFT     0x10000009u
+#define A7R3_KEY_WHEEL2_RIGHT    0x1000000au
+#define A7R3_KEY_VG_WHEEL_LEFT   0x1000000bu
+#define A7R3_KEY_VG_WHEEL_RIGHT  0x1000000cu
+#define A7R3_KEY_VG_WHEEL2_LEFT  0x1000000du
+#define A7R3_KEY_VG_WHEEL2_RIGHT 0x1000000eu
+#define A7R3_KEY_WHEEL3_LEFT     0x1000000fu
+#define A7R3_KEY_WHEEL3_RIGHT    0x10000010u
+#define A7R3_KEY_KURU            0x10000011u
+#define A7R3_KEY_KURU2           0x10000012u
+#define A7R3_KEY_RING            0x10000013u
+#define A7R3_KEY_VG_WHEEL        0x10000014u
+#define A7R3_KEY_VG_WHEEL2       0x10000015u
+#define A7R3_KEY_WHEEL           0x10000016u
+#define A7R3_KEY_WHEEL2          0x10000017u
+#define A7R3_KEY_WHEEL3          0x10000018u
+#define A7R3_KEY_RING2           0x1000001bu
 #define A7R3_KEY_S1        0x01f1u     /* KEY_TACT_LOCK (half-press shutter) */
 #define A7R3_KEY_S2        0x00a7u     /* KEY_TACT_CAP (full-press shutter) */
 #define A7R3_KEY_REMOTE_S1 0x1a00000du /* KEY_REMOTE_S1 (InfraRemoteControlNet S1) */
@@ -80,6 +108,10 @@ typedef int (*a7r3_key_intercept_cb)(unsigned code, unsigned status);
 void a7r3_input_set_key_intercept_cb(a7r3_key_intercept_cb cb);
 void a7r3_input_set_shortcut_cb(a7r3_key_intercept_cb cb);
 void a7r3_input_set_panel_cb(a7r3_key_intercept_cb cb);
+/* Optional synchronous 3-word OSAL key/dial interceptor for EV hold-key control.
+ * Not called for keys this plugin injected itself. */
+typedef int (*a7r3_key_raw_cb)(unsigned code, unsigned w1, unsigned w2);
+void a7r3_input_set_ev_hold_cb(a7r3_key_raw_cb cb);
 
 /* Match physical key code against shared shortcut modes:
  *   0 = off, 1 = Fn, 2 = MENU, 3 = C1, 4 = C2, 5 = C3, 6 = C4. */

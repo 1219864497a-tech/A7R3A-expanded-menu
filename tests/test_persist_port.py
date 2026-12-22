@@ -1,0 +1,1609 @@
+"""Offline tests for persist/port (A7R3A device-port prototype).
+
+NO camera, NO USB, NO flash access, NO ARM execution.  The host harness in
+persist/port/a7r3a_port_hostsim.c fakes the kernel syscalls and the
+libInfraFsys table; the REAL persist/port/a7r3a_port.c, persist_policy.c,
+persist_format.c and sha256.c are compiled and executed on the host.
+
+The confirmed-FAT builds below pass -DA7R3P_CONFIRMED_FAT_FS_TYPE=0x03, the
+value measured read-only on the real A7R3A A drive (fs_type=0x03).  The host
+fake models the measured A-drive PF letter 'E' (paths/patterns use E:\, NOT
+A:\); a PF of 'A' or any other letter is rejected.  The ctx-restore gate
+remains default-off, so the default build must still refuse before any I/O.
+
+Run:  python -B -m unittest tests.test_persist_port -v
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import unittest
+import uuid
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PERSIST = ROOT / "persist"
+PORT = PERSIST / "port"
+BUILD = ROOT / "build" / "persist-loader"
+HOST = BUILD / "host"
+TEST_TMP = BUILD / "test-tmp-port"
+
+_TESTS_DIR = ROOT / "tests"
+if str(_TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TESTS_DIR))
+if str(PERSIST) not in sys.path:
+    sys.path.insert(0, str(PERSIST))
+
+import persist_sd_layout as layout  # noqa: E402
+import test_persist_loader as loader_tests  # noqa: E402
+
+SYNTHETIC_FAT = 0x03  # measured read-only on real A7R3A drive A (not synthetic)
+
+PORT_SOURCES = [
+    PORT / "a7r3a_port_hostsim.c",
+    PORT / "a7r3a_port.c",
+    PERSIST / "persist_policy.c",
+    PERSIST / "persist_format.c",
+    PERSIST / "sha256.c",
+]
+PORT_HEADERS = [
+    PORT / "a7r3a_port.h",
+    PERSIST / "persist_policy.h",
+    PERSIST / "persist_format.h",
+    PERSIST / "sha256.h",
+]
+
+
+# --------------------------------------------------------------------------
+# Build helpers (host harness: x2; ARM: compile-only, never executed)
+# --------------------------------------------------------------------------
+def _zig_env():
+    env = dict(os.environ)
+    env["ZIG_GLOBAL_CACHE_DIR"] = str(BUILD / "port-zig-global")
+    env["ZIG_LOCAL_CACHE_DIR"] = str(BUILD / "port-zig-local")
+    return env
+
+
+def _newer_than_sources(out: Path, sources) -> bool:
+    if not out.exists():
+        return True
+    t = out.stat().st_mtime
+    for s in sources:
+        if s.stat().st_mtime > t:
+            return True
+    return False
+
+
+_HOST_EXE = {}
+
+
+def host_exe(confirmed: bool) -> Path:
+    """Compile (or reuse) the host fake-kernel harness; never run ARM code.
+
+    confirmed=True  -> -DA7R3P_CONFIRMED_FAT_FS_TYPE=0x03 (measured A-drive
+                       value; matches the header default).
+    confirmed=False -> compile-time override to the sentinel 0xFFFFFFFFu, used
+                       only to test that the optional FAT gate still fails closed.
+    There is no ctx-restore compile gate anymore: set_ctx(ctx) is called once
+    and not restored, matching the verified A7R3A config.c/lut.c calling style.
+    """
+    key = bool(confirmed)
+    if key in _HOST_EXE:
+        return _HOST_EXE[key]
+    zig = loader_tests._find_zig()
+    if not zig:
+        raise unittest.SkipTest("no zig compiler found (set ZIG_EXE)")
+    HOST.mkdir(parents=True, exist_ok=True)
+    name = ("a7r3a_port_hostsim_confirmed.exe" if confirmed else
+            "a7r3a_port_hostsim_unconfirmed.exe")
+    if os.name != "nt":
+        name = name[:-4]
+    out = HOST / name
+    # Always (re)compile: Zig's cache makes this cheap and the harness flags
+    # differ between the confirmed and unconfirmed variants.
+    if True:
+        cmd = [zig, "cc", "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]
+        if os.name == "nt":
+            cmd += ["-target", "x86_64-windows-gnu"]
+        cmd += ["-DA7R3P_PORT_HOST_TEST",
+                "-DA7R3P_EARLY_GET_DRV_PROBE=1"]
+        if confirmed:
+            cmd += ["-DA7R3P_CONFIRMED_FAT_FS_TYPE=0x%X" % SYNTHETIC_FAT]
+        else:
+            cmd += ["-DA7R3P_CONFIRMED_FAT_FS_TYPE=0xFFFFFFFFu"]
+        cmd += ["-I", str(PERSIST), "-I", str(PORT)]
+        cmd += [str(s) for s in PORT_SOURCES]
+        cmd += ["-o", str(out)]
+        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                           env=_zig_env(), timeout=900)
+        if p.returncode != 0:
+            raise AssertionError("host harness compile failed:\n" +
+                                 p.stdout[-4000:] + p.stderr[-4000:])
+    _HOST_EXE[key] = out
+    return out
+
+
+def run_scenario(confirmed: bool, scenario: str, *args, timeout: int = 120) -> str:
+    exe = host_exe(confirmed)
+    p = subprocess.run([str(exe), scenario, *[str(a) for a in args]],
+                       capture_output=True, text=True, errors="replace",
+                       timeout=timeout)
+    if p.returncode != 0:
+        raise AssertionError("host scenario %s exited %s\nstdout:\n%s\nstderr:\n%s" %
+                             (scenario, p.returncode, p.stdout[-4000:], p.stderr[-2000:]))
+    return p.stdout
+
+
+# --------------------------------------------------------------------------
+# Tiny output parsers for the harness text protocol
+# --------------------------------------------------------------------------
+def _kv(parts):
+    d = {}
+    for t in parts:
+        if "=" in t:
+            k, v = t.split("=", 1)
+            d[k] = v
+    return d
+
+
+# Lines whose first key is NOT a tag name but a plain common field.  Tagged
+# lines come in two shapes:
+#   RESULT read_exact rc=0 len=160 ...          (tag is a bare word)
+#   RESULT write_ok rc=0 size=96 ...            (older style, tag=value)
+UNTAGGED_KEYS = {
+    "bad", "dlopen_base", "sleep_requested_ms", "selected", "module_loaded",
+    "fat_confirmed", "setup_failed", "fl4_setup_failed", "usage",
+    "pack_read_failed", "select_failed", "make_port_failed",
+}
+
+
+def _all_results(out: str):
+    """Yield (tag_or_None, dict) for every RESULT line."""
+    for line in out.splitlines():
+        if not line.startswith("RESULT "):
+            continue
+        parts = line.split()[1:]
+        if not parts:
+            continue
+        first = parts[0]
+        if "=" in first:
+            key = first.split("=", 1)[0]
+            if key in UNTAGGED_KEYS:
+                yield None, _kv(parts)
+            else:
+                yield key, _kv(parts)  # includes the tag's own value pair
+        else:
+            yield first, _kv(parts[1:])
+
+
+def results(out: str, tag: str | None = None):
+    return [d for t, d in _all_results(out) if t == tag]
+
+
+def result1(out: str, tag: str):
+    r = results(out, tag)
+    if len(r) != 1:
+        raise AssertionError("expected exactly one RESULT %s, got %r" % (tag, r))
+    return r[0]
+
+
+def untagged(out: str):
+    d = {}
+    for item in results(out, None):
+        d.update(item)
+    return d
+
+
+def counts(out: str):
+    d = {}
+    for line in out.splitlines():
+        if not line.startswith("COUNT "):
+            continue
+        for t in line.split()[1:]:
+            if "=" in t:
+                k, v = t.split("=", 1)
+                d[k] = int(v)
+    return d
+
+
+def logs(out: str):
+    """Every 'LOG ...' line from the section after '----LOG----'."""
+    i = out.find("----LOG----")
+    if i < 0:
+        return []
+    return [ln for ln in out[i:].splitlines()[1:] if ln.startswith("LOG ")]
+
+
+def log_index(log, needle, start=0):
+    for i in range(start, len(log)):
+        if needle in log[i]:
+            return i
+    raise AssertionError("log line containing %r not found after %d:\n%s" %
+                         (needle, start, "\n".join(log[:80])))
+
+
+def _new_tmp(prefix="port_"):
+    TEST_TMP.mkdir(parents=True, exist_ok=True)
+    # tempfile.mkdtemp()'s ACL is not writable under the workspace sandbox;
+    # a plain mkdir inherits the parent ACL (same trick as the existing tests).
+    d = TEST_TMP / (prefix + uuid.uuid4().hex[:10])
+    d.mkdir(parents=True, exist_ok=False)
+    return d
+
+
+def _pack(files: dict) -> bytes:
+    b = bytearray()
+    for name, data in files.items():
+        nb = name.encode("ascii")
+        b += struct.pack("<I", len(nb)) + nb
+        b += struct.pack("<I", len(data)) + data
+    return bytes(b)
+
+
+def _unpack(data: bytes) -> dict:
+    out = {}
+    off = 0
+    while off < len(data):
+        nl = struct.unpack_from("<I", data, off)[0]
+        off += 4
+        name = data[off:off + nl].decode("ascii")
+        off += nl
+        sz = struct.unpack_from("<I", data, off)[0]
+        off += 4
+        out[name] = data[off:off + sz]
+        off += sz
+    if off != len(data):
+        raise AssertionError("bad pack length")
+    return out
+
+
+# ==========================================================================
+class GateAndNameTests(unittest.TestCase):
+    """Default FAT=0x03 (measured); the optional FAT override still fails closed."""
+
+    def test_optional_fat_override_unconfirmed_denies_everything_before_any_syscall(self):
+        out = run_scenario(False, "gate")
+        self.assertIn("RESULT fat_confirmed=0", out)
+        gates = {int(r["fs"]): int(r["names_mask"], 16) for r in results(out, "gate")}
+        self.assertEqual(len(gates), 6)
+        self.assertTrue(all(v == 0 for v in gates.values()), gates)
+        file_ok = {int(r["idx"]): int(r["allowed"]) for r in results(out, "file_ok")}
+        self.assertEqual([file_ok[i] for i in range(8)], [1] * 8)
+        self.assertTrue(all(file_ok[i] == 0 for i in range(8, 13)))
+        init = result1(out, "init_rc")
+        self.assertEqual(int(init["rc"]), 0)
+        self.assertEqual((init["sys_open"], init["get_drv"], init["selected"]),
+                         ("0", "0", "0"))
+        rd = result1(out, "read_rc")
+        self.assertEqual(rd["rc"], "-1")
+        self.assertEqual((rd["sys_open"], rd["get_drv"]), ("0", "0"))
+        c = counts(out)
+        for k in ("sys_open", "sys_read", "sys_write", "sys_sleep",
+                  "sys_init_module", "sys_fsync", "sys_close",
+                  "get_drv", "get_mutex", "unlock", "set_ctx", "fopen_r",
+                  "fopen_w", "fread", "fwrite", "pf_fsync", "pf_fclose",
+                  "get_mounts", "dlopen"):
+            self.assertEqual(c[k], 0, k)
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"]), ("0", "0"))
+
+    def test_confirmed_constant_accepts_only_that_fs_value_and_mmc_names(self):
+        out = run_scenario(True, "gate")
+        self.assertIn("RESULT fat_confirmed=1", out)
+        gates = {int(r["fs"]): int(r["names_mask"], 16) for r in results(out, "gate")}
+        # names index bits: 0=/dev/mmcblk0, 1=/dev/mmcblk0p1, 3=/dev/mmcb
+        self.assertEqual(SYNTHETIC_FAT, 0x03)
+        self.assertEqual(gates[0x03], 0b1011)
+        for fs, mask in gates.items():
+            if fs != 0x03:
+                self.assertEqual(mask, 0, "fs=%d must be denied" % fs)
+        # explicit: TNTFS 0x10 is in the tested list and denied
+        self.assertEqual(gates[0x10], 0)
+        self.assertEqual(gates[0x2A], 0)
+        file_ok = {int(r["idx"]): int(r["allowed"]) for r in results(out, "file_ok")}
+        self.assertEqual([file_ok[i] for i in range(8)], [1] * 8)
+        self.assertTrue(all(file_ok[i] == 0 for i in range(8, 13)))
+
+    def test_source_default_fat_is_measured_003_and_pf_is_E(self):
+        h = (PORT / "a7r3a_port.h").read_text(encoding="utf-8")
+        self.assertRegex(h, r"#\s*define\s+A7R3P_CONFIRMED_FAT_FS_TYPE\s+0x03u")
+        self.assertNotIn("A7R3P_CTX_RESTORE_CONFIRMED", h)
+        self.assertNotIn("a7r3p_a7r3a_ctx_restore_confirmed", h)
+        self.assertRegex(h, r"#\s*define\s+A7R3P_A7R3A_SD_PF_LETTER\s+'E'")
+        self.assertIn("A7R3A A-drive read-only probe", h)
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        self.assertIn("A7R3P_CONFIRMED_FAT_FS_TYPE", c)
+        self.assertIn("A7R3P_A7R3A_SD_PF_LETTER", c)
+        self.assertIn("a7r3p_a7r3a_fat_confirmed", c)
+        self.assertNotIn("CTX_RESTORE", c)
+        self.assertNotIn("saved_ctx", c)
+        self.assertRegex(c, r"if\s*\(!\s*a7r3p_a7r3a_fat_confirmed\(\)\)\s*\n?\s*return 0;")
+        # ctx follows the verified style: set_ctx(ctx) once, no restore call
+        self.assertIn("dev->fsys.set_ctx((void *)ctxp);", c)
+        self.assertNotIn("dev->fsys.set_ctx(dev->", c)
+
+    def test_protocol_file_names_match_layout_and_are_exactly_the_eight(self):
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        m = re.search(r"static const char \*const names\[\]\s*=\s*\{(.*?)\};", c, re.S)
+        self.assertIsNotNone(m)
+        names = re.findall(r'"([A-Z0-9_.]+)"', m.group(1))
+        expected = ["DISABLE", layout.STATE_NAME,
+                    layout.MANIFEST_NAMES[0], layout.MANIFEST_NAMES[1],
+                    layout.PLUGIN_NAMES[0], layout.PLUGIN_NAMES[1],
+                    layout.FL4_NAMES[0], layout.FL4_NAMES[1]]
+        self.assertEqual(names, expected)
+        self.assertEqual(layout.STATE_NAME, "STATE.BIN")
+        # slot naming from the format/design doc
+        self.assertEqual(layout.MANIFEST_NAMES, {0: "SLOT_A.MF", 1: "SLOT_B.MF"})
+        self.assertEqual(layout.PLUGIN_NAMES, {0: "PLUGIN_A.SO", 1: "PLUGIN_B.SO"})
+        self.assertEqual(layout.FL4_NAMES, {0: "FL4_A.KO", 1: "FL4_B.KO"})
+
+
+class MapsTests(unittest.TestCase):
+    def test_maps_parser_finds_exact_basename_lowest_base_and_bounds(self):
+        out = run_scenario(True, "maps")
+        m = result1(out, "maps_rc")
+        self.assertEqual(m["rc"], "1")
+        self.assertEqual(int(m["fsys_base"], 16), 0x71000000)  # not the .bak or 0x72 segment
+        self.assertEqual(int(m["libdl_base"], 16), 0x74000000)
+        self.assertEqual(m["ranges"], "5")  # the ---p line is not readable
+        r = result1(out, "readable_in")
+        self.assertEqual((r["readable_in"], r["at_lo"], r["at_hi"], r["below"],
+                          r["null_len0"]), ("1", "1", "1", "0", "0"))
+        o = result1(out, "maps_overlong_rc")
+        self.assertEqual((o["rc"], o["ranges"]), ("0", "0"))
+        u = untagged(out)
+        self.assertEqual(u["bad"], "0")
+
+
+class SelectTests(unittest.TestCase):
+    def test_only_drive_a_is_probed_even_when_other_mount_bits_are_set(self):
+        out = run_scenario(True, "select")
+        r = result1(out, "select_ok")
+        self.assertEqual((r["rc"], r["drive_is_allowed"], r["sd_available"]),
+                         ("1", "1", "1"))
+        u = untagged(out)
+        self.assertEqual((u["selected"], u["letter"], u["index"], u["fs"], u["name"]),
+                         ("1", "A", "0", str(SYNTHETIC_FAT), "/dev/mmcblk0"))
+        self.assertEqual((u["bad"], u["locks_held"], u["ctx_null"]), ("0", "0", "0"))
+        c = counts(out)
+        # mask has A,B,C bits set; B/C are never touched: exactly one acquire.
+        # set_ctx is called once per successful acquisition and NOT restored.
+        self.assertEqual((c["get_drv"], c["get_mutex"], c["unlock"], c["set_ctx"]),
+                         (1, 1, 1, 1))
+        self.assertEqual(c["get_mounts"], 1)
+        self.assertEqual(c["fopen_r"], 0)
+
+    def test_a_rejection_never_falls_back_to_other_mount_bits(self):
+        out = run_scenario(True, "select_reject")
+        r = result1(out, "select_ok")
+        self.assertEqual((r["rc"], r["drive_is_allowed"], r["sd_available"]),
+                         ("0", "0", "0"))
+        u = untagged(out)
+        self.assertEqual((u["selected"], u["bad"], u["locks_held"], u["ctx_null"]),
+                         ("0", "0", "0", "1"))
+        c = counts(out)
+        # A was tried and rejected; B (valid-looking mmc) and C (nflash) untouched.
+        self.assertEqual((c["get_drv"], c["get_mutex"], c["unlock"], c["set_ctx"]),
+                         (1, 1, 1, 0))
+        self.assertEqual(c["sys_init_module"], 0)
+        self.assertEqual(c["dlopen"], 0)
+
+    def test_zero_mount_mask_is_not_guessed(self):
+        out = run_scenario(True, "select_empty")
+        r = result1(out, "select_ok")
+        self.assertEqual((r["rc"], r["selected"]), ("0", "0"))
+        c = counts(out)
+        self.assertEqual((c["get_drv"], c["get_mutex"], c["unlock"], c["get_mounts"]),
+                         (0, 0, 0, 1))
+        self.assertEqual(untagged(out)["bad"], "0")
+
+    def test_unlock_failure_poisons_port_and_turns_missing_into_error(self):
+        out = run_scenario(True, "unlockfail")
+        r = result1(out, "unlockfail_read")
+        self.assertEqual((r["rc"], r["poisoned"], r["second_rc"]), ("-1", "1", "-1"))
+        self.assertEqual(r["get_drv_after1"], r["get_drv_after2"])  # no retry traffic
+        self.assertEqual(r["bad"], "0")
+        s = result1(out, "unlockfail_select")
+        self.assertEqual((s["rc"], s["poisoned"], s["selected"], s["drive_is_allowed"]),
+                         ("0", "1", "0", "0"))
+        c = counts(out)  # last hs_setup reset counters; one selection attempt
+        self.assertEqual((c["get_drv"], c["get_mutex"], c["unlock"]), (1, 1, 1))
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"]), ("0", "0"))
+
+    def test_missing_a_bit_is_not_worked_around_with_the_b_bit(self):
+        out = run_scenario(True, "select_no_a")
+        r = result1(out, "select_ok")
+        self.assertEqual((r["rc"], r["selected"]), ("0", "0"))
+        c = counts(out)
+        self.assertEqual((c["get_drv"], c["get_mutex"], c["unlock"], c["get_mounts"]),
+                         (0, 0, 0, 1))
+        self.assertEqual(untagged(out)["bad"], "0")
+
+    def test_drive_a_pf_letter_must_be_E_and_other_letters_are_rejected(self):
+        out = run_scenario(True, "select_pf")
+        rows = {r["pf"]: r for r in results(out, "select_pf")}
+        self.assertEqual(set(rows), {"E", "A", "B", "F"})
+        e = rows["E"]
+        self.assertEqual((e["ok"], e["selected"], e["get_drv"], e["get_mutex"],
+                          e["unlock"], e["set_ctx"], e["letter"]),
+                         ("1", "1", "1", "1", "1", "1", "A"))
+        for pf in ("A", "B", "F"):
+            x = rows[pf]
+            self.assertEqual((x["ok"], x["selected"], x["get_drv"], x["get_mutex"],
+                              x["unlock"], x["set_ctx"], x["letter"]),
+                             ("0", "0", "1", "1", "1", "0", "-"), pf)
+        self.assertEqual(untagged(out)["bad"], "0")
+
+    def test_null_ctx_is_rejected_with_one_unlock(self):
+        out = run_scenario(True, "select_ctxnull")
+        r = result1(out, "select_ok")
+        self.assertEqual((r["rc"], r["selected"]), ("0", "0"))
+        c = counts(out)
+        self.assertEqual((c["get_drv"], c["get_mutex"], c["unlock"]), (1, 1, 1))
+        self.assertEqual((c["set_ctx"], untagged(out)["locks_held"]), (0, "0"))
+
+    def test_get_mutex_failure_poisons_port_and_stops_all_further_fsys(self):
+        out = run_scenario(True, "lockfail")
+        r = result1(out, "select_ok")
+        self.assertEqual((r["rc"], r["poisoned"], r["selected"]),
+                         ("0", "1", "0"))
+        self.assertEqual(r["read_rc"], "-1")
+        self.assertEqual(r["exists_rc"], "-1")
+        self.assertEqual(r["fm_after"], r["fm_before"])  # no further Fsys traffic
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["poisoned"]), ("0", "1"))
+        self.assertEqual(u["locks_held"], "1")  # unresolved lock, deliberately reported
+        c = counts(out)
+        self.assertEqual((c["get_drv"], c["get_mutex"], c["unlock"], c["set_ctx"]),
+                         (1, 1, 0, 0))
+        self.assertEqual((c["fopen_r"], c["fopen_w"], c["sys_open"]), (0, 0, 2))
+
+
+class ReadTests(unittest.TestCase):
+    def test_exact_length_reads_never_truncate_and_always_unlock(self):
+        out = run_scenario(True, "read")
+        ex = result1(out, "read_exact")
+        self.assertEqual((ex["rc"], ex["len"], ex["match"]), ("0", "160", "1"))
+        self.assertEqual((result1(out, "read_cap_small")["rc"],
+                          result1(out, "read_cap_small")["len"]), ("-1", "0"))
+        big = result1(out, "read_cap_big")
+        self.assertEqual((big["rc"], big["len"], big["match"]), ("0", "160", "1"))
+        miss = result1(out, "read_missing")
+        self.assertEqual((miss["rc"], miss["len"]), ("-2", "0"))
+        r1000 = result1(out, "read_1000")
+        self.assertEqual((r1000["rc"], r1000["len"], r1000["match"]),
+                         ("0", "1000", "1"))
+        self.assertEqual(result1(out, "read_1000_smallcap")["rc"], "-1")
+        self.assertEqual((result1(out, "read_1000_smallcap")["len"]), "0")
+        self.assertEqual(result1(out, "read_disable_smallcap")["rc"], "-1")
+        self.assertEqual(result1(out, "read_disable_smallcap")["len"], "0")
+        self.assertEqual((result1(out, "read_cap0")["rc"],
+                          result1(out, "read_cap0")["len"]), ("-1", "0"))
+        bad = result1(out, "read_badname")
+        self.assertEqual((bad["rc"], bad["len"], bad["fsys_delta"]), ("-1", "0", "0"))
+        self.assertEqual(result1(out, "read_badname_space")["fsys_delta"], "0")
+        self.assertEqual(result1(out, "exists_disable")["rc"], "1")
+        self.assertEqual(result1(out, "exists_missing")["rc"], "0")
+        self.assertEqual(result1(out, "exists_badname")["rc"], "-1")
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"], u["ctx_null"]), ("0", "0", "0"))
+        c = counts(out)
+        self.assertEqual(c["get_drv"], c["get_mutex"])
+        self.assertEqual(c["get_mutex"], c["unlock"])
+        # set_ctx(ctx) once per acquisition, never restored (verified call style)
+        self.assertEqual(c["set_ctx"], c["get_drv"])
+        self.assertEqual(c["fopen_w"], 0)       # read path never writes
+        self.assertEqual(c["fwrite"], 0)
+        self.assertEqual(c["pf_fsync"], 0)
+        self.assertEqual(c["sys_open"] > 0, True)  # only /proc/self/maps via raw syscalls
+
+
+class WriteTests(unittest.TestCase):
+    def test_only_state_bin_is_writable_and_write_is_exact_durable_readback(self):
+        out = run_scenario(True, "write")
+        self.assertEqual(result1(out, "write_invalid_name")["rc"], "-1")
+        # no Fsys acquisition for the invalid name; get_drv is from the initial select
+        self.assertEqual(result1(out, "write_invalid_name")["get_drv"], "1")
+        bl = result1(out, "write_bad_len")
+        self.assertEqual((bl["rc"], bl["get_drv_delta"]), ("-1", "0"))
+        ok = result1(out, "write_ok")
+        self.assertEqual((ok["rc"], ok["size"], ok["match"]), ("0", "96", "1"))
+        self.assertEqual((ok["fsync"], ok["fopen_w"], ok["fopen_r"], ok["fclose"],
+                          ok["unlock_delta"]), ("1", "1", "1", "2", "1"))
+        # 96 bytes in 7-byte driver chunks => 14 writes; a short write would fail
+        self.assertGreaterEqual(int(ok["fwrite"]), 14)
+        self.assertEqual(result1(out, "write_fsync_fail")["rc"], "-1")
+        self.assertEqual(result1(out, "write_fsync_fail")["unlock_delta"], "1")
+        self.assertEqual(result1(out, "write_short")["rc"], "-1")
+        self.assertEqual(result1(out, "write_short")["unlock_delta"], "1")
+        self.assertEqual(result1(out, "write_close_fail")["rc"], "-1")
+        self.assertEqual(result1(out, "write_close_fail")["unlock_delta"], "1")
+        rb = result1(out, "write_readback_mismatch")
+        self.assertEqual((rb["rc"], rb["unlock_delta"], rb["corrupt_left"]),
+                         ("-1", "1", "0"))
+        c = counts(out)
+        self.assertEqual((c["get_drv"], c["get_mutex"], c["unlock"]), (6, 6, 6))
+        self.assertEqual(c["set_ctx"], c["get_drv"])  # once per acquire, no restore
+        # 1 successful "w" + fsync-fail/short-write/readback-mismatch attempts;
+        # the close-failure case is rejected already at the pre-write existing-
+        # STATE readability check (fclose(r) != 0) and never reaches "w".
+        self.assertEqual(c["fopen_w"], 4)
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"], u["ctx_null"]), ("0", "0", "0"))
+
+    def test_state_write_sequence_is_open_w_write_fsync_close_then_readback(self):
+        out = run_scenario(True, "write")
+        log = logs(out)
+        i_w = log_index(log, "LOG fopen STATE.BIN w")
+        i_fsync = log_index(log, "LOG pf_fsync", i_w)
+        i_close = log_index(log, "LOG pf_fclose w", i_fsync)
+        i_read = log_index(log, "LOG fopen STATE.BIN r", i_close)
+        self.assertLess(i_w, i_fsync)
+        self.assertLess(i_fsync, i_close)
+        self.assertLess(i_close, i_read)
+        # exactly one Fsys open-for-write and three read-only opens in the port
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        self.assertEqual(len(re.findall(r'fopen\(path,\s*"w"\)', c)), 1)
+        self.assertEqual(len(re.findall(r'fopen\(path,\s*"r"\)', c)), 3)  # exists, read, readback
+
+
+class Fl4Tests(unittest.TestCase):
+    def test_fl4_init_module_modules_whole_file_and_abi_probes(self):
+        out = run_scenario(True, "fl4")
+        r = result1(out, "fl4_ok")
+        self.assertEqual((r["rc"], r["verified"], r["init_calls"]), ("0", "1", "1"))
+        r2 = result1(out, "fl4_second")
+        self.assertEqual((r2["rc"], r2["init_delta"]), ("-1", "0"))
+        bad = result1(out, "fl4_badsha")
+        self.assertEqual((bad["rc"], bad["init_delta"], bad["verified"]),
+                         ("-1", "0", "0"))
+        fi = result1(out, "fl4_init_fail")
+        self.assertEqual(fi["rc"], "-1")
+        self.assertEqual(fi["verified"], "0")
+        self.assertEqual((fi["step"], fi["sys_rc"], fi["aux"]), ("4", "-1", "0"))
+        self.assertEqual(fi["uargs_nonnull"], "1")  # Linux 3.0 strndup_user needs non-NULL uargs
+        self.assertEqual(result1(out, "fl4_notlisted")["rc"], "-1")
+        self.assertEqual(result1(out, "fl4_notlisted")["verified"], "0")
+        # only prefix-like module names (a7r3_fl4x / a7r3_fl42 / xa7r3_fl4) listed
+        pref = result1(out, "fl4_prefix_only")
+        self.assertEqual((pref["rc"], pref["verified"]), ("-1", "0"))
+        # /proc/modules bigger than the 64 KiB cap must fail, not prefix-scan
+        big = result1(out, "fl4_modules_big")
+        self.assertEqual((big["rc"], big["verified"]), ("-1", "0"))
+        self.assertEqual(result1(out, "fl4_abi_wrong")["rc"], "-1")
+        self.assertEqual(result1(out, "fl4_abi_wrong")["verified"], "0")
+        self.assertEqual(result1(out, "fl4_stat_fail")["rc"], "-1")
+        self.assertEqual(result1(out, "fl4_stat_fail")["verified"], "0")
+        after = result1(out, "dlopen_after_failed_fl4")
+        self.assertEqual((after["rc"], after["stage_opens"], after["dlopen"]),
+                         ("-1", "0", "0"))
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"], u["ctx_null"]), ("0", "0", "0"))
+
+    def test_fl4_good_path_order_is_init_module_then_proc_modules_then_abi(self):
+        out = run_scenario(True, "fl4_good")
+        self.assertEqual(result1(out, "fl4_good")["rc"], "0")
+        fg = result1(out, "fl4_good")
+        self.assertEqual((fg["step"], fg["sys_rc"], fg["aux"]), ("8", "0", "1"))
+        self.assertEqual(fg["uargs_nonnull"], "1")
+        log = logs(out)
+        i_init = log_index(log, "LOG sys_init_module image_len=2048")
+        i_mod = log_index(log, "LOG sys_open /proc/modules flags=0", i_init)
+        i_abi = log_index(log, "LOG write FD_ABI -> 3", i_mod)
+        i_stat = log_index(log, "LOG write FD_STAT -> 0", i_abi)
+        self.assertLess(i_init, i_mod)
+        self.assertLess(i_mod, i_abi)
+        self.assertLess(i_abi, i_stat)
+        # no dlopen happens before the FL4 ABI/STAT probes succeed (first run)
+        self.assertTrue(all("LOG dlopen" not in ln for ln in log))
+        # only raw init_module/read/write; no insmod/rmmod-like external helper
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        self.assertNotIn("rmmod", c)
+        self.assertEqual(c.count("A7R3P_A7R3A_SYS_INIT_MODULE"), 1)
+
+
+class DlopenTests(unittest.TestCase):
+    def test_tmpfs_must_be_last_mount_and_stage_is_verified_before_dlopen(self):
+        out = run_scenario(True, "dlopen")
+        a = result1(out, "dl_open_empty_mounts")
+        self.assertEqual((a["rc"], a["stage_opens_delta"], a["dlopen_delta"]),
+                         ("-1", "0", "0"))
+        b = result1(out, "dl_other_mount")
+        self.assertEqual((b["rc"], b["stage_opens_delta"]), ("-1", "0"))
+        c = result1(out, "dl_not_tmpfs")
+        self.assertEqual((c["rc"], c["stage_opens_delta"]), ("-1", "0"))
+        d = result1(out, "dl_overmounted")
+        self.assertEqual((d["rc"], d["stage_opens_delta"]), ("-1", "0"))
+        ok = result1(out, "dl_ok")
+        self.assertEqual((ok["rc"], ok["stage_size"], ok["stage_match"], ok["dlopen_calls"]),
+                         ("0", "8192", "1", "1"))
+        self.assertEqual(ok["path"], "/tmp_bt/a7r3_persist_addon.so")
+        self.assertEqual((ok["flags"], int(ok["base"], 16), int(ok["off"], 16)),
+                         ("2", 0x7D000000, 0xBB1))
+        # pre-existing stage file was unlinked and recreated; addon_off/quit
+        # were removed and addon_arm was created before dlopen.
+        st = result1(out, "dl_ok_state")
+        self.assertEqual((st["arm"], st["off"], st["quit"], st["stage_created"]),
+                         ("1", "0", "0", "1"))
+        lg = result1(out, "dl_ok_log")
+        self.assertEqual((lg["log_present_after"], lg["fresh"]), ("0", "1"))
+        uf = result1(out, "dl_unlink_fail")
+        self.assertEqual((uf["rc"], uf["dlopen_delta"], uf["arm"]), ("-1", "0", "0"))
+        ee = result1(out, "dl_eexist")
+        self.assertEqual((ee["rc"], ee["dlopen_delta"], ee["arm"]), ("-1", "0", "0"))
+        am = result1(out, "dl_arm_missing")
+        self.assertEqual((am["rc"], am["dlopen_delta"], am["arm"]), ("-1", "0", "0"))
+        null = result1(out, "dl_null")
+        self.assertEqual((null["rc"], null["handle"], null["dlopen_calls"]),
+                         ("-1", "0", "1"))
+        bad = result1(out, "dl_badsha")
+        self.assertEqual((bad["rc"], bad["stage_opens_delta"], bad["dlopen_delta"]),
+                         ("-1", "0", "0"))
+        rb = result1(out, "dl_readback_bad")
+        self.assertEqual((rb["rc"], rb["dlopen_delta"]), ("-1", "0"))
+        fs = result1(out, "dl_fsync_bad")
+        self.assertEqual((fs["rc"], fs["dlopen_delta"]), ("-1", "0"))
+        sm = result1(out, "dl_too_small")
+        self.assertEqual((sm["rc"], sm["dlopen_delta"]), ("-1", "0"))
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"], u["ctx_null"]), ("0", "0", "0"))
+
+    def test_stage_write_is_chunked_eintr_safe_and_dlopen_comes_last(self):
+        out = run_scenario(True, "dlopen_good")
+        self.assertEqual(result1(out, "dlopen_good")["rc"], "0")
+        log = logs(out)
+        # O_WRONLY|O_CREAT|O_EXCL = 0000301 octal = 0xc1 (no O_TRUNC, no follow)
+        i_unlink = log_index(log, "LOG sys_unlink /tmp_bt/a7r3_persist_addon.so")
+        i_open = log_index(log, "LOG sys_open /tmp_bt/a7r3_persist_addon.so flags=c1", i_unlink)
+        i_eintr = log_index(log, "LOG sys_write EINTR", i_open)
+        i_fsync = log_index(log, "LOG sys_fsync fd=", i_eintr)
+        i_probe = log_index(log, "LOG sys_open /tmp_bt/a7r3_persist_addon.so flags=0", i_fsync)
+        i_arm = log_index(log, "LOG sys_open /tmp_bt/addon_arm flags=c1", i_probe)
+        i_dlopen = log_index(log, "LOG dlopen base=7d000000 off=bb1 path=/tmp_bt/a7r3_persist_addon.so flags=2", i_arm)
+        self.assertLess(i_unlink, i_open)
+        self.assertLess(i_open, i_eintr)
+        self.assertLess(i_eintr, i_fsync)
+        self.assertLess(i_fsync, i_probe)
+        self.assertLess(i_probe, i_arm)
+        self.assertLess(i_arm, i_dlopen)
+        # no mount("/tmp_bt"...) helper call exists: only parsing /proc/mounts
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        self.assertIsNone(re.search(r"(?<![A-Za-z0-9_])mount\s*\(", c))
+        self.assertNotIn("/etc", c)
+        self.assertNotIn("nflash", c)
+
+
+class DirectoryExistenceTests(unittest.TestCase):
+    """P0-2: fopen(NULL) is never used to decide missing vs present."""
+
+    def test_directory_listing_errors_are_io_errors_never_missing_and_never_write(self):
+        out = run_scenario(True, "dirfail")
+        b = result1(out, "dir_baseline")
+        self.assertEqual((b["exists_disable"], b["read_rc"], b["len"]),
+                         ("0", "0", "96"))
+        e = result1(out, "dir_fsfirst_error")
+        self.assertEqual((e["exists"], e["read"], e["read_len"], e["write"]),
+                         ("-1", "-1", "0", "-1"))
+        self.assertEqual((e["fopen_w_delta"], e["fwrite_delta"]), ("0", "0"))
+        # fsnext error while looking for DISABLE must not be reported as absent
+        n = result1(out, "dir_fsnext_error")
+        self.assertEqual((n["exists"], n["read"], n["read_len"]), ("-1", "-1", "0"))
+        r = result1(out, "dir_recovered")
+        self.assertEqual((r["exists_disable"], r["read_rc"], r["len"]),
+                         ("0", "0", "160"))
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"], u["ctx_null"]), ("0", "0", "0"))
+        self.assertEqual(counts(out)["fopen_w"], 0)
+
+    def test_listed_but_unopenable_state_is_error_not_missing_and_write_refuses(self):
+        out = run_scenario(True, "openfail")
+        o = result1(out, "openfail")
+        self.assertEqual((o["read_state"], o["read_len"]), ("-1", "0"))
+        # absent from a completed listing => 0; listed present => 1 even when
+        # pf2_fopen would return NULL (DISABLE marker content is irrelevant)
+        self.assertEqual((o["exists_absent"], o["exists_present"]), ("0", "1"))
+        # existing STATE present in listing but unreadable: write refuses before open("w")
+        self.assertEqual((o["write_existing"], o["fopen_w_delta"]), ("-1", "0"))
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"]), ("0", "0"))
+
+
+class HealthEvidenceTests(unittest.TestCase):
+    def test_health_requires_addon_log_completion_abi3_no_fault_and_tmpfs(self):
+        out = run_scenario(True, "health")
+        h = result1(out, "health")
+        self.assertEqual(h["good"], "0")
+        for k in ("nofresh", "nocomplete", "fault", "abi2", "nolog", "notmpfs",
+                  "nohandle", "abiprobe"):
+            self.assertEqual(h[k], "-1", k)
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"], u["selected"], u["fl4"]),
+                         ("0", "0", "1", "1"))
+
+    def test_old_good_log_is_removed_and_therefore_cannot_pass_health(self):
+        out = run_scenario(True, "logfresh")
+        r = result1(out, "logfresh_after_dlopen")
+        self.assertEqual((r["rc"], r["old_log_present"], r["fresh"]),
+                         ("0", "0", "1"))
+        h = result1(out, "logfresh_health")
+        self.assertEqual((h["before"], h["after_new_log"]), ("-1", "0"))
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"]), ("0", "0"))
+
+
+class SmokeResultTests(unittest.TestCase):
+    def test_smoke_result_writer_only_on_tmpfs_and_replaces_fixed_path(self):
+        out = run_scenario(True, "smokeresult")
+        a = result1(out, "smokeresult_tmpfs")
+        self.assertEqual((a["rc"], a["created"], a["match"]), ("0", "1", "1"))
+        b = result1(out, "smokeresult_nontmpfs")
+        self.assertEqual((b["rc"], b["created"]), ("-1", "1"))
+        c = result1(out, "smokeresult_replace")
+        self.assertEqual((c["rc"], c["created"], c["match"]), ("0", "1", "1"))
+        d = result1(out, "smokeresult_detail")
+        self.assertEqual((d["rc"], d["created"], d["match"]), ("0", "1", "1"))
+        e = result1(out, "smokeresult_tmpfs_detail")
+        self.assertEqual((e["rc"], e["created"], e["match"]), ("0", "1", "1"))
+
+
+class EnsureTmpfsTests(unittest.TestCase):
+    def test_ensure_tmpfs_self_mount_matrix(self):
+        out = run_scenario(True, "ensuretmb")
+        a = result1(out, "ensure_already")
+        self.assertEqual((a["rc"], a["step"], a["sys_rc"], a["mounts"],
+                          a["lstats"]), ("1", "2", "0", "0", "0"))
+        m = result1(out, "ensure_mounted")
+        self.assertEqual((m["rc"], m["step"], m["sys_rc"], m["mounts"],
+                          m["lstats"], m["tmpfs_seen"]),
+                         ("1", "6", "0", "1", "1", "1"))
+        n = result1(out, "ensure_nodir")
+        self.assertEqual((n["rc"], n["step"], n["sys_rc"], n["mounts"],
+                          n["lstats"]), ("0", "3", "-2", "0", "1"))
+        f = result1(out, "ensure_notdir")
+        self.assertEqual((f["rc"], f["step"], f["sys_rc"], f["mounts"],
+                          f["lstats"]), ("0", "3", "33188", "0", "1"))
+        o = result1(out, "ensure_othermount")
+        self.assertEqual((o["rc"], o["step"], o["sys_rc"], o["mounts"],
+                          o["lstats"]), ("0", "1", "2", "0", "0"))
+        e = result1(out, "ensure_mountfail")
+        self.assertEqual((e["rc"], e["step"], e["sys_rc"], e["mounts"],
+                          e["lstats"]), ("0", "4", "-1", "1", "1"))
+        v = result1(out, "ensure_verifyfail")
+        self.assertEqual((v["rc"], v["step"], v["sys_rc"], v["mounts"],
+                          v["lstats"]), ("0", "5", "0", "1", "1"))
+        b = result1(out, "ensure_boot_gate")
+        self.assertEqual((b["ensure"], b["step"], b["fopen_w"],
+                          b["sys_init_module"], b["selected"]),
+                         ("0", "3", "0", "0", "1"))
+        c = counts(out)
+        self.assertEqual((c["sys_init_module"], c["fopen_w"], c["fwrite"],
+                          c["pf_fsync"], c["sys_write_stage"]),
+                         (0, 0, 0, 0, 0))
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"]), ("0", "0"))
+        self.assertEqual(untagged(out)["bad"], "0")
+
+
+class WaitInitTests(unittest.TestCase):
+    def test_readiness_waits_for_libs_and_retries_init_without_side_effects(self):
+        out = run_scenario(True, "waitinit")
+        a = result1(out, "waitinit_recover")
+        self.assertEqual((a["rc"], a["selected"], a["attempts"], a["rounds"],
+                          a["stage"], a["flags"], a["mounts"], a["fopen_w"],
+                          a["initmod"], a["detail"], a["start_cs"],
+                          a["ready_cs"], a["init_ms"], a["light"],
+                          a["early_attempts"], a["early_ok"], a["early_cs"]),
+                         ("1", "1", "1", "3", "0", "3", "0", "0", "0", "0",
+                          "100000", "101234", "12340", "0", "0", "0", "0"))
+        b = result1(out, "waitinit_timeout")
+        self.assertEqual((b["rc"], b["selected"], b["attempts"], b["rounds"],
+                          b["stage"], b["flags"], b["mounts"], b["fopen_w"],
+                          b["initmod"], b["detail"], b["start_cs"],
+                          b["ready_cs"], b["init_ms"], b["light"],
+                          b["early_attempts"], b["early_ok"], b["early_cs"]),
+                         ("0", "0", "0", "3", "2", "0", "0", "0", "0", "0",
+                          "200000", "0", "1500", "0", "0", "0", "0"))
+        # detail 10 with the drive present and mask hook making A appear:
+        # experimental early get_drv("A:\\") succeeds in the first light round
+        # without a second full init; detail 10 stays recorded.
+        c = result1(out, "waitinit_initretry")
+        self.assertEqual((c["rc"], c["selected"], c["attempts"], c["rounds"],
+                          c["stage"], c["flags"], c["mounts"], c["fopen_w"],
+                          c["initmod"], c["detail"], c["start_cs"],
+                          c["ready_cs"], c["init_ms"], c["light"],
+                          c["early_attempts"], c["early_ok"], c["early_cs"]),
+                         ("1", "1", "1", "2", "0", "3", "0", "0", "0", "10",
+                          "300000", "300550", "5500", "1", "1", "1", "300550"))
+        # persistent mask 0 and its get_drv also fails (fake enforces mask):
+        # first full init fails detail 10, light round tries early get_drv
+        # once (fails), get_mount_drives still 0, then timeout; attempts 1.
+        d = result1(out, "waitinit_initerrors")
+        self.assertEqual((d["rc"], d["selected"], d["attempts"], d["rounds"],
+                          d["stage"], d["flags"], d["mounts"], d["fopen_w"],
+                          d["initmod"], d["detail"], d["start_cs"],
+                          d["ready_cs"], d["init_ms"], d["light"],
+                          d["early_attempts"], d["early_ok"], d["early_cs"]),
+                         ("0", "0", "1", "2", "4", "3", "0", "0", "0", "10",
+                          "400000", "0", "0", "1", "1", "0", "0"))
+        # detail 11 (get_drv absent): light path retries only select_drive;
+        # the hook makes the drive present, so attempts stays 1 and detail 11
+        # is preserved after success.
+        e = result1(out, "waitinit_selretry")
+        self.assertEqual((e["rc"], e["selected"], e["attempts"], e["rounds"],
+                          e["stage"], e["flags"], e["mounts"], e["fopen_w"],
+                          e["initmod"], e["detail"], e["start_cs"],
+                          e["ready_cs"], e["init_ms"], e["light"],
+                          e["early_attempts"], e["early_ok"], e["early_cs"]),
+                         ("1", "1", "1", "2", "0", "3", "0", "0", "0", "11",
+                          "500000", "500500", "5000", "1", "0", "0", "0"))
+        # Experimental bypass: get_mount_drives stays 0 (no A bit), but
+        # direct get_drv("A:\\") succeeds; full mmc/fs03/PF E/set_ctx checks
+        # run through port_acquire and the mutex is released (locks_held=0).
+        f = result1(out, "waitinit_earlygetdrv")
+        self.assertEqual((f["rc"], f["selected"], f["attempts"], f["rounds"],
+                          f["stage"], f["flags"], f["mounts"], f["fopen_w"],
+                          f["initmod"], f["detail"], f["start_cs"],
+                          f["ready_cs"], f["init_ms"], f["light"],
+                          f["early_attempts"], f["early_ok"], f["early_cs"]),
+                         ("1", "1", "1", "2", "0", "3", "0", "0", "0", "10",
+                          "600000", "600000", "0", "1", "1", "1", "600000"))
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"]), ("0", "0"))
+
+
+class GraceTests(unittest.TestCase):
+    def test_nanosleep_loops_over_eintr_using_kernel_remaining_time(self):
+        out = run_scenario(True, "grace")
+        g = result1(out, "grace_rc")
+        self.assertEqual(g["rc"], "0")
+        self.assertEqual(g["sleep_calls"], "3")  # two -EINTR, then completion
+        self.assertGreaterEqual(int(g["requested_ms"]), 1234)
+        self.assertEqual(g["requested_ms"], "2159")  # 1234 + 617 + 308 (fake rem=half)
+        f = result1(out, "grace_fail_rc")
+        self.assertEqual(f["rc"], "-1")
+        c = counts(out)
+        self.assertEqual(c["sys_sleep"], 4)  # 3 for the good wait + 1 failing call
+        self.assertEqual(untagged(out)["bad"], "0")
+
+
+class AdaptiveGraceTests(unittest.TestCase):
+    def test_adaptive_grace_polls_log_with_three_second_stability(self):
+        out = run_scenario(True, "adaptivegrace")
+        a = result1(out, "grace_adaptive_immediate")
+        self.assertEqual((a["rc"], a["slept_ms"], a["sleeps"], a["health"]),
+                         ("0", "3200", "16", "0"))
+        b = result1(out, "grace_adaptive_late")
+        self.assertEqual((b["rc"], b["slept_ms"], b["sleeps"], b["health"]),
+                         ("0", "4000", "20", "0"))
+        # SDK_FAULT appears before the stability window finishes: reset and
+        # eventually fail at the original 30 s maximum; health also fails.
+        c = result1(out, "grace_adaptive_fault")
+        self.assertEqual((c["rc"], c["slept_ms"], c["sleeps"], c["health"]),
+                         ("-1", "30000", "150", "-1"))
+        # healthy only at the final poll: no 3 s soak completed, so grace
+        # fails closed even though a later health_check would now pass.
+        d = result1(out, "grace_adaptive_latestable")
+        self.assertEqual((d["rc"], d["slept_ms"], d["sleeps"], d["health"]),
+                         ("-1", "30000", "150", "0"))
+
+
+class BootIntegrationTests(unittest.TestCase):
+    """Real port callbacks + real policy core over fake Fsys/raw syscalls."""
+
+    def _make_pack(self, mode="ok", mutate=None):
+        td = _new_tmp("boot_")
+        self.addCleanup(shutil.rmtree, str(td), True)
+        sd = td / "sd"
+        sd.mkdir()
+        layout.write_slot(sd, "A", 1, loader_tests.fake_plugin(b"plugin-a"),
+                          loader_tests.fake_fl4(b"fl4-a"))
+        files = {p.name: p.read_bytes() for p in sd.iterdir()}
+        if mutate:
+            mutate(files)
+        pack = td / "in.pack"
+        pack.write_bytes(_pack(files))
+        return td, pack, files
+
+    def _boot(self, pack, td, mode="ok"):
+        out_pack = td / ("out_%s.pack" % mode)
+        out = run_scenario(True, "boot", str(pack), str(out_pack), mode)
+        return out, out_pack, _unpack(out_pack.read_bytes()) if out_pack.exists() else {}
+
+    def test_full_boot_ok_with_real_port_and_policy(self):
+        td, pack, _ = self._make_pack()
+        out, out_pack, files = self._boot(pack, td, "ok")
+        self.assertEqual(result1(out, "boot_rc"), {"rc": "0", "boot_name": "OK"})
+        self.assertIn("STATE.BIN", files)
+        st = layout.decode_state(files["STATE.BIN"])
+        self.assertEqual((st["state"], st["slot"], st["seq"]), ("OK", "A", 1))
+        u = untagged(out)
+        self.assertEqual((u["selected"], u["letter"], u["index"], u["fs"], u["name"]),
+                         ("1", "A", "0", str(SYNTHETIC_FAT), "/dev/mmcblk0"))
+        self.assertEqual((u["bad"], u["locks_held"], u["ctx_null"]), ("0", "0", "0"))
+        # the fake B drive is nflash in the mount mask; it was never touched
+        self.assertEqual(counts(out)["fopen_r"] > 0, True)
+        self.assertEqual((u["module_loaded"], u["fl4"], u["handle"], u["poisoned"]),
+                         ("1", "1", "1", "0"))
+        self.assertEqual(u["dlopen_path"], "/tmp_bt/a7r3_persist_addon.so")
+        self.assertEqual((u["dlopen_flags"], int(u["dlopen_base"], 16), int(u["dlopen_off"], 16)),
+                         ("2", 0x7D000000, 0xBB1))
+        c = counts(out)
+        self.assertEqual(c["get_drv"], c["get_mutex"])
+        self.assertEqual(c["get_mutex"], c["unlock"])
+        # every acquisition validates drive A and calls set_ctx(ctx) once; no restore
+        self.assertEqual(c["set_ctx"], c["get_drv"])
+        self.assertEqual((c["fopen_w"], c["sys_init_module"], c["dlopen"], c["dlopen_null"]),
+                         (2, 1, 1, 0))
+        self.assertGreater(c["get_drv"], 10)  # selection + per-op re-acquire
+        self.assertGreater(c["fsfirst"], 0)
+        self.assertGreater(c["fsnext"], 0)
+        self.assertEqual((c["sys_write_stage"], c["sys_unlink"] >= 4), (1, True))
+
+    def test_boot_log_orders_trying_init_module_dlopen_then_ok(self):
+        td, pack, _ = self._make_pack()
+        out, _, _ = self._boot(pack, td, "ok")
+        log = logs(out)
+        i_w1 = log_index(log, "LOG fopen STATE.BIN w")
+        i_init = log_index(log, "LOG sys_init_module")
+        i_abi = log_index(log, "LOG write FD_ABI -> 3", i_init)
+        i_unlink = log_index(log, "LOG sys_unlink /tmp_bt/a7r3_persist_addon.so", i_abi)
+        i_stage = log_index(log, "LOG sys_open /tmp_bt/a7r3_persist_addon.so flags=c1", i_unlink)
+        i_arm = log_index(log, "LOG sys_open /tmp_bt/addon_arm flags=c1", i_stage)
+        i_dl = log_index(log, "LOG dlopen base=7d000000 off=bb1", i_arm)
+        i_w2 = log_index(log, "LOG fopen STATE.BIN w", i_dl)
+        self.assertLess(i_w1, i_init)
+        self.assertLess(i_init, i_abi)
+        self.assertLess(i_abi, i_unlink)
+        self.assertLess(i_unlink, i_stage)
+        self.assertLess(i_stage, i_arm)
+        self.assertLess(i_arm, i_dl)
+        self.assertLess(i_dl, i_w2)
+        self.assertEqual(sum("LOG fopen STATE.BIN w" in x for x in log), 2)
+        # after the second STATE.BIN write there must be a readback and no further write
+        i_rb = log_index(log, "LOG fopen STATE.BIN r", i_w2)
+        self.assertGreater(i_rb, i_w2)
+
+    def test_fl4_failure_leaves_trying_no_dlopen_and_next_boot_refuses(self):
+        td, pack, _ = self._make_pack()
+        out, out_pack, files = self._boot(pack, td, "fl4fail")
+        r = result1(out, "boot_rc")
+        self.assertEqual((r["rc"], r["boot_name"]), ("10", "FAIL_FL4"))
+        self.assertIn("STATE.BIN", files)
+        st = layout.decode_state(files["STATE.BIN"])
+        self.assertEqual((st["state"], st["slot"], st["seq"]), ("TRYING", "A", 1))
+        c = counts(out)
+        self.assertEqual((c["dlopen"], c["dlopen_null"], c["sys_write_stage"]), (0, 0, 0))
+        self.assertEqual(c["sys_init_module"], 1)
+        self.assertNotIn("LOG dlopen", "\n".join(logs(out)))
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"], u["module_loaded"], u["handle"]),
+                         ("0", "0", "0", "0"))
+        # second boot from the saved pack: STATE=TRYING must be sticky
+        out2, _, files2 = self._boot(out_pack, td, "trying")
+        r2 = result1(out2, "boot_rc")
+        self.assertEqual((r2["rc"], r2["boot_name"]), ("6", "REFUSE_STATE_TRYING"))
+        self.assertEqual(files2["STATE.BIN"], files["STATE.BIN"])
+        c2 = counts(out2)
+        self.assertEqual((c2["sys_init_module"], c2["dlopen"], c2["fopen_w"]), (0, 0, 0))
+        self.assertEqual(untagged(out2)["bad"], "0")
+
+    def test_disable_marker_is_noop_without_any_write_or_module_action(self):
+        td, pack, _ = self._make_pack()
+        out, _, files = self._boot(pack, td, "disable")
+        r = result1(out, "boot_rc")
+        self.assertEqual((r["rc"], r["boot_name"]), ("1", "NOOP_DISABLED"))
+        self.assertNotIn("STATE.BIN", files)
+        c = counts(out)
+        self.assertEqual((c["sys_init_module"], c["sys_write"], c["dlopen"],
+                          c["fopen_w"], c["pf_fsync"]), (0, 0, 0, 0, 0))
+        self.assertNotIn("LOG fopen STATE.BIN w", "\n".join(logs(out)))
+        self.assertEqual(untagged(out)["bad"], "0")
+
+    def test_health_log_not_complete_or_fault_leaves_trying_no_ok(self):
+        for mode in ("healthfail", "healthfault"):
+            td, pack, _ = self._make_pack()
+            out, out_pack, files = self._boot(pack, td, mode)
+            r = result1(out, "boot_rc")
+            self.assertEqual((r["rc"], r["boot_name"]), ("13", "FAIL_HEALTH"), mode)
+            st = layout.decode_state(files["STATE.BIN"])
+            self.assertEqual(st["state"], "TRYING", mode)
+            c = counts(out)
+            self.assertEqual((c["sys_init_module"], c["dlopen"], c["fopen_w"]),
+                             (1, 1, 1), mode)
+            m = result1(out, "addon_markers")
+            self.assertEqual((m["arm"], m["off"], m["quit"]), ("1", "0", "0"), mode)
+            self.assertEqual(untagged(out)["bad"], "0", mode)
+            self.assertEqual(sum("LOG fopen STATE.BIN w" in x for x in logs(out)), 1, mode)
+
+    def test_stale_good_log_without_new_addon_log_fails_health(self):
+        # Input scenario contains an old SDK_INSTALL_COMPLETE + ABI3 log.  The
+        # port unlinks it before dlopen; the simulated addon creates no new log,
+        # so health must fail and the STATE must stay TRYING.
+        td, pack, _ = self._make_pack()
+        out, out_pack, files = self._boot(pack, td, "stale")
+        r = result1(out, "boot_rc")
+        self.assertEqual((r["rc"], r["boot_name"]), ("13", "FAIL_HEALTH"))
+        st = layout.decode_state(files["STATE.BIN"])
+        self.assertEqual(st["state"], "TRYING")
+        c = counts(out)
+        self.assertEqual((c["sys_init_module"], c["dlopen"], c["fopen_w"]), (1, 1, 1))
+        self.assertIn("LOG sys_unlink /tmp_bt/addon.log", "\n".join(logs(out)))
+        m = result1(out, "addon_markers")
+        self.assertEqual((m["arm"], m["off"], m["quit"]), ("1", "0", "0"))
+        self.assertEqual(untagged(out)["bad"], "0")
+
+    def test_boot_with_no_persist_files_is_noop_and_never_writes_sd(self):
+        td = _new_tmp("boot_")
+        self.addCleanup(shutil.rmtree, str(td), True)
+        pack = td / "empty.pack"
+        pack.write_bytes(_pack({}))
+        out, out_pack, files = self._boot(pack, td, "ok")
+        r = result1(out, "boot_rc")
+        self.assertEqual((r["rc"], r["boot_name"]), ("5", "NOOP_NO_VALID_SLOT"))
+        self.assertEqual(files, {})
+        c = counts(out)
+        self.assertEqual((c["fopen_w"], c["fwrite"], c["pf_fsync"],
+                          c["sys_init_module"], c["dlopen"], c["sys_unlink"],
+                          c["sys_write"]), (0, 0, 0, 0, 0, 0, 0))
+        m = result1(out, "addon_markers")
+        self.assertEqual((m["arm"], m["off"], m["quit"]), ("0", "0", "0"))
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"]), ("0", "0"))
+        self.assertEqual((c["get_drv"], c["get_mutex"], c["unlock"]),
+                         (c["unlock"],) * 3, "all drive locks released before NOOP")
+        self.assertGreater(c["get_drv"], 0)
+
+    def test_boot_with_corrupt_state_refuses_without_any_write_or_load(self):
+        def corrupt(files):
+            files[layout.STATE_NAME] = b"\x00" * layout.STATE_SIZE
+        td, pack, _ = self._make_pack(mutate=corrupt)
+        out, out_pack, files = self._boot(pack, td, "ok")
+        r = result1(out, "boot_rc")
+        self.assertEqual((r["rc"], r["boot_name"]), ("7", "REFUSE_STATE_INVALID"))
+        self.assertEqual(files["STATE.BIN"], b"\x00" * 96)
+        c = counts(out)
+        self.assertEqual((c["fopen_w"], c["sys_init_module"], c["dlopen"],
+                          c["sys_unlink"], c["sys_write"]), (0, 0, 0, 0, 0))
+        self.assertEqual(untagged(out)["bad"], "0")
+
+    @staticmethod
+    def _with_state(files):
+        mf = files[layout.MANIFEST_NAMES[0]]
+        files[layout.STATE_NAME] = layout.build_state("OK", "A", 1, mf[128:160])
+
+    def test_directory_error_or_unopenable_state_refuses_without_rewriting_state(self):
+        # FindFirst error: NOOP_NO_SD before any STATE read/write.
+        td, pack, _ = self._make_pack()
+        out, out_pack, files = self._boot(pack, td, "dirfail")
+        r = result1(out, "boot_rc")
+        self.assertEqual((r["rc"], r["boot_name"]), ("4", "NOOP_NO_SD"))
+        self.assertNotIn("STATE.BIN", files)
+        c = counts(out)
+        self.assertEqual((c["sys_init_module"], c["dlopen"], c["fopen_w"]), (0, 0, 0))
+        self.assertEqual(untagged(out)["bad"], "0")
+
+        # Read of an existing STATE transiently returns fopen(NULL): the
+        # listing says present, so it must be an I/O refusal, not clean/absent;
+        # the old STATE bytes must be unchanged and no write may occur.
+        td2, pack2, _ = self._make_pack(mutate=self._with_state)
+        in_state = pack2 and _unpack(pack2.read_bytes())["STATE.BIN"]
+        out2, _, files2 = self._boot(pack2, td2, "openfail")
+        r2 = result1(out2, "boot_rc")
+        self.assertEqual((r2["rc"], r2["boot_name"]), ("4", "NOOP_NO_SD"))
+        self.assertEqual(files2["STATE.BIN"], in_state)
+        c2 = counts(out2)
+        self.assertEqual((c2["sys_init_module"], c2["dlopen"], c2["fopen_w"]), (0, 0, 0))
+        self.assertGreaterEqual(c2["fopen_r"], 1)
+        self.assertEqual(untagged(out2)["bad"], "0")
+
+
+# --------------------------------------------------------------------------
+# Static source audits + ARM compile-only artifacts
+# --------------------------------------------------------------------------
+FORBIDDEN_TOKENS = ["nflash", "/dev/mem", "/etc", "/dev/block", "mmcblk",
+                    "partition", "dlclose", "rmmod"]
+
+
+def _code(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    return text
+
+
+class SourceAuditTests(unittest.TestCase):
+    def test_port_sources_have_no_forbidden_paths_or_dangerous_helpers(self):
+        for p in (PORT / "a7r3a_port.c", PORT / "a7r3a_port.h",
+                  PORT / "a7r3a_port_preload.c"):
+            c = _code(p.read_text(encoding="utf-8"))
+            for tok in FORBIDDEN_TOKENS:
+                self.assertNotIn(tok, c, "%s contains %r" % (p.name, tok))
+            self.assertIsNone(re.search(r"(?<![A-Za-z0-9_])(mount|system|popen|execve|exec)\s*\(", c),
+                              "%s has a forbidden call" % p.name)
+        # the only host-test-only hooks must be under #ifdef A7R3P_PORT_HOST_TEST
+        pc = (PORT / "a7r3a_port.c").read_text(encoding="utf-8")
+        self.assertIn("a7r3p_port_test_syscall", pc)
+        self.assertIn("a7r3p_port_test_dlopen", pc)
+        self.assertIn("A7R3P_PORT_HOST_TEST", pc)
+
+    def test_fsys_offsets_and_literals_are_the_documented_a7r3a_values(self):
+        h = _code((PORT / "a7r3a_port.h").read_text(encoding="utf-8"))
+        expected = {
+            "A7R3P_FSYS_OFF_GET_DRV": "0x00016AF1UL",
+            "A7R3P_FSYS_OFF_GET_MUTEX": "0x00016A11UL",
+            "A7R3P_FSYS_OFF_UNLOCK": "0x00024F09UL",
+            "A7R3P_FSYS_OFF_GET_MOUNTS": "0x00017D71UL",
+            "A7R3P_FSYS_OFF_SET_CTX": "0x0002501DUL",
+            "A7R3P_FSYS_OFF_FOPEN": "0x0002CB85UL",
+            "A7R3P_FSYS_OFF_FREAD": "0x0002CC31UL",
+            "A7R3P_FSYS_OFF_FCLOSE": "0x0002C9F9UL",
+            "A7R3P_FSYS_OFF_FWRITE": "0x0002CD75UL",
+            "A7R3P_FSYS_OFF_FSYNC": "0x0002CD55UL",
+            "A7R3P_FSYS_OFF_PRFILE_FSFIRST": "0x0002033DUL",
+            "A7R3P_FSYS_OFF_PRFILE_FSNEXT": "0x00020531UL",
+            "A7R3P_LIBDL_OFF_DLOPEN": "0x00000BB1UL",
+            "A7R3P_LIBDL_OFF_DERROR": "0x00000DEDUL",
+        }
+        for k, v in expected.items():
+            self.assertRegex(h, r"#define\s+%s\s+%s" % (k, re.escape(v)))
+        self.assertRegex(h, r"#define\s+A7R3P_RTLD_NOW\s+2")
+        self.assertRegex(h, r"#define\s+A7R3P_A7R3A_STAGE_PATH\s+\"/tmp_bt/a7r3_persist_addon\.so\"")
+        self.assertRegex(h, r"#define\s+A7R3P_A7R3A_STAGE_FLAGS\s+0000301")
+        self.assertRegex(h, r"#define\s+A7R3P_A7R3A_ADDON_ARM\s+\"/tmp_bt/addon_arm\"")
+        self.assertRegex(h, r"#define\s+A7R3P_A7R3A_ADDON_LOG\s+\"/tmp_bt/addon\.log\"")
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        for lit in ('"/proc/self/maps"', '"/proc/mounts"', '"/proc/modules"',
+                    '"A7R3EXT\\\\PERSIST\\\\"', '"a7r3_fl4"', '"STATE.BIN"',
+                    '"libInfraFsys.so"', '"libdl-2.11.2.so"',
+                    '"SDK_INSTALL_COMPLETE"', '"SDK_LUT_ABI=0x3"', '"SDK_FAULT"'):
+            self.assertIn(lit, c, lit)
+        self.assertIn("A7R3P_A7R3A_SYS_INIT_MODULE", c)
+        self.assertIn("A7R3P_A7R3A_FD_ABI", c)
+        self.assertIn("A7R3P_A7R3A_FD_STAT", c)
+        self.assertIn("A7R3P_A7R3A_SYS_UNLINK", c)
+        self.assertIn("A7R3P_A7R3A_ADDON_ARM", c)
+        self.assertIn("A7R3P_A7R3A_ADDON_OFF", c)
+        self.assertIn("A7R3P_A7R3A_ADDON_QUIT", c)
+        self.assertIn("prfile_fsfirst", c)
+        self.assertIn("prfile_fsnext", c)
+        # ARMED smoke RAM marker writer: fixed tmpfs path, ARMED_RC=<int>\n
+        self.assertIn("a7r3p_a7r3a_write_smoke_result", c)
+        self.assertIn("A7R3P_A7R3A_SMOKE_RESULT_PATH", c)
+        self.assertIn("ARMED_RC=", c)
+        self.assertIn("a7r3p_tmp_bt_is_tmpfs()", c)
+
+    def test_preload_glue_uses_existing_worker_contract_and_default_is_armed_off(self):
+        g = _code((PORT / "a7r3a_port_preload.c").read_text(encoding="utf-8"))
+        self.assertIn("int a7r3p_device_attempt(void)", g)
+        self.assertIn("a7r3p_a7r3a_wait_init(&a7r3p_g_port_dev", g)
+        self.assertNotIn("a7r3p_a7r3a_init(&a7r3p_g_port_dev)", g)
+        self.assertNotIn("a7r3p_g_inited", g)
+        self.assertIn("a7r3p_g_init_ready", g)
+        self.assertIn("a7r3p_g_init_diag", g)
+        self.assertIn("a7r3p_boot(&a7r3p_g_boot, &port)", g)
+        self.assertIn("A7R3P_RES_NOOP_DRIVE_DENIED", g)
+        # integrated candidate is compiled with the worker, but the top-level
+        # arming gate defaults 0: no SD/Fsys/FL4/dlopen action until armed.
+        self.assertRegex(g, r"#ifndef\s+A7R3P_PRELOAD_ARMED")
+        self.assertRegex(g, r"#\s*define\s+A7R3P_PRELOAD_ARMED\s+0")
+        self.assertIn("if (A7R3P_PRELOAD_ARMED != 1)", g)
+        self.assertIn("return -38;", g)
+        self.assertLess(g.index("if (A7R3P_PRELOAD_ARMED != 1)"),
+                        g.index("a7r3p_a7r3a_wait_init(&a7r3p_g_port_dev"))
+        # ARMED path writes the RAM marker only after boot/init has returned;
+        # the unarmed early return -38 never reaches that helper.
+        self.assertIn("a7r3p_armed_smoke_finish(rc)", g)
+        self.assertIn("a7r3p_a7r3a_write_smoke_result_info(", g)
+        self.assertIn("a7r3p_g_entry_cs", g)
+        self.assertIn("a7r3p_g_smoke_total_ms", g)
+        self.assertIn("a7r3p_g_init_diag.attempts", g)
+        self.assertIn("a7r3p_g_init_diag.poll_rounds", g)
+        self.assertIn("a7r3p_g_init_diag.at_boot_cs", g)
+        self.assertIn("a7r3p_g_init_diag.init_ready_cs", g)
+        self.assertIn("a7r3p_g_init_diag.init_elapsed_ms", g)
+        self.assertIn("a7r3p_g_init_diag.light_checks", g)
+        self.assertIn("a7r3p_g_port_dev.fl4_step", g)
+        self.assertIn("a7r3p_g_port_dev.fl4_rc", g)
+        self.assertIn("a7r3p_g_port_dev.fl4_aux", g)
+        self.assertIn("a7r3p_g_port_dev.ensure_step", g)
+        self.assertIn("a7r3p_g_port_dev.ensure_rc", g)
+        # wait_init runs before ensure; ensure runs only after init success and
+        # before boot (hence before any STATE.TRYING write / load_fl4); failure
+        # returns the unique rc there and never reaches boot.
+        i_wait = g.index("a7r3p_a7r3a_wait_init(&a7r3p_g_port_dev")
+        i_ens = g.index("a7r3p_a7r3a_ensure_tmp_bt(&a7r3p_g_port_dev)")
+        i_ens_fail = g.index("A7R3P_RES_FAIL_ENSURE_TMPFS")
+        i_boot = g.index("a7r3p_boot(&a7r3p_g_boot, &port)")
+        self.assertLess(i_wait, i_ens)
+        self.assertLess(i_ens, i_ens_fail)
+        self.assertLess(i_ens_fail, i_boot)
+        self.assertLess(i_boot, g.index("return a7r3p_armed_smoke_finish(rc)"))
+        self.assertIn("A7R3P_PRELOAD_INIT_TIMEOUT_MS", g)
+        self.assertIn("A7R3P_PRELOAD_INIT_POLL_MS", g)
+        self.assertIn("a7r3p_a7r3a_wait_init", _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8")))
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        self.assertIn("a7r3p_a7r3a_ensure_tmp_bt", c)
+        self.assertIn("A7R3P_A7R3A_SYS_MOUNT", c)
+        self.assertIn("A7R3P_A7R3A_SYS_LSTAT64", c)
+        self.assertIn("a7r3p_ensure_mount_src", c)
+        self.assertIn("a7r3p_ensure_mount_data", c)
+        self.assertIn("size=16M", c)
+        self.assertIn("a7r3p_a7r3a_fl4_args_empty", c)
+        self.assertIn("A7R3P_GRACE_STABLE_MS", c)
+        self.assertIn("A7R3P_GRACE_POLL_MS", c)
+        self.assertIn("a7r3p_a7r3a_wait_init", c)
+        self.assertLess(g.index("if (A7R3P_PRELOAD_ARMED != 1)"),
+                        g.index("return a7r3p_armed_smoke_finish("))
+        # the existing preload source is untouched by this work
+        pl = (PERSIST / "preload" / "a7r3_persist_preload.c").read_text(encoding="utf-8")
+        self.assertIn("A7R3P_PRELOAD_EXTERNAL_DEVICE_PORT", pl)
+        self.assertIn("A7R3P_PRELOAD_ENABLE_WORKER", pl)
+        self.assertIn("#define A7R3P_PRELOAD_WAIT_MS 20000u", pl)
+        pol = (PERSIST / "persist_policy.h").read_text(encoding="utf-8")
+        self.assertIn("#define A7R3P_GRACE_MS       30000u", pol)
+
+
+# --------------------------------------------------------------------------
+# ARM compile-only artifacts (NEVER executed)
+# --------------------------------------------------------------------------
+_ARM = {}
+
+
+DT_RELCOUNT = 0x6FFFFFFA
+DT_RELACOUNT = 0x6FFFFFF9
+DT_DEBUG = 21
+
+
+def _elf_dynamic_tags(data: bytes):
+    secs = loader_tests._elf32_sections(data)
+    dyn = next(s for s in secs if s["name"] == ".dynamic")
+    out = []
+    for i in range(dyn["size"] // 8):
+        tag, val = struct.unpack_from("<iI", data, dyn["offset"] + i * 8)
+        if tag == 0:
+            break
+        out.append((tag, val))
+    return out
+
+
+def _patch_dt_relcount_to_debug(path: Path) -> None:
+    """Mirror build.ps1/so_doctor.py: lld emits DT_RELCOUNT, old glibc 2.11.2
+    dlopen mishandles it (the working addon pipeline rewrites it to DT_DEBUG,
+    ignored for a DSO).  This keeps our preload DSOs on the proven pipeline."""
+    data = bytearray(path.read_bytes())
+    secs = loader_tests._elf32_sections(bytes(data))
+    dyn = next(s for s in secs if s["name"] == ".dynamic")
+    hits = 0
+    for i in range(dyn["size"] // 8):
+        off = dyn["offset"] + i * 8
+        tag, _val = struct.unpack_from("<iI", data, off)
+        if tag == 0:
+            break
+        if tag == DT_RELCOUNT:
+            struct.pack_into("<i", data, off, DT_DEBUG)
+            hits += 1
+        elif tag == DT_RELACOUNT:
+            raise AssertionError("unexpected DT_RELACOUNT in ARM DSO")
+    if hits != 1:
+        raise AssertionError(f"expected exactly one DT_RELCOUNT, found {hits}")
+    patched = bytes(data)
+    tags = dict(_elf_dynamic_tags(patched))
+    if DT_RELCOUNT in tags or tags.get(DT_DEBUG) is None:
+        raise AssertionError("DT_RELCOUNT -> DT_DEBUG patch did not stick")
+    path.write_bytes(patched)
+
+
+def build_arm():
+    if "dso" in _ARM:
+        return _ARM
+    zig = loader_tests._find_zig()
+    if not zig:
+        raise unittest.SkipTest("no zig compiler found (set ZIG_EXE)")
+    BUILD.mkdir(parents=True, exist_ok=True)
+    dso = BUILD / "a7r3_persist_preload_worker_port.so"
+    armed = BUILD / "a7r3_persist_preload_worker_port_armed_smoke.so"
+    obj = BUILD / "a7r3a_port.o"
+    common = [zig, "cc", "-target", "arm-linux-gnueabi", "-mcpu=cortex_a9",
+              "-mfloat-abi=soft", "-fPIC", "-ffreestanding", "-fno-builtin",
+              "-fno-stack-protector", "-fno-asynchronous-unwind-tables",
+              "-fno-unwind-tables", "-fvisibility=hidden", "-O2", "-Wall",
+              "-Wextra", "-Werror", "-I", str(PERSIST), "-I", str(PORT)]
+    preload_srcs = [
+        str(PERSIST / "preload" / "a7r3_persist_preload.c"),
+        str(PORT / "a7r3a_port_preload.c"),
+        str(PORT / "a7r3a_port.c"),
+        str(PERSIST / "persist_policy.c"),
+        str(PERSIST / "persist_format.c"),
+        str(PERSIST / "sha256.c"),
+    ]
+    env = _zig_env()
+    # Mirror the proven addon build (build.ps1): link the sysroot libs on the
+    # command line so weak undefined function references get their proper
+    # STT_FUNC symbol type, while --as-needed still leaves DT_NEEDED empty.
+    sys_libs = [str(ROOT / "sysroot" / x) for x in
+                ("libc-2.11.2.so", "libdl-2.11.2.so", "libpthread-2.11.2.so")]
+    # Only compile; never execute any ARM output.
+    cmd = common + ["-shared", "-nostdlib",
+                    "-DA7R3P_PRELOAD_ENABLE_WORKER=1",
+                    "-DA7R3P_PRELOAD_EXTERNAL_DEVICE_PORT=1",
+                    "-DA7R3P_PRELOAD_WAIT_MS=1000u",
+                    "-DA7R3P_EARLY_GET_DRV_PROBE=1",
+                    "-DA7R3P_PRELOAD_ARMED=0",
+                    "-Wl,--no-gc-sections",
+                    "-Wl,-soname,a7r3_persist_preload_worker_port.so",
+                    "-o", str(dso)] + preload_srcs + sys_libs
+    p = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                       env=env, timeout=900)
+    if p.returncode != 0:
+        raise AssertionError("ARM preload compile failed:\n" + p.stdout[-4000:] + p.stderr[-4000:])
+    # Separate ARMED smoke artifact: same sources, A7R3P_PRELOAD_ARMED=1.
+    # Offline only; never executed.  On the current layout (only R1_WRITE.TXT,
+    # no STATE/SLOT manifests) the policy must return NOOP_NO_VALID_SLOT=5 and
+    # the glue writes ARMED_RC=5 to /tmp_bt (RAM), with no SD/STATE write,
+    # no init_module and no dlopen.
+    cmd = common + ["-shared", "-nostdlib",
+                    "-DA7R3P_PRELOAD_ENABLE_WORKER=1",
+                    "-DA7R3P_PRELOAD_EXTERNAL_DEVICE_PORT=1",
+                    "-DA7R3P_PRELOAD_WAIT_MS=1000u",
+                    "-DA7R3P_EARLY_GET_DRV_PROBE=1",
+                    "-DA7R3P_PRELOAD_ARMED=1",
+                    "-Wl,--no-gc-sections",
+                    "-Wl,-soname,a7r3_persist_preload_worker_port_armed_smoke.so",
+                    "-o", str(armed)] + preload_srcs + sys_libs
+    p = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                       env=env, timeout=900)
+    if p.returncode != 0:
+        raise AssertionError("ARM ARMED smoke compile failed:\n" + p.stdout[-4000:] + p.stderr[-4000:])
+    # Known glibc 2.11.2 dlopen issue in the repo's addon pipeline: lld emits
+    # DT_RELCOUNT for the leading relative relocations; rewrite that tag to
+    # DT_DEBUG (ignored for a DSO), exactly as build.ps1/tools/so_doctor.py do.
+    # Without this, the one non-relative R_ARM_GLOB_DAT (pthread_create) is the
+    # sole entry after the relative block and may be skipped by the old loader,
+    # leaving the weak GOT slot 0 -> the constructor silently starts no worker.
+    for path in (dso, armed):
+        _patch_dt_relcount_to_debug(path)
+    cmd = common + ["-c", str(PORT / "a7r3a_port.c"), "-o", str(obj)]
+    p = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                       env=env, timeout=900)
+    if p.returncode != 0:
+        raise AssertionError("ARM port object compile failed:\n" + p.stdout[-4000:] + p.stderr[-4000:])
+    _ARM.update({"dso": dso, "armed_smoke": armed, "obj": obj})
+    return _ARM
+
+
+def _symbols_info(data: bytes):
+    """Yield (name, bind, type, shndx) from ELF32 .dynsym."""
+    secs = loader_tests._elf32_sections(data)
+    by_name = {s["name"]: s for s in secs}
+    sym = by_name.get(".dynsym")
+    if not sym:
+        return []
+    strsec = secs[sym["link"]]
+    strtab = data[strsec["offset"]:strsec["offset"] + strsec["size"]]
+    out = []
+    for i in range(sym["size"] // 16):
+        st_name, value, size, info, other, shndx = struct.unpack_from(
+            "<IIIBBH", data, sym["offset"] + i * 16)
+        if st_name == 0:
+            continue
+        end = strtab.find(b"\0", st_name)
+        out.append((strtab[st_name:end].decode("ascii", "replace"),
+                    info >> 4, info & 0xF, shndx, value))
+    return out
+
+
+class ArmArtifactTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.arm = build_arm()
+        cls.dso = cls.arm["dso"]
+        cls.armed = cls.arm["armed_smoke"]
+        cls.obj = cls.arm["obj"]
+        cls.data = cls.dso.read_bytes()
+        cls.armed_data = cls.armed.read_bytes()
+        # Machine-readable artifact report (build output; not a device asset).
+        report = {
+            "note": "OFFLINE compile-only ARM candidates. Not run on a camera; not installable. "
+                    "FAT default=0x03 and A-drive PF='E' are measured read-only. "
+                    "Default candidate is linked with the preload worker but A7R3P_PRELOAD_ARMED=0 "
+                    "(device_attempt returns -38, no I/O). Separate armed_smoke artifact is built "
+                    "with A7R3P_PRELOAD_ARMED=1 for a future user-approved single RAM smoke only; "
+                    "it is NOT approved or run.",
+            "generated_by": "tests/test_persist_port.py",
+            "candidate_loader": {
+                "default_armed": 0,
+                "worker_enabled_compile": 1,
+                "preload_wait_ms": 1000,
+                "init_poll_ms": 200,
+                "init_timeout_ms": 360000,
+                "grace_ms": 30000,
+                "early_get_drv_probe": 1,
+                "experimental": True,
+                "fat_fs_type": 3,
+                "sd_drive_letter": "A",
+                "sd_pf_letter": "E",
+                "armed_smoke": {
+                    "armed": 1,
+                    "expected_no_valid_rc": 5,
+                    "result_path": "/tmp_bt/a7r3_persist_smoke_result.txt",
+                    "result_prefix": "ARMED_RC=",
+                    "not_run": True,
+                },
+            },
+            "artifacts": [
+                {"path": str(cls.dso.relative_to(ROOT)).replace("\\", "/"),
+                 "role": "ARM EABI candidate: existing preload worker + policy + format + original device-port code (unarmed by default; compile-only)",
+                 "target": "arm-linux-gnueabi / cortex_a9 / soft-float",
+                 "size": len(cls.data),
+                 "sha256": hashlib.sha256(cls.data).hexdigest()},
+                {"path": str(cls.armed.relative_to(ROOT)).replace("\\", "/"),
+                 "role": "ARM EABI ARMED SMOKE candidate (A7R3P_PRELOAD_ARMED=1): same worker+policy+format+port, expected NOOP_NO_VALID_SLOT on current layout; compile-only, not approved/run",
+                 "target": "arm-linux-gnueabi / cortex_a9 / soft-float",
+                 "size": len(cls.armed_data),
+                 "sha256": hashlib.sha256(cls.armed_data).hexdigest()},
+                {"path": str(cls.obj.relative_to(ROOT)).replace("\\", "/"),
+                 "role": "ARM EABI device-port relocatable object (compile-only)",
+                 "target": "arm-linux-gnueabi / cortex_a9 / soft-float",
+                 "size": cls.obj.stat().st_size,
+                 "sha256": hashlib.sha256(cls.obj.read_bytes()).hexdigest()},
+            ],
+        }
+        (BUILD / "port-artifacts.json").write_text(
+            json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+    def test_dso_is_elf32_arm_et_dyn_with_only_weak_pthread_create_import(self):
+        for label, d in (("default", self.data), ("armed_smoke", self.armed_data)):
+            self.assertEqual(d[:4], b"\x7fELF", label)
+            self.assertEqual((d[4], d[5]), (1, 1), label)
+            self.assertEqual(struct.unpack_from("<H", d, 16)[0], 3, label)   # ET_DYN
+            self.assertEqual(struct.unpack_from("<H", d, 18)[0], 40, label)  # EM_ARM
+            self.assertEqual(loader_tests._elf_dyn_undefined(d), ["pthread_create"], label)
+            self.assertEqual(loader_tests._elf_dt_needed(d), [], label)
+            infos = [s for s in _symbols_info(d) if s[0] == "pthread_create"]
+            self.assertEqual(len(infos), 1, label)
+            self.assertEqual(infos[0][1], 2, label)  # STB_WEAK
+            self.assertEqual(infos[0][2], 2, label)  # STT_FUNC (sysroot lib linked like addon)
+            self.assertEqual(infos[0][3], 0, label)  # SHN_UNDEF
+            # no other undefined dynamic symbol (the weak pthread_create is the only one)
+            undef = [s for s in _symbols_info(d) if s[3] == 0]
+            self.assertEqual([s[0] for s in undef], ["pthread_create"], label)
+            # link must not add a libc dependency or PLT calls
+            self.assertNotIn(b"libc", d, label)
+            # known glibc 2.11.2 issue: DT_RELCOUNT must be rewritten like the
+            # working addon pipeline (DT_DEBUG), never left in a camera DSO.
+            tags = dict(_elf_dynamic_tags(d))
+            self.assertNotIn(DT_RELCOUNT, tags, label)
+            self.assertNotIn(DT_RELACOUNT, tags, label)
+            self.assertIn(DT_DEBUG, tags, label)
+
+    def test_armed_smoke_dso_is_valid_and_contains_result_marker(self):
+        d = self.armed_data
+        self.assertEqual(d[:4], b"\x7fELF")
+        self.assertEqual((d[4], d[5]), (1, 1))
+        self.assertEqual(struct.unpack_from("<H", d, 16)[0], 3)   # ET_DYN
+        self.assertEqual(struct.unpack_from("<H", d, 18)[0], 40)  # EM_ARM
+        self.assertEqual(loader_tests._elf_dyn_undefined(d), ["pthread_create"])
+        self.assertEqual(loader_tests._elf_dt_needed(d), [])
+        for tok in (b"/tmp_bt/a7r3_persist_smoke_result.txt", b"ARMED_RC=",
+                    b"NOOP_NO_VALID_SLOT", b"A7R3EXT", b"STATE.BIN",
+                    b"/tmp_bt/a7r3_persist_addon.so"):
+            self.assertIn(tok, d, tok)
+        for tok in (b"nflash", b"/dev/mem", b"/etc", b"/dev/block",
+                    b"mmcblk", b"/tmp/"):
+            self.assertNotIn(tok, d, tok)
+        self.assertNotEqual(self.armed_data, self.data)  # distinct ARMED=1 build
+
+    def test_arm_dso_string_audit_expected_paths_and_no_dangerous_tokens(self):
+        d = self.data
+        for tok in (b"/proc/self/comm", b"/proc/self/maps", b"/proc/mounts",
+                    b"/proc/modules", b"/tmp_bt/a7r3_persist_addon.so",
+                    b"/tmp_bt/addon.log", b"/tmp_bt/addon_arm",
+                    b"/tmp_bt/addon_off", b"/tmp_bt/addon_quit",
+                    b"SDK_INSTALL_COMPLETE", b"SDK_LUT_ABI=0x3", b"SDK_FAULT",
+                    b"A7R3EXT", b"PERSIST", b"STATE.BIN", b"a7r3_fl4",
+                    b"libInfraFsys.so", b"libdl-2.11.2.so"):
+            self.assertIn(tok, d, tok)
+        for tok in (b"nflash", b"/dev/nflash", b"/dev/mem", b"/etc",
+                    b"/dev/block", b"mmcblk", b"/tmp/", b"insmod", b"rmmod",
+                    b"dlclose", b"/dev/mmc"):
+            self.assertNotIn(tok, d, "unexpected token in ARM DSO: %r" % tok)
+        # only raw syscalls + the weak pthread_create; no libc/dlopen import etc.
+        undef = loader_tests._elf_dyn_undefined(d)
+        self.assertEqual(undef, ["pthread_create"])
+        for name in ("mount", "system", "popen", "execve", "dlopen", "dlsym",
+                     "open", "write", "read", "close", "fsync", "mmap"):
+            self.assertNotIn(name, undef)
+
+    def test_arm_dso_has_no_flash_write_path_and_is_statically_bounded(self):
+        d = self.data
+        secs = {s["name"]: s for s in loader_tests._elf32_sections(d)}
+        self.assertIn(".text", secs)
+        self.assertIn(".bss", secs)
+        self.assertGreater(secs[".bss"]["size"], 3 * 1024 * 1024)  # documented BSS cost
+        self.assertIn("a7r3a_port.o", str(self.obj))
+        o = self.obj.read_bytes()
+        self.assertEqual(o[:4], b"\x7fELF")
+        self.assertEqual(struct.unpack_from("<H", o, 16)[0], 1)   # ET_REL
+        self.assertEqual(struct.unpack_from("<H", o, 18)[0], 40)  # EM_ARM
+        for tok in (b"A7R3EXT", b"a7r3_fl4", b"STATE.BIN", b"/proc/self/maps"):
+            self.assertIn(tok, o, tok)
+        for tok in (b"nflash", b"/dev/mem", b"/etc", b"mmcblk"):
+            self.assertNotIn(tok, o, tok)
+        # artifact report matches the files on disk
+        rep = json.loads((BUILD / "port-artifacts.json").read_text(encoding="utf-8"))
+        by_path = {a["path"]: a for a in rep["artifacts"]}
+        r = by_path[str(self.dso.relative_to(ROOT)).replace("\\", "/")]
+        self.assertEqual(r["size"], len(d))
+        self.assertEqual(r["sha256"], hashlib.sha256(d).hexdigest())
+        self.assertIn("OFFLINE", rep["note"])
+        cand = rep["candidate_loader"]
+        self.assertEqual((cand["default_armed"], cand["worker_enabled_compile"],
+                          cand["preload_wait_ms"], cand["init_poll_ms"],
+                          cand["init_timeout_ms"], cand["grace_ms"],
+                          cand["fat_fs_type"], cand["sd_pf_letter"]),
+                         (0, 1, 1000, 200, 360000, 30000, 3, "E"))
+        ar = by_path[str(self.armed.relative_to(ROOT)).replace("\\", "/")]
+        self.assertEqual(ar["size"], len(self.armed_data))
+        self.assertEqual(ar["sha256"], hashlib.sha256(self.armed_data).hexdigest())
+        asm = cand["armed_smoke"]
+        self.assertEqual((asm["armed"], asm["expected_no_valid_rc"],
+                          asm["result_path"], asm["result_prefix"], asm["not_run"]),
+                         (1, 5, "/tmp_bt/a7r3_persist_smoke_result.txt",
+                          "ARMED_RC=", True))
+
+
+class ArmedSmokeRunnerTests(unittest.TestCase):
+    RUNNER = PORT / "run_armed_smoke.py"
+
+    def _run(self, *args):
+        return subprocess.run([sys.executable, "-B", str(self.RUNNER), *args],
+                              cwd=str(ROOT), capture_output=True, text=True,
+                              timeout=120)
+
+    def test_check_only_verifies_pinned_armed_smoke_without_camera(self):
+        p = self._run("--check-only")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("ARMED smoke DSO size=", p.stdout)
+        self.assertIn("expected ARMED_RC=5", p.stdout)
+        self.assertIn("no camera code imported", p.stdout)
+
+    def test_runner_refuses_without_confirmation_flag(self):
+        p = self._run()
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("--confirm-a7r3a-armed-smoke", p.stderr)
+
+    def test_runner_helpers_retarget_only_the_smoke_result_file(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("a7r3_armed_smoke_runner_test",
+                                                       self.RUNNER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        data = mod.load_verified_smoke_dso()
+        self.assertEqual(len(data), mod.PIN_SIZE)
+        self.assertEqual(hashlib.sha256(data).hexdigest(), mod.PIN_SHA256)
+        self.assertEqual(mod.smoke_result_matches("ARMED_RC=5\n"), 5)
+        self.assertEqual(mod.smoke_result_matches("ARMED_RC=0\n"), 0)
+        self.assertEqual(mod.smoke_result_matches(
+            "ARMED_RC=10\nFL4_STEP=4\nFL4_RC=-14\nFL4_AUX=0\n"), 10)
+        self.assertIsNone(mod.smoke_result_matches("ARMED_RC=x\n"))
+        old = mod.BASE.RESULT_PATH
+        with mod._smoke_shell_allowlist():
+            self.assertEqual(mod.BASE.RESULT_PATH, "/tmp_bt/a7r3_persist_smoke_result.txt")
+            self.assertTrue(mod.BASE.allowed_shell_command(
+                "/bin/busybox cat /tmp_bt/a7r3_persist_smoke_result.txt"))
+            self.assertFalse(mod.BASE.allowed_shell_command(
+                "/bin/busybox cat /tmp_bt/a7r3_fsys_probe_result.txt"))
+        self.assertEqual(mod.BASE.RESULT_PATH, old)
+        self.assertFalse(mod.BASE.allowed_shell_command(
+            "/bin/busybox cat /tmp_bt/a7r3_persist_smoke_result.txt"))
+
+
+if __name__ == "__main__":
+    unittest.main()

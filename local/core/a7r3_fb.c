@@ -29,6 +29,7 @@ static volatile int g_guard_active;
 
 static volatile unsigned long *g_ioctl_got;
 static ioctl_fn g_orig_ioctl;
+static int g_ioctl_installed_once;
 static volatile unsigned g_ioh_calls;
 static volatile unsigned g_ioh_repairs;
 
@@ -158,6 +159,16 @@ int a7r3_fb_open(void)
 
 void a7r3_fb_close(void)
 {
+    /* Do not unmap the display rings after the ioctl hook has ever been
+     * installed.  Restoring the GOT does not prove that no native thread is
+     * still inside ioctl_hook_fn; a short sleep is not a quiescence guarantee
+     * and unmapping under such a caller would be a use-after-free.  The .so is
+     * never unloaded before a cold boot, so keeping a few MiB mapped is the
+     * safe choice.  Failed opens before any hook was installed still clean up. */
+    if (g_ioctl_installed_once) {
+        a7r3_log_str("SDK_FB_CLOSE_KEEPMAP=1\n");
+        return;
+    }
     g_guard_active = 0;
     g_pack_ready = 0;
     a7r3_dsb();
@@ -1328,6 +1339,7 @@ int a7r3_fb_install_ioctl_hook(void)
     if (orig < libc_lo || orig > libc_lo + 0x200000UL)
         return -3;
     g_orig_ioctl = (ioctl_fn)orig;
+    g_ioctl_installed_once = 1;
     a7r3_dsb();
     *slot = (unsigned long)(uintptr_t)&ioctl_hook_fn;
     a7r3_dsb();

@@ -855,6 +855,12 @@ class SonySenserDevice(SonyUsbDevice):
   while True:
    l = max(minSize - self.SenserPacketHeader.size, 0)
    d = self.driver.read(self.SenserPacketHeader.size + l)
+   # A response >= SenserMaxSize is split in several packets; a bulk transfer that is an exact
+   # multiple of the endpoint size is followed by a zero-length packet. Skip those before the next header.
+   for _ in range(8):
+    if d:
+     break
+    d = self.driver.read(self.SenserPacketHeader.size + l)
    header = self.SenserPacketHeader.unpack(d)
    if header.sequence != self._sequence:
     raise Exception('Wrong senser sequence')

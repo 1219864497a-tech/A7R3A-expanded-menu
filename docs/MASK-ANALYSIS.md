@@ -77,6 +77,41 @@ blx    r3
 | `+griddraw,griddraw2`（彼时 `set_size` 未加门） | **卡死** |
 | `+griddraw,griddraw2,gd1`（只调 `lines_set_num`） | **卡死** |
 
+### 2026-12-20 复核：修正递归包装后，实际调用仍会卡死
+
+- 发现 `tools/port_patches.py` 先插入 WRAPPERS、再做 BULK 名称替换，会把包装函数
+  内部的 `g_lines_set_num/g_lines_draw/g_sprite_set_color` 也替换成自己（未开探针门时
+  什么都不做，开了探针门则递归）。已把顺序改为先替换真实调用点、后插入包装函数，并
+  用构建源码确认包装函数调用的是原来的 g_* 函数指针。
+- 随后在真机 A7R3A 上预创建 `griddraw,griddraw2,gd0,gd2,gd3` 并进入实时取景，
+  相机出现“让我检查所连接设备”/卡死迹象，重新可见时已回 `0D99`，`/tmp_bt` 随 RAM
+  清空、没有 `addon.log`。这与此前 `griddraw`/`gd1` 的卡死记录一致。
+- 之前看到的 `SDK_MASK_DRAW=0x302801e0/0x312801e0` **只表示钩子走到日志行**；
+  在 gd 门未开（或包装函数递归版本未开 gd 门）时，行数/画线/颜色调用可能是空操作，
+  **不能作为“已可见绘制”的证据**。
+- 结论：`grid` 仅安装（不设 `griddraw/griddraw2/gd*`）是安全的安装级证据；任何
+  真正绘制探针门（`addon_griddraw*`、`addon_gd0..3`、`addon_gridsize`）都**禁止在
+  未定死 `Pas_Grid`/lines 对象布局前启用**。目前画幅遮罩是未完成、默认不可见的功能，
+  不得将 ratio/style 设置成功或 `SDK_MASK_DRAW` 日志当作验收通过。
+
+### 2026-12-21 修复与实机可见性（已解决上述冻结）
+
+- 完整证据与布局见 [MASK-LAYOUT-FINDINGS.md](MASK-LAYOUT-FINDINGS.md)。
+- 根因已确认/修复：
+  - `gd0` 仅写 count byte、跳过 `initSprite` -> `Sprite::setRectPos` 越界，已删除该分支；
+  - `g_pas_grid_set_size(0x5447DD)` 只是 area setter，不是 setSize，且是额外调用，已从
+    runtime path 完全移除（0x5447DD 定义保留，但不再调用）；
+  - 删除 `fm_applied>=12` 与同比例 early-return，改为每次 grid update 后重新
+    set_num/drawLine/setColor；坐标参数改为 uint32_t 位模式直传。
+- `local/modules/a7r3_frame_mask.c` 是新的完整局部 override。
+- 实机 staged：griddraw→griddraw2→gd1→gd2→gd3 全部无 fault/无冻结；
+  只差最后可见性时发现原生把 dispState 留在 0；恢复 fork 原有
+  `if (!orig_disp) g_set_disp_state(pas_grid,1)` 后，**用户确认画面上出现 1:1 半透明遮罩**。
+  最终确认日志：`SDK_MASK_DRAW=0x202801e0`、
+  `SDK_MASK_DISP=0x400`（orig_disp=0，当前 line count=4），SDK_FAULT=0。
+- 已验证的是 1:1 半透明这一组合；其它比例/纯黑/仅框线仍需逐项目视确认。
+  安全上仍建议只按需开已验证的 gate，不把未确认的比例当已完成。
+
 ## 三、尚未确定的关键点
 
 1. `act_grid + 0x1BC` 处那个对象的**确切类**（有独立 vptr，位于 vu2 数据段）；

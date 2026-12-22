@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -98,11 +99,16 @@ def main() -> int:
         print("\nstill on A7R3 addresses (need a resolver pass):")
         for rel, key, val in stats["TODO"]:
             print(f"  {rel:<34} {key:<30} 0x{val:08X}")
-    Path(HERE / "merge_report.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
+    # The report is diagnostic only.  On locked-down Windows checkouts the
+    # tools/ directory can be readable while new files there are denied;
+    # the rebased source tree has already been written, so do not turn a
+    # report write failure into a build failure.
+    try:
+        Path(HERE / "merge_report.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
+    except OSError as exc:
+        print(f"warning: merge report not written: {exc}", file=sys.stderr)
     return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-

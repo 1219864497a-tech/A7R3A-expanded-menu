@@ -156,13 +156,88 @@ if (-not $py) {
 Write-Host ("[*] python : " + $py) -ForegroundColor DarkGray
 Update-EmbeddedPth $py
 
+# ---------------------------------------------------------------- host helpers
+$env:PYTHONPATH = "$root\.toolchain;$root\host;$root\host\vendor"
+$env:PYTHONIOENCODING = "utf-8"
+$lastLog = Join-Path $root "build\last.log"
+
+# 一键注入的驱动策略：绑 libusb-win32 1.2.7.3 → 注入 → 结束/失败都还原原生驱动。
+# 想保留驱动（下次注入更快）就在仓库根放一个 keep-driver.txt。
+# 标记必须写在脚本作用域：函数里的普通赋值只会改局部副本，导致 finally 重复还原。
+$script:driverBoundHere = $false
+$script:driverRestoreRc = 0
+
+function Invoke-Py {
+    param([string[]]$PyArgs, [switch]$Elevated)
+    if ($Elevated) {
+        $argLine = ($PyArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+        $p = Start-Process -FilePath $py -ArgumentList $argLine -Verb RunAs -Wait -PassThru
+        return $p.ExitCode
+    }
+    $errFile = Join-Path $env:TEMP "a7r3a_py_err.txt"
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $py @PyArgs 2>$errFile | Write-Host
+    $rc = $LASTEXITCODE
+    $ErrorActionPreference = $prev
+    if ($rc -ne 0 -and (Test-Path $errFile)) {
+        Get-Content $errFile -Tail 2 | ForEach-Object { Write-Host "   $_" -ForegroundColor DarkYellow }
+    }
+    return $rc
+}
+
+# 只读采集相机状态（stdout+stderr），由调用方写成 UTF-8 日志再做 verdict。
+# PS 5.1 的 Tee-Object 默认写 UTF-16LE，addon_log.py 按 UTF-8 读会把 PASS 误判成 WARN。
+function Get-StatusDump {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $text = (& $py "$root\host\r3a_inject.py" --status 2>&1 | Out-String)
+        $rc = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    return [pscustomobject]@{ Text = [string]$text; ExitCode = $rc }
+}
+
+function Save-StatusLog([string]$Text) {
+    $dir = Split-Path -Parent $lastLog
+    if (-not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($lastLog, $Text, $utf8)
+}
+
+function Restore-DriverIfBound {
+    if (-not $script:driverBoundHere) { return }
+    if (Test-Path (Join-Path $root 'keep-driver.txt')) {
+        Write-Host "`n[*] keep-driver.txt 存在：保留 libusb 驱动（下次注入更快）。" -ForegroundColor DarkGray
+        Write-Host "     要读卡：删除该文件后跑一次 .\test.ps1 -Restore" -ForegroundColor DarkGray
+        $script:driverBoundHere = $false
+        return
+    }
+    Write-Host "`n[*] 注入结束：把相机驱动还给 Windows（可立即读卡/看照片）..." -ForegroundColor Yellow
+    $restoreRc = Invoke-Py @("$root\host\win_usb_driver.py", "restore")
+    if ($restoreRc -eq 0) {
+        $script:driverBoundHere = $false
+        $script:driverRestoreRc = 0
+    } else {
+        $script:driverRestoreRc = $restoreRc
+        Write-Host "[X] 驱动还原未完成（exit=$restoreRc）；保留驱动所有权记录，请修复后重跑 .\test.ps1 -Restore。" -ForegroundColor Red
+    }
+    & $py "$root\host\win_usb_driver.py" status
+}
+
+try {
+
 # ---------------------------------------------------------------- one-click
 # Everything the desktop launcher needs lives here (PowerShell is far more
 # reliable than a .cmd with Chinese paths and escaped quotes).
 if ($OneClick) {
     try { Start-Transcript -Path (Join-Path $root "inject-log.txt") -Append -Force | Out-Null } catch { }
-    Write-Host "=== A7R3A 拓展菜单 V1.71（STAPLE · 实时浮窗 · LUT 200% · .zplook） ===" -ForegroundColor Cyan
-    Write-Host "    纯 RAM 注入 · 低风险 · 未固化（拔电池即恢复）" -ForegroundColor DarkGray
+    Write-Host "=== A7R3A 拓展菜单 V1.80（相册波形 · 5GHz WiFi · STAPLE） ===" -ForegroundColor Cyan
+    Write-Host "    相机侧纯 RAM 注入（Windows 驱动临时切换并还原）" -ForegroundColor DarkGray
     Write-Host ""
 
     $devs = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
@@ -191,6 +266,10 @@ if ($OneClick) {
         if ($isAdminNow) {
             Write-Host ("[*] 检测到过期的临时驱动名: " + ($staleTemp -join ", ")) -ForegroundColor Yellow
             Write-Host "    按 ILCE-7RM3A 重新绑定（这次会带正确型号名）..." -ForegroundColor Yellow
+            # The rebind below changes the driver store/binding.  Arm the
+            # finally-cleanup before the first mutating call, so later model/PID
+            # gates that exit early still restore the native driver.
+            $script:driverBoundHere = $true
             & $py "$root\host\win_usb_driver.py" restore | Out-Host
             & $py "$root\host\win_usb_driver.py" install-msc | Out-Host
             Start-Sleep -Seconds 2
@@ -206,40 +285,29 @@ if ($OneClick) {
         }
     }
     Write-Host ("[*] 检测到型号   : " + ($models -join " / "))
-    $isA7R3A = $false
+    $looksLikeA7R3A = $false
     $named = $false
     foreach ($m in $models) {
         if ($m -match 'ILCE') { $named = $true }
-        if ($m -match 'ILCE-7RM3A' -or $m -match 'ILCE7RM3A' -or $m -match '7RM3A') { $isA7R3A = $true }
+        if ($m -match '(?<![A-Z0-9])ILCE[-_]?7RM3A(?![A-Z0-9])') { $looksLikeA7R3A = $true }
     }
-    if (-not $named) {
-        # Service mode / temporary driver reports a placeholder name, so the model
-        # cannot be read here; the injector verifies it over the protocol.
-        Write-Host "[!] PnP 读不到型号（Service Mode 或临时 libusb 驱动）—— 改由注入器在线校验。" -ForegroundColor Yellow
-        $isA7R3A = $true
-    }
-    if (-not $isA7R3A) {
+    if ($named -and -not $looksLikeA7R3A) {
         Write-Host ""
-        Write-Host "[X] 型号校验失败：本工具只支持 ILCE-7RM3A（A7R3A）。" -ForegroundColor Red
+        Write-Host "[X] PnP 型号明显不是 ILCE-7RM3A：本工具只支持 A7R3A。" -ForegroundColor Red
         Write-Host "    检测到的型号：$($models -join ', ')" -ForegroundColor Red
-        # 名字里有 ILCE 却没有 A：要么是过期的临时驱动名，要么真是 A7R3。
-        # 注入器的在线校验只要求 "ILCE-7RM3"（A7R3 也过），所以这一道门不能放宽 ——
-        # 只能把话说明白，让用户知道下一步是"重绑"而不是"拔电池"。
-        if (@($models | Where-Object { $_ -match 'ILCE' }).Count -gt 0) {
-            Write-Host "    名字里有 ILCE 但没有机型后缀 A：可能是过期的临时驱动名（少了 A）。" -ForegroundColor Yellow
-            Write-Host "    以管理员身份重跑一次（一键注入.cmd），脚本会按 ILCE-7RM3A 重绑驱动。" -ForegroundColor Yellow
-            Write-Host "    如果重绑后仍是 ILCE-7RM3，那就是 A7R3 而不是 A7R3A —— 请勿注入。" -ForegroundColor Yellow
-        } else {
-            Write-Host "    A7R3 / A7M3 / 其它机型请勿注入（偏移完全不同，会异常）。" -ForegroundColor Yellow
-        }
+        Write-Host "    如果重绑后仍是 ILCE-7RM3，那就是 A7R3 而不是 A7R3A —— 请勿注入。" -ForegroundColor Yellow
         try { Read-Host "按回车退出" | Out-Null } catch { }
         exit 4
     }
-    Write-Host "[OK] 型号校验通过：ILCE-7RM3A" -ForegroundColor Green
-    if (-not ($pids -contains "0D99" -or $pids -contains "0336")) {
+    if ($named) {
+        Write-Host "[*] PnP 名称是 A7R3A 候选；最终身份以相机 CameraInfo 在线校验为准。" -ForegroundColor Yellow
+    } else {
+        Write-Host "[!] PnP 读不到可信型号；绑定驱动后将由相机 CameraInfo 在线校验，读不到即中止。" -ForegroundColor Yellow
+    }
+    if (-not ($pids -contains "0D99" -or ($Force -and $pids -contains "0336"))) {
         Write-Host "[X] 相机不在「大容量存储」模式。" -ForegroundColor Red
         Write-Host "    请在相机上：MENU -> 设置 -> USB连接 -> 大容量存储" -ForegroundColor Yellow
-        Write-Host "    然后重新双击本脚本。" -ForegroundColor Yellow
+        Write-Host "    然后重新双击本脚本。若相机已在 Service Mode，只有已独立确认机型/固件时才可加 -Force。" -ForegroundColor Yellow
         try { Read-Host "按回车退出" | Out-Null } catch { }
         exit 3
     }
@@ -247,11 +315,13 @@ if ($OneClick) {
     Write-Host ""
     Write-Host "  ------------------------------------------------------------" -ForegroundColor Yellow
     Write-Host "  风险说明（读完再继续）" -ForegroundColor Yellow
-    Write-Host "    * 纯 RAM 注入：只写入相机临时内存 /tmp_bt，不写 Flash、" -ForegroundColor Yellow
-    Write-Host "      不改固件、不留任何持久化痕迹。" -ForegroundColor Yellow
+    Write-Host "    * 相机侧纯 RAM 注入：只写入 /tmp_bt 与运行中内存，不写相机 Flash。" -ForegroundColor Yellow
+    Write-Host "      Windows 会临时切换 USB 驱动，结束时只还原本工具安装的驱动包；中途强杀可能残留驱动。" -ForegroundColor Yellow
+    Write-Host "      驱动没还原时运行 .\test.ps1 -Restore；拔电池只清相机侧 RAM，不会还原 Windows 驱动。" -ForegroundColor Yellow
     Write-Host "    * 注入过程中画面可能卡顿、按键短暂无响应，属正常现象。" -ForegroundColor Yellow
-    Write-Host "    * 出现任何异常：拔掉电池，等 10 秒再装回，相机即完全恢复。" -ForegroundColor Yellow
-    Write-Host "    * 一次开机只能注入一次，重复注入会提示 ALREADY_LOADED。" -ForegroundColor Yellow
+    Write-Host "    * 相机出现异常：拔掉电池，等 10 秒再装回，相机侧即恢复；Windows 驱动未还原则运行 -Restore。" -ForegroundColor Yellow
+    Write-Host "    * 同一次开机只保留一个菜单模块实例。重注前先运行「卸载.cmd」并确认成功，否则会提示 ALREADY_LOADED。" -ForegroundColor Yellow
+    Write-Host "      FL4 内核模块没有卸载路径，更新 .ko 仍必须拔电池冷启动。" -ForegroundColor Yellow
     Write-Host "  ------------------------------------------------------------" -ForegroundColor Yellow
     Write-Host ""
     Write-Host "  按任意键开始注入（Ctrl+C 取消）..." -ForegroundColor Cyan
@@ -263,29 +333,6 @@ if ($OneClick) {
     $So = Resolve-ModulePath $So $Build -DefaultLut
     if (-not $Kmod) { $Kmod = Join-Path $root "prebuilt\a7r3_fl4_r3a.ko" }
     if (-not $Gates) { $Gates = "lut" }
-}
-
-# $py 已在文件开头解析（找不到时会提示自动下载嵌入式版）
-$env:PYTHONPATH = "$root\.toolchain;$root\host;$root\host\vendor"
-$env:PYTHONIOENCODING = "utf-8"
-
-function Invoke-Py {
-    param([string[]]$PyArgs, [switch]$Elevated)
-    if ($Elevated) {
-        $argLine = ($PyArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
-        $p = Start-Process -FilePath $py -ArgumentList $argLine -Verb RunAs -Wait -PassThru
-        return $p.ExitCode
-    }
-    $errFile = Join-Path $env:TEMP "a7r3a_py_err.txt"
-    $prev = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    & $py @PyArgs 2>$errFile | Write-Host
-    $rc = $LASTEXITCODE
-    $ErrorActionPreference = $prev
-    if ($rc -ne 0 -and (Test-Path $errFile)) {
-        Get-Content $errFile -Tail 2 | ForEach-Object { Write-Host "   $_" -ForegroundColor DarkYellow }
-    }
-    return $rc
 }
 
 function Show-Verdict {
@@ -303,25 +350,29 @@ function Show-Verdict {
 # ---------------------------------------------------------------- 0. driver state
 Write-Host "=== driver state ===" -ForegroundColor Cyan
 & $py "$root\host\win_usb_driver.py" status
-if ($Status) { return }
+$statusRc = $LASTEXITCODE
+if ($Status) { exit $statusRc }
 
 # ---------------------------------------------------------------- 1. log only
 if ($Log) {
     Write-Host "`n[*] reading /tmp_bt/addon.log ..." -ForegroundColor Cyan
-    $prev = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    & $py "$root\host\r3a_inject.py" --status 2>&1 | Tee-Object -FilePath "$root\build\last.log" | Write-Host
-    $ErrorActionPreference = $prev
-    Show-Verdict "$root\build\last.log" | Out-Null
-    return
+    $dump = Get-StatusDump
+    Save-StatusLog $dump.Text
+    Write-Host $dump.Text
+    $logRc = Show-Verdict $lastLog
+    if ($dump.ExitCode -ne 0) {
+        Write-Host "[X] 读取相机状态失败（exit=$($dump.ExitCode)）；本次日志判定不可信。" -ForegroundColor Red
+        if ($logRc -eq 0) { $logRc = 1 }
+    }
+    exit $logRc
 }
 
 # ---------------------------------------------------------------- 2. driver actions
 if ($Restore) {
     Write-Host "`n[*] restoring native Windows drivers (UAC once) ..." -ForegroundColor Yellow
-    Invoke-Py @("$root\host\win_usb_driver.py", "restore") -Elevated | Out-Null
+    $restoreRc = Invoke-Py @("$root\host\win_usb_driver.py", "restore") -Elevated
     & $py "$root\host\win_usb_driver.py" status
-    return
+    exit $restoreRc
 }
 
 if ($Arm) {
@@ -330,40 +381,25 @@ if ($Arm) {
     if (-not (Test-Path $zadig)) {
         Write-Host "[X] 找不到 $zadig" -ForegroundColor Red
         Write-Host "    可从 https://github.com/pbatard/libwdi/releases/download/v1.5.0/zadig-2.8.exe 取" -ForegroundColor Yellow
-        return
+        exit 1
     }
     Write-Host "    Zadig 里：Options → List All Devices → 选 Sony 相机（VID 054C / PID 0D99）" -ForegroundColor Gray
     Write-Host "              驱动栏选 libusb-win32 (v1.2.7.3) → Replace Driver" -ForegroundColor Gray
     Start-Process -FilePath $zadig -Verb RunAs -Wait 2>$null
     & $py "$root\host\win_usb_driver.py" status
-    return
+    $armRc = $LASTEXITCODE
+    exit $armRc
 }
 
 if ($Quit) {
     Write-Host "`n[*] unloading module ..." -ForegroundColor Cyan
-    # --quit 现在会顺手删掉 addon_live/addon_quit/addon_off 三个标记，
-    # 所以卸载完可以直接再 -OneClick，不需要拔电池。
-    Invoke-Py @("$root\host\r3a_inject.py", "--quit") | Out-Host
-    return
-}
-
-# ---------------------------------------------------------------- 2b. one-click driver helpers
-# 一键注入的驱动策略（与上游 Kevin 的 SonyDriverGuard 同思路）：
-#   自提权 → 本脚本 auto-bind 绑 libusb-win32 1.2.7.3 →
-#   注入时把 on_wait_senser 接进 deploy_ram 的等待循环（相机切到 Service Mode
-#   0x0336 时补绑）→ 结束/失败都调用 Restore-DriverIfBound 还原原生驱动。
-# 想保留驱动（下次注入更快）就在仓库根放一个 keep-driver.txt。
-$driverBoundHere = $false
-function Restore-DriverIfBound {
-    if (-not $driverBoundHere) { return }
-    if (Test-Path (Join-Path $root 'keep-driver.txt')) {
-        Write-Host "`n[*] keep-driver.txt 存在：保留 libusb 驱动（下次注入更快）。" -ForegroundColor DarkGray
-        Write-Host "     要读卡：删除该文件后跑一次 .\test.ps1 -Restore" -ForegroundColor DarkGray
-        return
+    # --quit 收到模块的逐项撤销确认后才清理控制标记；未确认会返回非零并保留 addon_live。
+    $quitRc = Invoke-Py @("$root\host\r3a_inject.py", "--quit")
+    if ($quitRc -ne 0) {
+        Write-Host "[X] 模块没有确认完成撤销（exit=$quitRc）；不要重新注入，请冷启动相机。" -ForegroundColor Red
+        exit $quitRc
     }
-    Write-Host "`n[*] 注入结束：把相机驱动还给 Windows（可立即读卡/看照片）..." -ForegroundColor Yellow
-    Invoke-Py @("$root\host\win_usb_driver.py", "restore") | Out-Null
-    & $py "$root\host\win_usb_driver.py" status
+    exit 0
 }
 
 # ---------------------------------------------------------------- 3. inject
@@ -376,6 +412,9 @@ if (-not (Test-Path -LiteralPath $So)) {
         Write-Host "    先跑 .\build.ps1，或用 -So / -Build 指定。" -ForegroundColor Yellow
     }
     throw "module not found: $So"
+}
+if ($Kmod -ne "" -and -not (Test-Path -LiteralPath $Kmod)) {
+    throw "kernel module not found: $Kmod（尚未改动驱动）"
 }
 
 # ---------------------------------------------------------------- 3a. driver bind
@@ -390,16 +429,19 @@ if ($OneClick) {
     } catch { }
     if ($isAdmin) {
         Write-Host "`n[*] 相机驱动：需要时自动绑定 libusb-win32 1.2.7.3（Zadig 2.8 同款）..." -ForegroundColor Yellow
+        # Mark as touched BEFORE the call: a failed add-driver can leave a
+        # driver-store package or a partially bound device behind.
+        $script:driverBoundHere = $true
         $bindRc = Invoke-Py @("$root\host\win_usb_driver.py", "auto-bind")
         if ($bindRc -ne 0) {
             Write-Host ""
-            Write-Host "[X] 自动绑定驱动失败，注入中止（相机应仍是原生驱动，可直接读卡）。" -ForegroundColor Red
+            Write-Host "[X] 自动绑定驱动失败，注入中止。脚本会尝试还原本次改动过的驱动。" -ForegroundColor Red
+            Write-Host "    若下面提示还原未完成，请重跑 .\test.ps1 -Restore。" -ForegroundColor Yellow
             Write-Host "    首次使用请用随包 Zadig 2.8 手动绑一次，之后就能全自动：" -ForegroundColor Yellow
             Write-Host "    host\win_driver\zadig-2.8.exe → Options → List All Devices → 选 Sony 相机（054C:0D99）" -ForegroundColor Gray
             Write-Host "    → 驱动栏选 libusb-win32 (v1.2.7.3) → Replace Driver" -ForegroundColor Gray
-            return
+            exit 1
         }
-        $driverBoundHere = $true
     } else {
         Write-Host "`n[!] 当前窗口不是管理员：无法自动绑定驱动。" -ForegroundColor Yellow
         Write-Host "    请用 一键注入.cmd（它会自己提权）。" -ForegroundColor Yellow
@@ -434,8 +476,7 @@ if ($probe -match 'addon_live') {
         Write-Host "       (if you just ran -Quit: the marker is now removed by --quit," -ForegroundColor DarkGray
         Write-Host "        so re-run this script instead of pulling the battery)" -ForegroundColor DarkGray
         Write-Host "       (Add -Force only if you really power-cycled.)" -ForegroundColor DarkGray
-        Restore-DriverIfBound
-        return
+        exit 1
     }
     Write-Host "       -Force: continuing anyway." -ForegroundColor Yellow
 }
@@ -443,24 +484,38 @@ if ($probe -match 'addon_live') {
 # ---------------------------------------------------------------- 3b. kernel module
 # FL4 LUT 内核模块：先于 .so 加载，这样 .so 初始化时就能看到"内核就绪"，
 # LUT 页直接可用。它只改 RAM 里已载入的 av-cam（5 个站点），拔电池即恢复。
-# 模块加载失败不算致命：菜单照常可用，只是 LUT 页无效。
+# 内核模块必须明确报告 installed 5/5 hooks；部分安装/加载失败会中止 .so 注入。
+$modelVerifiedInSession = $false
 if ($Kmod -ne "") {
-    if (-not (Test-Path $Kmod)) { throw "kernel module not found: $Kmod" }
     $kh = (Get-FileHash $Kmod -Algorithm SHA256).Hash.Substring(0, 16)
     Write-Host "`n[*] kmod   : $Kmod" -ForegroundColor Cyan
     Write-Host "    sha256 : $kh..."
     $prev = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
-    $kout = (& $py "$root\host\r3a_inject.py" --kmod $Kmod 2>&1 | Out-String)
+    $kmodArgs = @("$root\host\r3a_inject.py", "--kmod", $Kmod)
+    if ($Force) { $kmodArgs += "--force" }
+    $kout = (& $py @kmodArgs 2>&1 | Out-String)
+    $kmodRc = $LASTEXITCODE
     $ErrorActionPreference = $prev
     Write-Host $kout
-    if ($kout -match 'RC_0') {
-        Write-Host "[OK] FL4 内核模块已加载（5 个钩子全部安装）" -ForegroundColor Green
-    } elseif ($kout -match 'File exists|already|ALREADY|Busy') {
-        Write-Host "[!] 本次开机已加载过 FL4 内核模块 —— 跳过，继续注入 .so" -ForegroundColor Yellow
+    if ($kout -match '\[OK\].*ILCE-7RM3A') {
+        # The kmod step validated the body through CameraInfo while it was
+        # still a Mass-Storage device.  The next process sees it as a Senser
+        # node (no identity query), so carry this one-session proof forward.
+        $modelVerifiedInSession = $true
+    }
+    if ($kmodRc -eq 0 -and $kout -match '(?m)^FL4_READY_5_OF_5\s*$') {
+        Write-Host "[OK] FL4 内核模块确认 installed 5/5 hooks。" -ForegroundColor Green
+    } elseif ($kmodRc -eq 5 -and $kout -match 'File exists|already loaded|already exists|already inserted|module is already') {
+        Write-Host "[!] 本次开机已有 FL4 内核模块；insmod 未执行。无法从该输出重新证明其完整性，继续使用现有模块。" -ForegroundColor Yellow
+        Write-Host "    若此前出现过部分安装/异常，请拔电池冷启动后再注入；本次不会声称 5/5。" -ForegroundColor Yellow
+    } elseif ($kmodRc -eq 0) {
+        Write-Host "[X] kmod 步骤返回 0，但没有独立的 FL4_READY_5_OF_5 准入标记；拒绝继续注入 .so。" -ForegroundColor Red
+        exit 6
     } else {
-        Write-Host "[!] FL4 内核模块未加载：LUT 页不可用，其它功能不受影响。" -ForegroundColor Yellow
-        Write-Host "    原因看 dmesg 里的 a7r3_fl4: 行（gate FAILED / patch failed / sys_call_table ...）" -ForegroundColor DarkYellow
+        Write-Host "[X] FL4 内核模块未通过 5/5 准入检查（rc=$kmodRc）；不再继续注入 .so（避免半初始化状态）。" -ForegroundColor Red
+        Write-Host "    原因看上面 dmesg 中的 a7r3_fl4: 行（gate FAILED / patch failed / sys_call_table ...）。" -ForegroundColor Yellow
+        exit 6
     }
 }
 
@@ -478,25 +533,58 @@ if ($Gates -ne "") {
     Remove-Item Env:\A7R3A_GATES -ErrorAction SilentlyContinue
 }
 
-$rc = Invoke-Py @("$root\host\r3a_inject.py", "--so", (Resolve-Path $So).Path)
+$injectArgs = @("$root\host\r3a_inject.py", "--so", (Resolve-Path $So).Path)
+if ($modelVerifiedInSession) {
+    $injectArgs += "--model-verified"
+    Write-Host "[*] 使用本会话前一步 CameraInfo 通过的机型校验结果（Service Mode 无 CameraInfo）。" -ForegroundColor DarkGray
+}
+if ($Force) { $injectArgs += "--force" }
+$rc = Invoke-Py $injectArgs
 if ($rc -ne 0) {
     Write-Host "`n[FAIL] injector exit=$rc" -ForegroundColor Red
     Write-Host "  1) camera on, USB = Mass Storage (not MTP), cable in" -ForegroundColor Yellow
     Write-Host "  2) driver bind failed?  run  .\test.ps1 -Arm   (Zadig 2.8, first time only)" -ForegroundColor Yellow
     Write-Host "  3) to read a previous run's log:        .\test.ps1 -Log" -ForegroundColor Yellow
-    Restore-DriverIfBound
-    return
+    exit $rc
 }
 
 # ---------------------------------------------------------------- 4. verdict
-$prev = $ErrorActionPreference
-$ErrorActionPreference = "Continue"
-& $py "$root\host\r3a_inject.py" --status 2>&1 | Tee-Object -FilePath "$root\build\last.log" | Out-Null
-$ErrorActionPreference = $prev
-$verdictRc = Show-Verdict "$root\build\last.log"
+# Installation runs asynchronously in the camera worker.  Poll for its
+# terminal marker (or terminal failure) instead of grading one early snapshot.
+$verdictTimeoutSec = 60
+if ($env:A7R3A_VERDICT_TIMEOUT_SEC -match '^\d+$') {
+    $verdictTimeoutSec = [Math]::Max(5, [Math]::Min(300, [int]$env:A7R3A_VERDICT_TIMEOUT_SEC))
+}
+$verdictTimedOut = $false
+$verdictDeadline = (Get-Date).AddSeconds($verdictTimeoutSec)
+while ($true) {
+    $dump = Get-StatusDump
+    if ($dump.ExitCode -ne 0) { break }
+    if ($dump.Text -match 'SDK_INSTALL_COMPLETE|SDK_INIT_ABORT|SDK_PREFLIGHT_ABORT|SDK_ALREADY_LOADED|SDK_DRY_ONLY_OK|SDK_A7R3A_PORT_QUIT') { break }
+    if ((Get-Date) -ge $verdictDeadline) { $verdictTimedOut = $true; break }
+    Start-Sleep -Milliseconds 250
+}
+Save-StatusLog $dump.Text
+$verdictRc = Show-Verdict $lastLog
+if ($dump.ExitCode -ne 0) {
+    Write-Host "`n[FAIL] 读取相机状态失败（exit=$($dump.ExitCode)）；无法证明注入后的状态。" -ForegroundColor Red
+    if ($verdictRc -eq 0) { $verdictRc = 1 }
+}
 
-# The verdict is advisory (WARN just means "no hook hits yet"). The one-click
-# launcher must key its colour off the *injection* result, not the summary.
+# The final log is the admission gate, not an advisory.  Green output is only
+# allowed after the live-state checks pass; WARN/FAIL means the camera state
+# could not be proven and must not be presented as success.
+if ($verdictRc -ne 0) {
+    if ($verdictTimedOut) {
+        Write-Host "`n[WAIT] 等待 $verdictTimeoutSec 秒仍未见终态标记，可能仍在进行 LUT/SD 初始化。" -ForegroundColor Yellow
+        Write-Host "       未证明成功，也未证明崩溃；不要立即重复注入。先用 .\test.ps1 -Log 查看，必要时再冷启动。" -ForegroundColor Yellow
+    } else {
+        Write-Host "`n[FAIL] 注入后的状态未通过日志校验（exit=$verdictRc）。" -ForegroundColor Red
+        Write-Host "       不要按“成功”使用；先导出日志（.\test.ps1 -Log）并拔电池冷启动。" -ForegroundColor Yellow
+    }
+    try { Stop-Transcript | Out-Null } catch { }
+    exit $verdictRc
+}
 if ($OneClick) {
     Write-Host "   ====================================================================" -ForegroundColor Green
     Write-Host " ####  #   #   ####   ####  #####   ####   ####  #####  #   #  #" -ForegroundColor Green
@@ -506,32 +594,15 @@ if ($OneClick) {
     Write-Host "####    ###    ####   ####  #####  ####   ####   #       ###   #####" -ForegroundColor Green
     Write-Host "   ====================================================================" -ForegroundColor Green
     Write-Host ""
-    Write-Host "  [OK] Module injected. Press MENU on the camera -> 7th tab." -ForegroundColor Green
-    Write-Host "  [OK] 注入成功：相机上按 MENU，第 7 个大类就是拓展菜单。" -ForegroundColor Green
-    Write-Host "  [OK] 第 1 页 = 基础开关；第 2 页 = 音效二级菜单 / LUT 参数二级菜单 / LUT 风格 / 刷新 LUT" -ForegroundColor Green
-    Write-Host "  Unload: 卸载.cmd   |   Any trouble: pull the battery for 10 s." -ForegroundColor DarkGray
+    Write-Host "  [OK] 注入完成并通过日志校验；相机上按 MENU -> 第 7 个大类。" -ForegroundColor Green
+    Write-Host "  [OK] 卸载：卸载.cmd；异常：拔电池 10 秒冷启动。" -ForegroundColor DarkGray
     try { Stop-Transcript | Out-Null } catch { }
+}
+exit 0
+} finally {
     Restore-DriverIfBound
-    exit 0
+    # An exit from a finally block overrides the pending exit code in
+    # Windows PowerShell 5.1.  Surface a failed driver restore even when the
+    # injection itself would otherwise return green/0.
+    if ($script:driverRestoreRc -ne 0) { exit $script:driverRestoreRc }
 }
-exit $verdictRc
-
-
-
-
-# ---------------------------------------------------------------- one-click tail
-if ($OneClick) {
-    Write-Host ""
-    Write-Host "   #      #   #  #      #      #      #      #      #      #   #  #" -ForegroundColor Green
-    Write-Host "       #  #   #  #      #      #          #      #  #      #   #  #" -ForegroundColor Green
-    Write-Host ""
-    Write-Host "[OK] 注入完成 —— 相机上按 MENU，第 7 个大类就是拓展菜单。" -ForegroundColor Green
-    Write-Host "     卸载：双击 卸载.cmd   异常：拔电池 10 秒即可完全恢复" -ForegroundColor DarkGray
-    try { Stop-Transcript | Out-Null } catch { }
-    exit 0
-}
-
-
-
-
-

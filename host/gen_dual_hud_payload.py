@@ -244,7 +244,11 @@ def pull_uxc_from_camera(force: bool = False) -> bytes:
 
     require_usb_runtime()
     with open_usb_drivers() as driver:
-        dev = ensure_service_terminal(driver, force=force)
+        # Read-only pull of viewStlrec.uxc; it is safe to run while the camera
+        # is already in Service Mode (no CameraInfo query there).  The bytes
+        # are still validated against the A7R3 v3.10 fingerprint by
+        # patch_viewstlrec() before they can become a payload.
+        dev = ensure_service_terminal(driver, force=force, require_model=False)
         backend = SenserPlatformBackend(SonySenserCamera(dev))
         sh = lambda cmd, timeout=15: shell_command(dev, cmd, timeout=timeout)
         return read_camera_file_verified(backend, sh, CAMERA_UXC_PATH)
@@ -318,7 +322,11 @@ def main() -> int:
         help="Write legacy C header src/a7r3_dual_hud_payload.local.h instead of build/dual_hud_payload.bin",
     )
     ap.add_argument("--out", type=Path, default=None, help=f"Output file (default: {DEFAULT_BIN_OUT})")
-    ap.add_argument("--force", action="store_true", help="Bypass camera model check when using --from-camera")
+    ap.add_argument(
+        "--force",
+        action="store_true",
+        help="兼容旧参数；--from-camera 只读拉取不做在线机型门禁（UXC 仍按 A7R3 v3.10 指纹校验）",
+    )
     args = ap.parse_args()
 
     try:

@@ -1,6 +1,7 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Pure-RAM deployer for A7R3 extension menu shared libraries (/tmp_bt only, zero flash writes)."""
 import argparse
+import base64
 import hashlib
 import io
 import os
@@ -16,6 +17,19 @@ SDK_DIR = TOOLS_DIR.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 from env_config import load_local_env  # noqa: E402
+from camera_identity import (  # noqa: E402
+    CameraIdentityError,
+    SUPPORTED_FIRMWARE_BUILD,
+    SUPPORTED_MODEL,
+    query_camera_model,
+    validate_camera_model,
+)
+from usb_runtime import install_bundled_libusb_backend  # noqa: E402
+
+# pyusb cannot see a camera on a clean Windows host unless it is told where the
+# bundled libusb DLL lives.  Swallow failure so pure offline helpers remain
+# importable; require_usb_runtime() will still report an actual USB problem.
+install_bundled_libusb_backend()
 
 load_local_env(SDK_DIR)
 
@@ -89,6 +103,22 @@ MAX_SO_BYTES = 4 * 1024 * 1024
 MIN_SO_BYTES = 4096
 MAX_TMPBT_UPLOAD_BYTES = 8 * 1024 * 1024
 TMPBT_PATH_RE = re.compile(r"^/tmp_bt/[A-Za-z0-9._-]+$")
+GATE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+KMOD_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]*$")
+HARDENED_ADDON_MARKERS = (
+    b"SDK_PREFLIGHT_BAD=",
+    b"SDK_INIT_ABORT=",
+    b"SDK_FULL_DEFAULT=",
+    b"/tmp_bt/addon_quit_done",
+)
+HARDENED_KMOD_MARKERS = (
+    b"sites matched (need all)",
+    b"rolling back and refusing to install",
+)
+HARDENED_PROBE_MARKERS = (
+    b"A7R3A_FL4_PROBE_READ_ONLY_HARDENED",
+    b"probe done %u/%u matched, nothing written (dry run)",
+)
 REQUIRED_IM_LIBS = (
     "/libc-2.11.2.so",
     "/libdl-2.11.2.so",
@@ -130,6 +160,75 @@ def validate_tmpbt_data(data: bytes) -> None:
         )
 
 
+def gate_path_for_name(gate: str) -> str:
+    """Map a feature-gate name from A7R3A_GATES to its /tmp_bt path.
+
+    The name ends up in a camera shell command, so only bare identifiers are
+    accepted.  Anything else (spaces, ';', '$', quotes, '/', '..') is refused
+    instead of being pasted into the shell.
+    """
+    name = str(gate or "").strip()
+    if name.startswith("addon_"):
+        name = name[len("addon_"):]
+    if not GATE_NAME_RE.fullmatch(name):
+        raise ValueError(
+            f"非法的扩展门禁名称: {gate!r} (仅允许字母、数字、'_' 和 '-'，禁止路径或命令字符)"
+        )
+    return "/tmp_bt/addon_" + name
+
+
+def validate_kmod_module_name(name: str) -> str:
+    """Validate the bare module name that is passed to ``rmmod`` unquoted."""
+    text = str(name or "")
+    if len(text) > 63 or not KMOD_NAME_RE.fullmatch(text):
+        raise ValueError(
+            f"非法的内核模块名: {name!r} (仅允许字母、数字、'_'、'-'，且不能以 '-' 开头)"
+        )
+    return text
+
+
+def parse_trailing_rc(text: object, marker: str = "RC_") -> int | None:
+    """Parse the numeric status echoed by ``...; echo <marker>$?``.
+
+    Only a marker that is the final token of the output counts.  Substring
+    checks like ``"RC_0" in out`` are fooled by e.g. an insmod error quoting a
+    path that happens to contain "RC_0".
+    """
+    if not isinstance(text, str):
+        return None
+    m = re.search(rf"(?:^|\s){re.escape(marker)}(\d+)\s*$", text.strip())
+    if not m:
+        return None
+    try:
+        return int(m.group(1))
+    except ValueError:  # pragma: no cover - regex guarantees digits
+        return None
+
+
+def require_binary_markers(data: bytes, markers: tuple[bytes, ...], label: str) -> None:
+    """Refuse pre-hardening binaries that lack the fail-closed contracts.
+
+    The checked strings are emitted into .rodata by the hardened source.  An
+    old dist/prebuilt artifact therefore cannot be injected silently by the
+    fixed host while a user forgets to rebuild it.
+    """
+    missing = [m.decode("ascii", "replace") for m in markers if m not in data]
+    if missing:
+        raise RuntimeError(
+            f"{label} 是加固前的旧二进制，缺少 fail-closed 标记: {missing}。"
+            "请使用当前源码重新构建并完成实机验收；拒绝注入旧产物。"
+        )
+
+
+def require_hardened_kernel_module(data: bytes) -> None:
+    require_binary_markers(data, HARDENED_KMOD_MARKERS, "内核模块")
+
+
+def require_hardened_probe_module(data: bytes) -> None:
+    """Read-only probes have their own marker; never accept them as real FL4."""
+    require_binary_markers(data, HARDENED_PROBE_MARKERS, "只读探针内核模块")
+
+
 def validate_arm32_shared_elf(so_path: Path) -> bytes:
     if not so_path.exists():
         raise FileNotFoundError(f"找不到插件文件: {so_path}")
@@ -158,41 +257,38 @@ def validate_arm32_shared_elf(so_path: Path) -> bytes:
         raise ValueError(f"ELF 类型不是共享库 ET_DYN (e_type={e_type})")
     if e_machine != 40:
         raise ValueError(f"ELF 架构不是 ARM (e_machine={e_machine}, 期望 40)")
+    require_binary_markers(data, HARDENED_ADDON_MARKERS, "菜单模块")
     return data
 
 
-def check_camera_model(dev, force: bool = False) -> None:
+def check_camera_model(dev, force: bool = False) -> str:
+    """Validate the model reported by the camera itself, not by Windows PnP.
+
+    The old implementation looked for a nonexistent ``SonySenserCamera.getModel``
+    method with getattr(), so a service-mode camera was never really checked.
+    A Mass-Storage device exposes ``getCameraInfo()``; its modelName is
+    authoritative.  An already-active Senser node does not expose that query,
+    so it fails closed unless the caller forces the experimental override.
+    """
     require_usb_runtime()
-    cam = SonySenserCamera(dev)
-    get_model = getattr(cam, "getModel", None)
-    if not callable(get_model):
-        return
-    # Fail closed: if the model cannot be read, refuse to continue unless --force is given.
-    try:
-        model_info = get_model()
-    except Exception as exc:
-        if force:
-            print(f"[!] 无法读取机身型号 ({exc})，已按 --force 跳过校验")
-            return
-        raise RuntimeError(
-            f"无法读取机身型号，无法确认机型 ({exc})。"
-            "当前逆向偏移仅针对 ILCE-7RM3 v3.10；如确需强制实验，请传 --force。"
-        ) from exc
-    model_str = str(model_info or "").strip()
-    if not model_str:
-        if force:
-            print("[!] 机身型号为空，已按 --force 跳过校验")
-            return
-        raise RuntimeError(
-            "机身型号为空，无法确认机型。"
-            "当前逆向偏移仅针对 ILCE-7RM3 v3.10；如确需强制实验，请传 --force。"
+    print(
+        f"[*] 目标身份: {SUPPORTED_MODEL} / fw1.00 / build {SUPPORTED_FIRMWARE_BUILD}"
+    )
+    if force:
+        print("[!] --force: 跳过在线机型校验（仅限已自行确认机型与固件的开发者）")
+        return "(forced)"
+
+    model = query_camera_model(dev)
+    if not model:
+        raise CameraIdentityError(
+            "当前 USB 设备不提供相机身份查询（常见于已经在 Service Mode 的 Senser 节点）。"
+            "请拔插相机回到大容量存储模式后重试，以先读取 CameraInfo；"
+            "如已独立确认机型/固件，可显式传 --force。"
         )
-    print(f"[*] 检测到机身型号信息: {model_str}")
-    if "ILCE-7RM3" not in model_str.upper() and not force:
-        raise RuntimeError(
-            f"机身型号校验未通过: {model_str!r} (当前逆向偏移仅针对 ILCE-7RM3 v3.10)。"
-            "如确需强制实验，请传 --force。"
-        )
+    print(f"[*] 相机 CameraInfo 报告的型号: {model}")
+    canonical = validate_camera_model(model)
+    print(f"[OK] 在线机型校验通过: {canonical}")
+    return canonical
 
 
 def open_usb_drivers():
@@ -320,7 +416,29 @@ def diagnose_sony_usb_state() -> str:
     return f"USB 总线检测到: {', '.join(lines)}。" + (" ".join(hints) if hints else "")
 
 
-def ensure_service_terminal(driver, force: bool = False, on_wait_senser=None):
+def ensure_service_terminal(
+    driver,
+    force: bool = False,
+    on_wait_senser=None,
+    require_model: bool = True,
+    model_verified: bool = False,
+):
+    """Return a device with an active Service Terminal.
+
+    Identity policy (all non-forced paths are fail-closed):
+
+    * ``require_model=True`` (default): the camera itself must answer
+      ``getCameraInfo()`` with an exact ILCE-7RM3A model before any terminal
+      authentication or MSC -> Service Mode switch.  An already active Senser
+      node cannot answer that query and is therefore refused.
+    * ``model_verified=True``: the caller (test.ps1) already ran a CameraInfo
+      check in a previous step of the same session; that proof is accepted
+      only for a node that cannot be queried any more (Senser).  If the camera
+      is still an MSC node the authoritative query is available and is run.
+    * ``require_model=False``: reserved for read-only/teardown helpers
+      (status, quit, diagnostics) that do not inject code.
+    * ``force=True``: explicit developer override; skips the identity gate.
+    """
     require_usb_runtime()
     try:
         dev = getDevice(driver)
@@ -334,6 +452,22 @@ def ensure_service_terminal(driver, force: bool = False, on_wait_senser=None):
             "检测到相机当前处于 MTP 模式，无法直接进入 Service Mode。\n"
             "请在相机 MENU -> 设置(黄箱子) -> USB连接 设为「大容量存储 (Mass Storage)」后重试。"
         )
+
+    # Do this BEFORE terminal authentication or the MSC -> Service Mode
+    # re-enumeration.  CameraInfo (SonyExtCmdCamera(dev).getCameraInfo() over
+    # the MSC extension transport) is answered by the camera itself; once the
+    # camera is a bare Senser node that query is gone, so an already-active
+    # service terminal is not self-proving.
+    if not force:
+        if isinstance(dev, SonyMscExtCmdDevice):
+            # An MSC node can always answer getCameraInfo(), so a carried-over
+            # session proof never waives this check for it.
+            if require_model or model_verified:
+                check_camera_model(dev, force=False)
+        elif require_model and not model_verified:
+            # Senser (or any other node without the MSC extension command):
+            # this raises CameraIdentityError, nothing is sent to the camera.
+            check_camera_model(dev, force=False)
 
     if isinstance(dev, SonySenserDevice):
         # Only the terminal liveness probe is allowed to trigger re-authentication.
@@ -358,14 +492,13 @@ def ensure_service_terminal(driver, force: bool = False, on_wait_senser=None):
             for _ in range(5):
                 dev.readTerminal()
                 time.sleep(0.05)
-        check_camera_model(dev, force=force)
         return dev
 
     if isinstance(dev, SonyMscExtCmdDevice):
         if not hasattr(dev.driver, "vendorRequestOut"):
             raise RuntimeError(
                 "当前相机 Mass Storage 接口仍使用 Windows 原生存储驱动，无法直接发送 Service Mode 控制指令。\n"
-                "请改用根目录的 `一键注入拓展菜单.bat`（或执行 `python tools/a7r3_addon_console.py one-click`）自动完成临时驱动切换与还原。"
+                "请改用根目录的 `一键注入.cmd`（内部执行 `test.ps1 -OneClick`）自动完成临时驱动切换与还原。"
             )
         try:
             auth = SonySenserAuthDevice(dev.driver)
@@ -408,7 +541,9 @@ def ensure_service_terminal(driver, force: bool = False, on_wait_senser=None):
         for _ in range(5):
             senser_dev.readTerminal()
             time.sleep(0.05)
-        check_camera_model(senser_dev, force=force)
+        # The same physical device was identified by CameraInfo above before
+        # it re-enumerated.  Do not query the now-active Senser node (it has
+        # no Sony extension-command transport to answer CameraInfo).
         return senser_dev
 
     raise RuntimeError(f"Unsupported Sony device state: {type(dev).__name__}\nUSB 诊断: {diagnose_sony_usb_state()}")
@@ -421,13 +556,31 @@ def upload_tmpbt(backend, sh, remote_path: str, data: bytes, executable: bool = 
     want_md5 = hashlib.md5(data).hexdigest()
     cur = sh(f"if [ -f {remote_path} ]; then /bin/busybox md5sum {remote_path}; fi")
     if not re.fullmatch(want_md5 + r"\s+" + re.escape(remote_path), cur.strip()):
-        backend.writeFile(remote_path, io.BytesIO(data))
+        try:
+            backend.writeFile(remote_path, io.BytesIO(data))
+        except Exception as exc:
+            # Some A7R3A Service Mode sessions accept the terminal channel but
+            # time out on PFUNC_FileControl WRITE.  The camera's own busybox
+            # has base64, so fall back to an append-only set of shell commands.
+            # Every write is still confined to /tmp_bt and verified by md5.
+            print(f"[!] Senser file upload failed ({type(exc).__name__}); using /tmp_bt shell-base64 fallback")
+            text = base64.b64encode(data).decode("ascii")
+            # The Service Terminal is a small tty: measured limit on the
+            # A7R3A fw1.00 line discipline accepts ~700-char lines; 768 raw
+            # bytes (1024 base64 chars) already timed out. 640 is safe.
+            chunk_chars = 640
+            parts = [text[i:i + chunk_chars] for i in range(0, len(text), chunk_chars)] or [""]
+            first = True
+            for part in parts:
+                redir = ">" if first else ">>"
+                first = False
+                sh(f"echo {part} | /bin/busybox base64 -d {redir} {remote_path}")
         got = sh(f"/bin/busybox md5sum {remote_path}")
         if not re.fullmatch(want_md5 + r"\s+" + re.escape(remote_path), got.strip()):
             raise RuntimeError(f"MD5 mismatch for {remote_path}")
     if executable:
         rc = sh(f"/bin/busybox chmod 700 {remote_path}; echo RC_$?")
-        if "RC_0" not in rc:
+        if parse_trailing_rc(rc, "RC_") != 0:
             raise RuntimeError(f"chmod 700 failed: {rc!r}")
 
 
@@ -581,6 +734,10 @@ def cmd_deploy(backend, sh, so_path: Path, open_now: bool, force: bool = False) 
     )
 
     so_bytes = validate_arm32_shared_elf(so_path)
+    # Validate feature-gate names BEFORE any shell command reaches the camera;
+    # these values become part of a camera-side shell command.
+    _extra_gates = os.environ.get("A7R3A_GATES", "").strip()
+    gate_paths = [gate_path_for_name(_g) for _g in _extra_gates.split(",") if _g.strip()]
 
     sh("echo -n 'keepalive' > /sys/power/wake_lock 2>/dev/null || true")
     check_tmpbt_space(sh, len(so_bytes) + 4096)
@@ -614,20 +771,12 @@ def cmd_deploy(backend, sh, so_path: Path, open_now: bool, force: bool = False) 
     sh("rm -f /tmp_bt/addon_quit /tmp_bt/addon_off; : > /tmp_bt/addon_arm")
     # Optional extra feature gates (A7R3A port): A7R3A_GATES="dry,new,grid"
     # The module looks for /tmp_bt/addon_<name>, so normalise the name here.
-    _extra = os.environ.get("A7R3A_GATES", "").strip()
-    if _extra:
-        _gates = []
-        for _g in _extra.split(","):
-            _g = _g.strip()
-            if not _g:
-                continue
-            _gates.append(_g if _g.startswith("addon_") else "addon_" + _g)
-        if _gates:
-            # one shell call per gate: the camera shell is line-oriented and
-            # silently drops the tail of a long "; "-joined command
-            for _g in _gates:
-                sh(": > /tmp_bt/" + _g)
-            print("[*] extra gates:", ", ".join(_gates))
+    if gate_paths:
+        # one shell call per gate: the camera shell is line-oriented and
+        # silently drops the tail of a long "; "-joined command
+        for _path in gate_paths:
+            sh(": > " + _path)
+        print("[*] extra gates:", ", ".join(p.rsplit("/", 1)[-1] for p in gate_paths))
     if open_now:
         sh(": > /tmp_bt/addon_open")
     else:
@@ -703,7 +852,11 @@ def main() -> int:
         validate_arm32_shared_elf(args.so)
 
     with open_usb_drivers() as driver:
-        dev = ensure_service_terminal(driver, force=args.force)
+        dev = ensure_service_terminal(
+            driver,
+            force=args.force,
+            require_model=(args.action == "deploy"),
+        )
         backend = SenserPlatformBackend(SonySenserCamera(dev))
         sh = lambda cmd, timeout=15: shell_command(dev, cmd, timeout=timeout)
 
@@ -728,6 +881,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-
-

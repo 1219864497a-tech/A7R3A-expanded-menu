@@ -29,12 +29,13 @@ set RC=%errorlevel%
 if not "%RC%"=="0" color 0C
 echo.
 echo ----------------------------------------------------------
-if "%RC%"=="0" echo   OK - open MENU on the camera, 7th tab (page 2 = sub-menus + LUT)
-if "%RC%"=="1" echo   FAILED (1) - injection error, see messages above
-if "%RC%"=="2" echo   FAILED (2) - camera not detected
+if "%RC%"=="0" echo   OK - log gate passed; open MENU on the camera, 7th tab
+if "%RC%"=="1" echo   FAILED (1) - safety gate WARN / preflight or status error, see above
+if "%RC%"=="2" echo   FAILED (2) - camera not detected OR post-injection log verdict FAIL
 if "%RC%"=="3" echo   FAILED (3) - camera USB mode is not Mass Storage
-if "%RC%"=="4" echo   FAILED (4) - camera model is not ILCE-7RM3A
+if "%RC%"=="4" echo   FAILED (4) - PnP model is not ILCE-7RM3A
 if "%RC%"=="5" echo   FAILED (5) - Python 3.8+ not found. Install it first: winget install Python.Python.3.11
+if "%RC%"=="6" echo   FAILED (6) - FL4 module not confirmed 5/5; menu .so was NOT injected
 echo   log file: %~dp0inject-log.txt
 echo ----------------------------------------------------------
 echo.
