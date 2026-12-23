@@ -26,8 +26,8 @@ import deploy_ram as D  # noqa: E402
 import r3a_inject as R  # noqa: E402
 
 DSO = ROOT / "build" / "persist-loader" / "a7r3_persist_preload_worker_port_armed_smoke.so"
-PIN_SIZE = 188904
-PIN_SHA256 = "36f9162cfb0469617719f87d76523da973e0efe85f8c2c56ec78a4d989722536"
+PIN_SIZE = 223436
+PIN_SHA256 = "d6ed04913e9d0ef962e6e473e8a036aaa596eefb3da11aac86d3c3b1c9ff24d1"
 TMP = "/tmp_bt/A7R3PRE.SO"
 DST = "/etc/A7R3PRE.SO"
 PRELOAD = "/etc/ld.so.preload"
