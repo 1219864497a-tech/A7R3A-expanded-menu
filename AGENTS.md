@@ -638,3 +638,8 @@ Working tree is dirty from many deliberate edits; never reset unrelated changes.
   loader is installed successfully. Remaining: commit, update operations guide top to final
   success; no long-term soak. Windows USB driver libusb-win32 still bound, elevated restore
   for normal MSC recommended after use.
+- **Persistence postmortem/lessons document written & committed:** see
+  `docs/PERSISTENCE-LESSONS-LEARNED.md` (Chinese). It consolidates final model, dynamic SD
+  letters (A can be /dev/nflasha23; selected B/PF D), correct scan safety boundary, all
+  failed hypotheses (fixed A, Fsys_Mount, polling, WBI, observer effect), diagnostics recipe,
+  double-SD limitation, and success checklist. Final success code/docs commit is `cefbad7`.
