@@ -23,10 +23,10 @@ import deploy_ram as D  # noqa: E402
 import r3a_inject as R  # noqa: E402
 
 DSO = ROOT / "build" / "persist-loader" / "a7r3_persist_preload_worker_port_armed_smoke.so"
-PIN_SIZE = 186656
-PIN_SHA = "57108d9df62cc8f429be1f8056aad3e85b305a93b4300371eb47882dbd2949ba"
-# Previous ARMED build (ea7a..., md5 cbdbb8...): EXEC trigger, no active mount.
-OLD_MD5 = "cbdbb832e7e090a3df889dde271788d9"
+PIN_SIZE = 186912
+PIN_SHA = "bb02e67d6dc3f54ec0dd5794aa4cd51e66b46a90f76f963fc9c7b86140f24af7"
+# Previous ARMED build (5710..., md5 d3e091...): active mount was after early get_drv.
+OLD_MD5 = "d3e0914eb71a2522ff4caad3ba3c58e4"
 TMP = "/tmp_bt/A7R3PRE.ARMED.NEW"
 NEW = "/etc/A7R3PRE.NEW"
 DST = "/etc/A7R3PRE.SO"

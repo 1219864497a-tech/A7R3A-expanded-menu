@@ -1055,7 +1055,7 @@ class WaitInitMountTests(unittest.TestCase):
                                  "mount_after", "mount_after_cs", "mount_calls",
                                  "mount_path", "mount_flags", "mount_bootinfo",
                                  "initmod", "fopen_w", "dlopen", "bad", "locks")),
-            ("1", "1", "2", "2", "1", "1", "0", "10", "0", "1", "0", "0",
+            ("1", "1", "2", "2", "1", "0", "0", "10", "0", "1", "0", "0",
              "65", "1", "200000", "1", "/dev/mmcb", "41000100", "0", "0",
              "0", "0", "0", "0"))
 
@@ -1087,6 +1087,22 @@ class WaitInitMountTests(unittest.TestCase):
              "0", "210000", "1", "/dev/mmcb", "41000100", "0", "0", "0",
              "0", "0", "0"))
 
+    def test_mount_error_still_falls_back_to_early_getdrv_when_it_would_succeed(self):
+        # Ordering fix: mount is tried FIRST; when it fails (rc -5, mask stays 0)
+        # the pre-existing early get_drv fallback must still run afterwards and
+        # succeed (fake ignores the missing mask bit), exactly as before.
+        r = result1(self.out, "mount_error_early_fallback")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "early_attempts", "early_ok",
+                                 "early_cs", "detail", "stage",
+                                 "mount_attempted", "mount_before", "mount_rc",
+                                 "mount_letter", "mount_after", "mount_after_cs",
+                                 "mount_calls", "initmod", "fopen_w",
+                                 "dlopen", "bad", "locks")),
+            ("1", "1", "1", "2", "1", "1", "1", "240000", "10", "0",
+             "1", "0", "-5", "0", "0", "240000", "1", "0", "0", "0", "0", "0"))
+
     def test_no_mount_call_when_a_bit_already_present(self):
         r = result1(self.out, "mount_not_needed")
         self.assertEqual(
@@ -1109,7 +1125,7 @@ class WaitInitMountTests(unittest.TestCase):
              "230000", "1", "0", "0", "0", "0", "0", "0"))
         c = counts(self.out)  # last hs_setup() in the scenario is this case
         self.assertEqual(c["fsys_mount"], 1)
-        self.assertEqual((c["get_drv"], c["get_mounts"]), (1, 4))
+        self.assertEqual((c["get_drv"], c["get_mounts"]), (1, 6))
         for k in ("get_mutex", "unlock", "set_ctx", "fopen_r", "fopen_w",
                   "fread", "fwrite", "pf_fsync", "pf_fclose",
                   "sys_init_module", "dlopen", "sys_write", "sys_write_stage",
@@ -1731,6 +1747,20 @@ class ActiveMountSourceAuditTests(unittest.TestCase):
         i_l2 = wait.index("} else if (light_mode == 2u)")
         self.assertLess(i_l1, i_call)
         self.assertLess(i_call, i_l2)
+        # ORDERING FIX: the active mount call must precede the early get_drv
+        # probe (that probe can block until USB/ready and would otherwise make
+        # the mount path unreachable in practice).
+        i_early = wait.index("a7r3p_a7r3a_early_probe_a(dev)")
+        i_guard = wait.index("if (!mount_woke &&")
+        self.assertLess(i_call, i_early)
+        self.assertLess(i_call, i_guard)
+        self.assertLess(i_guard, i_early)
+        self.assertIn("mount_woke = 1;", wait)
+        # mount_woke is set only when the after-mask has the A bit
+        self.assertRegex(
+            wait[i_call:i_guard],
+            r"if \(\(mask &\s*\(1u << A7R3P_A7R3A_SD_DRIVE_INDEX\)\) != 0u\)\s*"
+            r"mount_woke = 1;")
         seg = wait[i_l1:i_call]
         self.assertIn("!mount_attempted", seg)
         self.assertIn("A7R3P_A7R3A_SD_DRIVE_INDEX", seg)

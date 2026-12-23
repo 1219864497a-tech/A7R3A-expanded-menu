@@ -101,8 +101,8 @@ EMPTY_FIXTURE_SCOPE = (
     "worker would run the full STATE/FL4/dlopen path.")
 
 # Pinned artifact (ARMED smoke build; compile-only, never executed on ARM here).
-PIN_SIZE = 186656
-PIN_SHA256 = "57108d9df62cc8f429be1f8056aad3e85b305a93b4300371eb47882dbd2949ba"
+PIN_SIZE = 186912
+PIN_SHA256 = "bb02e67d6dc3f54ec0dd5794aa4cd51e66b46a90f76f963fc9c7b86140f24af7"
 
 
 def _load_module(name: str, path: Path):

@@ -25,8 +25,10 @@
 > （EXEC_HIT=1）但 EXEC 本身不会唤醒 SD（init 仍等到 USB 连接才 A ready）。离线 RE
 > `build/sd-mount-re/FINDINGS.md` 找到正常顶层 Fsys_Mount（fsys_base+0x17121）；现仅
 > 在 EXEC 后、完整 init 失败 detail10 的 light wait 且 A 缺失时，做一次显式 A-only
-> `/dev/mmcb` mount（flags 0x41000100）。**正常 mount 可能写 FAT metadata**；该实验
-> 未经设备验证，详见 `persist/port/README.md` §6.13。
+> `/dev/mmcb` mount（flags 0x41000100）。**mount 已移到 early get_drv probe 之前**
+> （设备首测发现 early probe 会阻塞/成功后 mount 不可达，2026-12-23 排序修正）。
+> **正常 mount 可能写 FAT metadata**；该实验未经设备验证，详见
+> `persist/port/README.md` §6.13。
 
 ---
 

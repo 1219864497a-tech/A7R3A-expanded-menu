@@ -535,3 +535,18 @@ Working tree is dirty from many deliberate edits; never reset unrelated changes.
   smoker_ctrl etc shifted. **Next: user repeat no-USB cold boot, EXEC “认证标识”; expected
   marker MOUNT_ATTEMPTED=1/MOUNT_RC=0/MOUNT_LETTER=65/MOUNT_AFTER bit0 then load. If fail,
   keep camera on and report; read marker. Not device validated yet.** docs §22.12.
+- **IMPORTANT tooling correction (Dec23 ~20:50):** many earlier "no Sony USB" conclusions
+  from `pwsh` Get-PnpDevice/Get-CimInstance AND `host\win_usb_driver.py status` without
+  sandbox full-access were false negatives due permission denied (Get-PnpDevice Present count0,
+  PnpError拒绝访问). With `sandbox_permissions:"danger-full-access"` status DID see camera
+  `0x054C:0x0D99 Status=OK libusb-win32 Service=libusb0`; readonly_cmd then worked. Do not
+  rely on default-sandbox USB enumeration. Also camera MSC screen "请检查所连接的设备" is
+  because host driver is libusb-win32 bound to PID0D99 (normal Windows MSC can't see). Tried
+  `host\win_usb_driver.py restore` but needs Windows admin (PermissionError); tell user to run
+  it from elevated PowerShell / project UAC tool later. `readonly_cmd` may switch PID to0336
+  Service Mode temp libusb. After latest read at uptime326 PID148 current A7R3PRE base
+  0x04103000 (previous base041... different boot/process); g_exec_diag = state3 PATCHED,
+  patch_cs506, hit_count0/hit0, init_diag all0, no marker/FL4/tmpfs. **So active-mount version
+  had NOT actually received EXEC on this boot; mount experiment not yet tested. Need user
+  unplug USB, battery cold boot, then truly enter CertificationLogo and press center; only
+  then test active mount.** Earlier claim "same boot" by PID alone wrong (PID148 reused).

@@ -1567,15 +1567,65 @@ int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
                     if (dev->lock_poisoned) {
                         light_mode = 0u;
                     } else {
-                        uint32_t mask;
+                        uint32_t mask = 0u;
+#if A7R3P_EARLY_GET_DRV_PROBE
+                        int mount_woke = 0;
+#endif
+
                         light_checks++;
+                        /* ACTIVE MOUNT EXPERIMENT FIRST (one shot, explicit A
+                         * only).  Evidence build/sd-mount-re/FINDINGS.md.
+                         * Reached only in the detail-10 light wait (a full
+                         * init already failed with detail 10), with the A bit
+                         * still absent and no outer Fsys lock held.  MUST run
+                         * BEFORE the early get_drv probe below: on device that
+                         * probe can block until USB/ready and would otherwise
+                         * make this mount path unreachable.  Fsys_Mount takes
+                         * its own locks; it is a normal FAT mount (may
+                         * legitimately write FAT metadata).  Never from the
+                         * UI/EXEC hook, never another path/drive, no retry/
+                         * format/unmount. */
+                        if (dev->fsys.get_mount_drives)
+                            mask = dev->fsys.get_mount_drives();
+                        if ((mask &
+                             (1u << A7R3P_A7R3A_SD_DRIVE_INDEX)) == 0u &&
+                            dev->fsys.get_mount_drives &&
+                            !mount_attempted && dev->fsys.fsys_mount) {
+                            uint8_t out_letter = 0;
+                            int mrc;
+
+                            mount_attempted = 1u;
+                            diag->mount_before = mask;
+                            diag->mount_attempted = 1u;
+                            mrc = dev->fsys.fsys_mount(
+                                A7R3P_FSYS_MOUNT_DEV_PATH,
+                                A7R3P_FSYS_MOUNT_FLAGS, &out_letter,
+                                (void *)0);
+                            diag->mount_rc = (int32_t)mrc;
+                            diag->mount_letter = (uint32_t)out_letter;
+                            diag->mount_after_cs =
+                                a7r3p_a7r3a_uptime_cs();
+                            mask = dev->fsys.get_mount_drives();
+                            diag->mount_after = mask;
+#if A7R3P_EARLY_GET_DRV_PROBE
+                            if ((mask &
+                                 (1u << A7R3P_A7R3A_SD_DRIVE_INDEX)) != 0u)
+                                mount_woke = 1;
+#endif
+                        }
 #if A7R3P_EARLY_GET_DRV_PROBE
                         /* Every 4th light round (first one immediately): try
-                         * get_drv("A:\\") before get_mount_drives exposes A.
-                         * The helper validates through the normal acquire
-                         * path and releases/poisons exactly as select_drive
-                         * would; only drive A is ever requested. */
-                        if (((light_checks - 1u) % 4u) == 0u) {
+                         * get_drv("A:\\") when get_mount_drives does not
+                         * expose A yet.  Skipped when the active mount attempt
+                         * above already woke A (mount_woke): then light_mode
+                         * becomes 0 and the existing full init runs this same
+                         * round, so no early probe should run.  If the mount
+                         * failed or left A absent, this fallback continues
+                         * exactly as before.  The helper validates through the
+                         * normal acquire path and releases/poisons exactly as
+                         * select_drive would; only drive A is ever requested. */
+                        if (!mount_woke &&
+                            ((light_checks - 1u) % 4u) == 0u) {
                             early_attempts++;
                             if (a7r3p_a7r3a_early_probe_a(dev)) {
                                 now_cs = a7r3p_a7r3a_uptime_cs();
@@ -1618,35 +1668,6 @@ int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
                             light_mode = 0u;
                         } else {
                             mask = dev->fsys.get_mount_drives();
-                            /* ACTIVE MOUNT EXPERIMENT (one shot, explicit A
-                             * only).  Evidence build/sd-mount-re/FINDINGS.md.
-                             * Reached only in the detail-10 light wait (a
-                             * full init already failed with detail 10), with
-                             * the A bit still absent and no outer Fsys lock
-                             * held.  Fsys_Mount takes its own locks; it is a
-                             * normal FAT mount (may legitimately write FAT
-                             * metadata).  Never from the UI/EXEC hook, never
-                             * another path/drive, no retry/format/unmount. */
-                            if ((mask &
-                                 (1u << A7R3P_A7R3A_SD_DRIVE_INDEX)) == 0u &&
-                                !mount_attempted && dev->fsys.fsys_mount) {
-                                uint8_t out_letter = 0;
-                                int mrc;
-
-                                mount_attempted = 1u;
-                                diag->mount_before = mask;
-                                diag->mount_attempted = 1u;
-                                mrc = dev->fsys.fsys_mount(
-                                    A7R3P_FSYS_MOUNT_DEV_PATH,
-                                    A7R3P_FSYS_MOUNT_FLAGS, &out_letter,
-                                    (void *)0);
-                                diag->mount_rc = (int32_t)mrc;
-                                diag->mount_letter = (uint32_t)out_letter;
-                                diag->mount_after_cs =
-                                    a7r3p_a7r3a_uptime_cs();
-                                mask = dev->fsys.get_mount_drives();
-                                diag->mount_after = mask;
-                            }
                             if ((mask & (1u << A7R3P_A7R3A_SD_DRIVE_INDEX)) == 0u) {
                                 /* Still waiting for SD/A: one cheap Fsys call,
                                  * no maps load inside init, no lock calls. */

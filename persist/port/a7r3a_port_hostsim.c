@@ -2814,6 +2814,10 @@ static void scenario_waitinit_mount(void)
     g_mount_mask = 0u;
     g_fsys_mount_rc = 0;
     g_fsys_mount_effect = 1;
+    /* Make the early get_drv("A:\\") probe WOULD succeed if it were called
+     * (it ignores the missing mask bit): the mounted path must win and skip
+     * that probe entirely (early_attempts stays 0). */
+    g_get_drv_ignore_mask = 1;
     hs_fill_fake_fsys(&g_dev);
     snprintf(g_uptime_text, sizeof(g_uptime_text), "2000.00 3000.00\n");
     memset(&diag, 0, sizeof(diag));
@@ -2864,6 +2868,29 @@ static void scenario_waitinit_mount(void)
            diag.mount_letter, diag.mount_after, diag.mount_after_cs,
            g_c_fsys_mount, g_fsys_mount_path, (unsigned)g_fsys_mount_flags,
            g_c_sys_init_module, g_c_fopen_w, g_c_dlopen, g_c_sys_mount,
+           g_bad, hs_locks_held());
+
+    /* (b2) mount fails (rc -5, mask stays 0) but the early get_drv fallback
+     * WOULD succeed if called: it must still run after the failed mount and
+     * succeed as before. */
+    hs_setup();
+    hs_set_drive(0, "/dev/mmcblk0", A7R3P_CONFIRMED_FAT_FS_TYPE, 0);
+    g_mount_mask = 0u;
+    g_fsys_mount_rc = -5;
+    g_fsys_mount_effect = 0;
+    g_get_drv_ignore_mask = 1;
+    hs_fill_fake_fsys(&g_dev);
+    snprintf(g_uptime_text, sizeof(g_uptime_text), "2400.00 3400.00\n");
+    memset(&diag, 0, sizeof(diag));
+    r = a7r3p_a7r3a_wait_init(&g_dev, 0u, 5u, &diag);
+    printf("RESULT mount_error_early_fallback rc=%d selected=%d attempts=%u rounds=%u light=%u early_attempts=%u early_ok=%u early_cs=%u detail=%u stage=%u mount_attempted=%u mount_before=%u mount_rc=%d mount_letter=%u mount_after=%u mount_after_cs=%u mount_calls=%u initmod=%u fopen_w=%u dlopen=%u bad=%d locks=%d\n",
+           r, g_dev.selected, diag.attempts, diag.poll_rounds,
+           diag.light_checks, diag.early_get_drv_attempts,
+           diag.early_get_drv_ok, diag.early_get_drv_ok_cs,
+           diag.last_init_fail_detail, diag.last_fail_stage,
+           diag.mount_attempted, diag.mount_before, diag.mount_rc,
+           diag.mount_letter, diag.mount_after, diag.mount_after_cs,
+           g_c_fsys_mount, g_c_sys_init_module, g_c_fopen_w, g_c_dlopen,
            g_bad, hs_locks_held());
 
     /* (c) A bit already present: no mount call at all. */
