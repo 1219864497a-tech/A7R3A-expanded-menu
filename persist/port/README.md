@@ -59,13 +59,37 @@
    返回（或 init 失败）后调用 `a7r3p_a7r3a_write_smoke_result(rc)`：再次确认
    `/tmp_bt` 最后挂载为 tmpfs，unlink+O_CREAT|O_EXCL 固定路径
    `/tmp_bt/a7r3_persist_smoke_result.txt`，写 `ARMED_RC=<十进制 rc>\n`、fsync、close；
-   仅 RAM tmpfs，无 Fsys/SD/Flash 调用，且在 boot 返回后（无持锁）。当前布局
-   （PERSIST 只有 `R1_WRITE.TXT`，无 STATE/SLOT）预期 `ARMED_RC=5`
-   (`NOOP_NO_VALID_SLOT`)。默认 unarmed 候选不会写此标记。配套 host runner
+   仅 RAM tmpfs，无 Fsys/SD/Flash 调用，且在 boot 返回后（无持锁）。**历史 empty
+   fixture**（当时 PERSIST 只有 `R1_WRITE.TXT`，无 STATE/SLOT）下预期 `ARMED_RC=5`
+   (`NOOP_NO_VALID_SLOT`)；**当前 SD 已有有效 `SLOT_A`/`STATE OK`，该预期不再适用
+   （见第 10 条 / §6.12）**。默认 unarmed 候选不会写此标记。配套 host runner
    `persist/port/run_armed_smoke.py`（`--check-only` 可离线验证 pin；真机路径需
    `--confirm-a7r3a-armed-smoke`，当前未批准/未运行）复用 `run_dso_probe` 低层注入，
    仅把结果文件名改到 smoke marker，Senser-only、tmpfs 严格、finally 只清 RAM
    （trampoline + 本次上传 + marker），不写 probe result、不写 Flash。
+10. **EXEC 触发的 ARMED preload（2026-12-23，仅离线，未上机）**：`A7R3P_PRELOAD_ARMED==1`
+    时，worker 在任何 Fsys init / SD 访问之前先执行 `a7r3p_a7r3a_wait_exec_trigger()`：
+    每 200 ms 读 `/proc/self/maps` 等 `viewUnified2.so` 映射；仅当 A7R3A
+    CertificationLogo vtable 两个槽（`base+0x0088D9E0` DIS、`base+0x0088DA00` EXEC）
+    恰为 relocated stock（`base+0x004372ED` / `base+0x004372E1`，含 Thumb bit）且
+    两个地址都在可写映射内时，才在 RAM 写入 DIS/EXEC 两个 Thumb hook。raw 或
+    half-relocated（R3 逻辑）继续等；其它值、不可写或回读不一致立即 REFUSE。
+    arming 阶段超时 600000 ms（或 3000 轮硬上限）→ 不触碰 Fsys/SD/FL4/dlopen。
+    **只有 EXEC hook 原子置位触发 flag 后**，worker 才继续既有
+    `wait_init -> ensure_tmp_bt -> make_port -> a7r3p_boot`。hook 只置 flag/计数并
+    返回 1（DIS 返回 0），幂等；`device_attempt` 仍只运行一次（另有 ARMED-only
+    single-shot 原子门，重复调用直接返回 `NOOP_ALREADY_ATTEMPTED=2`）。unarmed 路径
+    仍在任何新代码之前 `return -38`，无新副作用。诊断在 BSS
+    `a7r3p_g_exec_diag`，marker 追加 `EXEC_STATE=`/`EXEC_ROUNDS=`/`EXEC_PATCH_CS=`/
+    `EXEC_HIT_CS=`/`EXEC_HIT=`/`EXEC_HIT_COUNT=`/`EXEC_WAIT_MS=`（buffer 512→1024，
+    有界 append；全字段最大宽度实测 531 B）。独立评审后修订：任何解引用前先在同一份
+    maps 快照要求 DIS/EXEC 两槽 `maps_readable`（base 已映射但 RW 段未映射/不可读 →
+    不读不写、继续有界 `WAIT_MAP`；可读但不可写 → `UNWRITABLE(-1)` → REFUSED）；
+    只有 `patched` 之后才接受 EXEC flag；nanosleep 失败 → state 7 `SLEEP_FAIL`/
+    `last_rc=-4`，立即 fail closed，不 busy-loop。**未在相机上运行过，见 §6.12。**
+    注意：`run_armed_smoke.py` 的 `EXPECTED_RC=5` 只对 **empty fixture**（无 STATE/
+    SLOT 的测试 SD）成立；当前相机 SD 已有有效 `SLOT_A`/`STATE OK`，按 EXEC 后会走完整
+    STATE/FL4/dlopen 路径——**不得**用该 runner 对当前 SD 或作部署用途。
 
 ---
 
@@ -87,9 +111,9 @@
 
 | 产物 | 大小 | SHA-256 |
 |---|---:|---|
-| `a7r3_persist_preload_worker_port.so`（默认 **unarmed**，readiness+timing+light+adaptive grace） | 147,692 B | `baedbe12377c3bd58d665812fd1f81c72daffec6ce8bd969ed935531a6a6d02a` |
-| `a7r3_persist_preload_worker_port_armed_smoke.so`（**ARMED + timing + light init wait + adaptive grace**） | 154,092 B | `9b4eb1de586a362d40baf44fb280fbe1622b7c25f9314bbcad46f5def89e1206` |
-| `a7r3a_port.o`（ARM relocatable） | 117,644 B | `4e233a430455e5c7ba7f5b3307108411565a1e4008b36d66951b076e0f6482b8` |
+| `a7r3_persist_preload_worker_port.so`（默认 **unarmed**，含 EXEC 代码但永不执行） | 171,584 B | `3436c1ca6e9329f04179495dc1059ccc35b914d55ba05f34f56655a8759de1b8` |
+| `a7r3_persist_preload_worker_port_armed_smoke.so`（**ARMED + EXEC-trigger gate**） | 182,024 B | `687e80fcf182e38dac00e7eb8571f28e53d5b8a374c4b6f8a33974cf2623237c` |
+| `a7r3a_port.o`（ARM relocatable） | 144,656 B | `6a58b1e8e3ce2e106874ace0af72653e9dae7e3b06589724b3a7d704433bd5ff` |
 
 `build/persist-loader/port-artifacts.json` 是机器可读的 size/SHA-256 清单（测试
 会重建并更新它；哈希随源码/Zig 版本变化，以该文件为准）。
@@ -467,10 +491,19 @@ python -B -m unittest discover -s tests -p 'test_*.py' -q # 624 tests OK（全�
 
 ## 6.5 ARMED smoke（仅离线准备，**未批准/未运行**）
 
+> **历史记录 / 重要更正**：本节的 154,092 B pin、20 s 等是当时的旧构建记录。当前 SD
+> **已不是**“只有 R1_WRITE.TXT”的 empty fixture：它有有效的 `SLOT_A` manifest 和
+> `STATE OK`。`ARMED_RC=5`/`NOOP_NO_VALID_SLOT` 的“不写 SD/不 init_module/dlopen”结论
+> **只对 empty fixture（无 STATE、无 SLOT manifests）成立**。在当前有效 SD 上按 EXEC
+> 后，同一 ARMED DSO 会继续执行完整 STATE.BIN 写、FL4 init_module、dlopen addon；
+> `EXPECTED_RC=5` 不适用且 runner 仅 240 s 等待可能在 worker 仍于 wait_init（最长约
+> 360 s）时退出（清理不 dlclose，worker 继续）。`run_armed_smoke.py` 现在只是
+> **empty-fixture-only** host harness，**绝不可**用于当前 SD/部署。
+
 - 产物：`build/persist-loader/a7r3_persist_preload_worker_port_armed_smoke.so`
   **154,092 B**，SHA-256 `9b4eb1de586a362d40baf44fb280fbe1622b7c25f9314bbcad46f5def89e1206`
   （`-DA7R3P_PRELOAD_ARMED=1` + `-DA7R3P_PRELOAD_WAIT_MS=1000u`；含 FL4 trace、uargs 非 NULL、ensure、true-cold readiness/timing、light init wait、adaptive grace；**未运行**）。
-- 预期行为（当前 SD 布局：PERSIST 只有 `R1_WRITE.TXT`，无 STATE/SLOT manifest）：
+- 预期行为（**仅 empty fixture**：PERSIST 只有 `R1_WRITE.TXT`，无 STATE/SLOT manifest）：
   worker 等 20 s → policy/port 用实测 FAT 0x03 / PF 'E' → `NOOP_NO_VALID_SLOT`（5）
   → 不写 SD/STATE、不 init_module、不 dlopen → glue 在 tmpfs 严格检查后写
   `/tmp_bt/a7r3_persist_smoke_result.txt`，内容 `ARMED_RC=5\n`；这是 RAM-only marker。
@@ -835,6 +868,234 @@ Service Mode/干净 boot 为12.89s、17.63s，说明20s/10s结论不具代表性
   `a7r3p_g_port_dev` @ +0x38d34（ensure_step @ +0x3ede8, ensure_rc @ +0x3edec）；
   `a7r3p_g_init_ready` @ +0x38d30；`a7r3p_g_entry_cs` @ +0x38d2c；
   `a7r3p_g_boot` @ +0x3ee20。
+
+## 6.12 EXEC-triggered ARMED preload（R3 风格；离线实现，**未上机**）
+
+**状态：仅源码 + 主机 fake 执行 + ARM 只编译。没有连接相机、没有写入 `/etc`/SD/Flash，
+没有运行过任何新 ARM 产物；`run_armed_smoke.py` 的新 pin 只经过 `--check-only`。**
+
+背景：§22.10 记录的 standalone boot 中 Fsys/SD 只在 USB Service Mode 连接后才就绪。
+R3 的 persistent preload 不在 constructor 后直接摸 SD，而是等 `viewUnified2.so` 的
+CertificationLogo vtable 可定位后 patch 两个槽，由用户按 EXEC 触发。本轮把该设计移植
+到 A7R3A（A7R3A 专用常量/已验证 relocated stock 值见
+`build/exec-hook-re/FINDINGS.md`），并且**只有 `A7R3P_PRELOAD_ARMED==1` 的构建**会走
+这个路径。
+
+### A) 顺序（`persist/port/a7r3a_port_preload.c`）
+
+```
+ARMED gate: if (A7R3P_PRELOAD_ARMED != 1) return -38;      // 仍是最先，unarmed 无新副作用
+ARMED single-shot: atomic exchange(a7r3p_g_attempt_once)   // 重复调用直接返回 rc=2
+g_entry_cs = uptime
+a7r3p_a7r3a_wait_exec_trigger(&port_dev, 200, 600000, &exec_diag)   // 新
+   返回 0 -> g_smoke_last_rc = 17 (NO_EXEC_TRIGGER)，直接 return；不 ensure/不 boot/不写 marker
+   返回 1 (EXEC 已按) -> 下面完全保持原顺序：
+wait_init(200ms, 360000ms)  ->  ensure_tmp_bt  ->  make_port  ->  a7r3p_boot
+```
+
+`a7r3a_port.c` 中 `wait_exec_trigger` 每轮只做：可选 host test hook → 原子读 flag →
+`maps_load`（`/proc/self/maps`）→（若尚未 patch）classify / patch → timeout 检查 →
+`nanosleep(poll_ms)`。**没有任何 `dev->fsys`、`a7r3p_a7r3a_init()`、`select_drive`、
+`ensure_tmp_bt`、`a7r3p_boot`、`init_module`、`dlopen` 调用**；source audit 有断言。
+逐轮顺序为：host test hook（仅主机）→ 原子 flag 检查（**仅当 `patched` 已为 1**）→
+`maps_load` → `maps_readable` 两槽 → classify/patch → timeout → nanosleep。
+
+- **P1（独立评审修订，必须先看）**：读取任何槽 word 之前，用**同一份**
+  `/proc/self/maps` 快照对 DIS/EXEC 两个 4 字节范围都调用 `maps_readable`。若
+  `viewUnified2.so` 的 base 已映射但其 RW 段/槽页尚未映射或不可读 → **不解引用**、
+  不写入，状态保持 `WAIT_MAP`，在 arming 超时内继续重试（超时后 TIMEOUT）。若可读但
+  不可写 → 传 `writable=0`，`classify` 返回 `UNWRITABLE(-1)` → `REFUSED`，不写。
+  `vu2_patch_words` 自身在 `writable==0` 时也提前返回 `UNWRITABLE`，不读 `*dis/*ex`。
+- **P2（独立评审修订）**：只在 `patched` 已为 1（本轮已安装 hooks）时接受 EXEC 原子
+  flag（`patched && __atomic_load_n(...)`）。nanosleep 失败（非 EINTR，`poll_ms!=0`）
+  立即 `state=7 (SLEEP_FAIL)`、`last_rc=A7R3P_VU2_SLEEP_FAIL(-4)`、返回 0：不
+  busy-loop、不继续下一轮、不进入 Fsys/SD/boot。若失败发生在 PATCH 之后，两个
+  hooks 已留在 RAM，本设计不回滚；之后按 EXEC 仍只返回 1/置 flag，但 worker 已退出
+  → 不会继续 Fsys/SD/FL4；冷启动清除 RAM。该路径从未在设备发生。
+
+### B) vtable 校验与 hook（A7R3A 常量）
+
+- `struct a7r3p_a7r3a_maps` **末尾追加** `uintptr_t vu2_base`（原有字段偏移不变，
+  port_dev 体积 24764→24768 B）。`maps_load` 把 basename 为 `viewUnified2.so` 的最低
+  映射地址记入 `vu2_base`（0 = 还没映射）。
+- 槽地址和 **A7R3A** stock 值（R3 的 `0x0088D898/...` 等在可执行代码中严禁出现，有测试）：
+
+  | 项 | A7R3A 值 |
+  |---|---:|
+  | `A7R3P_VU2_SLOT_DIS_VA` | `0x0088D9E0` |
+  | `A7R3P_VU2_SLOT_EXEC_VA` | `0x0088DA00` |
+  | `A7R3P_VU2_STOCK_DIS`（Thumb entry 0x4372EC） | `0x004372ED` |
+  | `A7R3P_VU2_STOCK_EXEC`（Thumb entry 0x4372E0） | `0x004372E1` |
+
+- `a7r3p_a7r3a_vu2_classify(base, dis_word, exec_word, writable)` 是纯函数：
+  * `writable==0` → `UNWRITABLE(-1)`；`base==0` → `REFUSE(-2)`；
+  * 两个 word 都 == `base+stock` → `PATCH(0)`；
+  * `(dis_raw||dis_ok) && (ex_raw||ex_ok)` → `WAIT(1)`（raw 或 half-relocated：继续等）；
+  * 其它 → `REFUSE(-2)`。
+- `a7r3p_a7r3a_vu2_patch_words(...)` 只在 `PATCH` 时写：先 EXEC 槽、后 DIS 槽（R3 顺序），
+  随后读回逐字比较，不符 → `WRITE_FAIL(-3)`；WAIT/REFUSE/UNWRITABLE 不写任何字节。
+  `writable==0` 时在读取 `*dis/*ex` 之前直接返回 `UNWRITABLE(-1)`。
+  **hook 指针原样写入（不屏蔽 Thumb bit）**：`a7r3p_a7r3a_pre_dis_hook` 是
+  `target("thumb")` 函数，DSO 符号值 base+0x14b55（奇数）；EXEC hook base+0x14b5d
+  （奇数）。主机 x86 上这两个符号是普通 C 函数，由 host fake harness 直接调用验证语义。
+- hook 语义：DIS 返回 0（不读 stock `BackupManager::Bkup_Read`，同 R3 pre_dis_hook）；
+  EXEC `__atomic_fetch_add(hit_count)` + `__atomic_store_n(hit_flag,1,RELEASE)` + 返回 1
+  （同 stock Thumb 返回值）。不阻塞、不调外部函数、不调用 `device_attempt`；多次 EXEC
+  只有 flag/count 变化，worker 的启动流程只执行一次（另有 `a7r3p_g_attempt_once`
+  single-shot 门）。反汇编确认两者为 Thumb、无函数调用（EXEC 为 ldrex/strex + dmb）。
+- **超时范围**：`A7R3P_EXEC_TIMEOUT_MS=600000` 与编译期轮数上限
+  `A7R3P_EXEC_MAX_ROUNDS=3000`（`(600000+200-1)/200`，编译期常量，避免引入
+  `__aeabi_uidiv`）只约束 arming 阶段（等映射/reloc/完成 patch）。**PATCHED 之后不再
+  超时**：worker 每 200 ms 查一次 flag，直到用户按 EXEC；期间无 Fsys/SD 访问。若从不
+  按 EXEC：线程睡等、无 marker、无 tmpfs 写入。若 arming 超时/拒绝：worker 返回 rc17，
+  EXEC 永不触发加载（未 patch），也没有 marker。
+- 状态 (`A7R3P_EXEC_STATE_*`，存 `a7r3p_g_exec_diag.state`)：0=IDLE、1=WAIT_MAP、
+  2=WAIT_RELOC、3=PATCHED（等 EXEC）、4=HIT、5=REFUSED、6=TIMEOUT、7=SLEEP_FAIL
+  （等待期间 nanosleep 失败，fail closed；last_rc=-4）。
+
+### C) 诊断（marker 与 /proc/pid/mem）
+
+`struct a7r3p_a7r3a_exec_diag`（32 B，`a7r3a_port.h`；glue BSS `a7r3p_g_exec_diag`）：
+`state@0, rounds@4, patch_cs@8, hit_cs@12, hit@16, hit_count@20, wait_ms@24,
+last_rc@28`。host 测试打印 offsetof 校验。
+
+marker 在原有字段之后追加（仅当任一非 0；旧字段与顺序完全保留）：
+
+```
+EXEC_STATE=<0..7>
+EXEC_ROUNDS=<轮数>
+EXEC_PATCH_CS=<安装 hooks 时的 /proc/uptime 百分秒>
+EXEC_HIT_CS=<worker 观察到 flag 时的 uptime 百分秒>
+EXEC_HIT=<1 观察到了 flag>
+EXEC_HIT_COUNT=<观察时 EXEC hook 调用次数>
+EXEC_WAIT_MS=<poll 开始到 hit 的 ms>
+```
+
+- `EXEC_STATE=3`（PATCHED 等按）/`4`（HIT）是 marker 里最可能看到的成功状态；若 0 次
+  EXEC，marker 不会出现（tmpfs 未确认/未触发前不写）。`REFUSED/TIMEOUT` 同样无 marker，
+  此时读 `/proc/<pid>/mem` 的 `a7r3p_g_exec_diag`（state 5/6 + last_rc）和
+  `a7r3p_g_smoke_last_rc`(17)。state 7=SLEEP_FAIL 同样无 marker，last_rc=-4。
+- `TOTAL_MS` 语义保持 entry→finish（entry 在 EXEC 等待之前），所以现在**包含**等 EXEC 的
+  时间；`EXEC_WAIT_MS` 单列这段；`INIT_START_CS/INIT_READY_CS/INIT_MS` 仍是 wait_init
+  自己的计时。
+- **marker buf 512→1024**：新增有界 `a7r3p_buf_int()`，所有整数 append 都不会越过 cap；
+  内容装不下时仍 `return -1`（不写 tmpfs）。host 测试用全部字段 INT_MIN/INT_MAX 得到
+  531 B 的精确 marker（旧 512 装不下），逐字节比较通过。fake `g_smoke_buf` 同步 64→1024。
+
+### D) 新 pin 与符号偏移（ARMED；base=该 DSO 首个 mapping 起点）
+
+- ARMED smoke DSO：**182,160 B**，sha256
+  `ea7a4e7fbcc787171bcec5db7e946bb5ee131314c49977ce1d1021f709119908`
+- unarmed DSO：171,720 B，sha256 `0d66cbf54cece89913183fc4fb3ca74dcd3c9919bbe2e6a7f0540aeb224f8fe4`
+- `a7r3a_port.o`：144,772 B，sha256 `06ce7af74046b93e4b1d1c82245557ab25b5e2bed3799083318f0d20be82a144`
+- 以上为 P1/P2 修订后的 pin；`run_armed_smoke.py` 的 PIN_SIZE/PIN_SHA256 已同步。
+- `port-artifacts.json` 的 `exec_trigger` 另记录 `slot_readable_checked_before_deref`、
+  `hit_requires_patched`、`sleep_failure_state/last_rc`、`unreadable_slots`、
+  `readable_but_unwritable`；`armed_smoke.expected_no_valid_rc_scope` 写明
+  **EMPTY FIXTURE ONLY**（详见 E 节）。
+- `port-artifacts.json` 新增 `candidate_loader.exec_trigger`（constants/poll/timeout/
+  marker fields/device_tested=false）和 `armed_symbols`（下表的机器可读版；`.symtab`
+  解析，无 strip）。`run_armed_smoke.py` 的 PIN_SIZE/PIN_SHA256 已更新为本 ARMED
+  （`host/replace_preload_armed_a7r3a.py` 未改）。
+- 两个 DSO 的 `.dynsym` 仍只有唯一 undefined **weak** `pthread_create`、无 `DT_NEEDED`
+  （已回归；新代码不能引入 `__aeabi_uidiv` —— 已用编译期轮数上限解决）。
+- ARMED 符号（`base+`；P1/P2 后 BSS 偏移 +0x80，代码偏移不变）：
+  * `a7r3p_g_exec_diag` +0x40584（0x20）；`a7r3p_g_exec_hit_count` +0x405ec；
+    `a7r3p_g_exec_hit_flag` +0x405f0；`a7r3p_g_init_diag` +0x405b0（0x30）；
+  * `a7r3p_g_smoke_total_ms` +0x405a4；`a7r3p_g_smoke_last_rc` +0x405a8；
+    `a7r3p_g_init_ready` +0x405ac；`a7r3p_g_boot` +0x405e0；
+  * `a7r3p_g_port_dev` +0x3a4c4（0x60c0；比原始版 +4，来自追加 vu2_base）；
+    `a7r3p_g_entry_cs` +0x3a4c0；`a7r3p_g_attempt_once` +0x3a4bc；
+  * hooks：`a7r3p_a7r3a_pre_dis_hook` +0x14b55、`a7r3p_a7r3a_pre_exec_hook` +0x14b5d
+    （均奇数/Thumb）；`a7r3p_a7r3a_vu2_classify` +0x14b8c；
+    `a7r3p_a7r3a_vu2_patch_words` +0x14bfc；`a7r3p_a7r3a_wait_exec_trigger` +0x14cd8
+    （size 0x5e8）。
+  * smoke_detail 新字段偏移（原有 0..59 不变）：exec_state +60、exec_rounds +64、
+    exec_patch_cs +68、exec_hit_cs +72、exec_hit +76、exec_hit_count +80、
+    exec_wait_ms +84；sizeof=88。
+  * tools：stdlib Python ELF32 解析（测试里的 `_symtab_info`）；`zig objdump` 的 ELF
+    符号支持有限，本轮实际用 Python；capstone（`build/persist-loader/probe-pydeps`）
+    仅用于核对 Thumb 反汇编。`build/exec-work/` 下的脚本是本轮临时审计工具（build
+    产物，不是源码）。
+
+### E) 离线测试（新增；主机 fake 实际执行 port.c 代码）
+
+- `tests/test_persist_port.py` 新增 hostsim 场景 `exectrigger` 及断言测试：hostsim 把
+  fake `viewUnified2.so` 行指向按真实 slot 偏移布置的 host 假 vtable，跑的是真实
+  `a7r3a_port.c` 的 classify/patch/wait 代码：
+  * 纯 `classify`：relocated→PATCH(0)、raw→WAIT(1)、两种 half→WAIT、garbage/0/错
+    base→REFUSE(-2)、不可写（relocated/raw）→UNWRITABLE(-1)；
+  * `patch_words` 注入栈上 words：仅 PATCH 写、hook 值原样（奇数保留）、WAIT/REFUSE/
+    不可写时不改任何字；
+  * 真 `wait_exec_trigger` 循环脚本：无映射→raw 映射→relocated→patch→hook 调用→hit；
+    记录 `rc=1 state=4 rounds=4 patch_cs=100120 hit_cs=100250 hit=1 hit_count=2
+    wait_ms=2500 last_rc=0`、`seen_patched=1`、hook 返回 0/1/1；
+  * REFUSED(5)/TIMEOUT(6)/只读映射 UNWRITABLE(-1) 路径：返回 0、无 patch 写入，且
+    Fsys/get_drv/fopen/dlopen/init_module/mount/lstat/sys_sleep 等计数全部 0（仅有
+    `/proc` open/read）；`bad=0 locks_held=0`；
+  * **P1 回归**（`exec_no_readable`）：fake maps 只映射 `viewUnified2.so` 的一页 r-xp
+    base（`0x7ffffff00000`，槽 VA 因此是 x86-64 non-canonical 地址，解引用必崩），
+    不覆盖 `base+0x88D9E0/DA00`；真实 wait 循环必须**不解引用**，保持 WAIT_MAP 到
+    arming 超时（结果 `rc=0 state=6 rounds=3 patch_cs=0 hit=0 last_rc=0 vu2_mapped=1`；
+    进程存活/测试完成本身证明没有读）。可读但不可写的旧 `exec_unwritable_wait`
+    仍得 `state=5 last_rc=-1`（UNWRITABLE→REFUSED，无写）。
+  * **P2 回归**（`exec_sleep_fail`）：脚本首轮即 patch，随后把 fake nanosleep 设为
+    `-22`（非 EINTR）；loop 必须只睡一次就返回：`rc=0 state=7 rounds=1
+    patch_cs=100000 last_rc=-4 hit=0 hit_count=0 wait_ms=0 patched_words=1 sleep=1`
+    （不 busy-loop；无 Fsys/SD/boot）。源码还断言 `patched &&` 才读 EXEC flag。
+  * marker 最大字段 531 B 字节精确，旧 512 放不下；
+  * 源码/编译期：A7R3A 常量精确、R3 常量不在可执行代码、ARMED gate 仍最先且 unarmed
+    `return -38` 唯一、`wait_exec_trigger` 在 `wait_init/ensure/boot` 之前、wait 函数
+    body 不含 Fsys/SD/init_module/dlopen 调用、hook 为 Thumb target 属性且指针未屏蔽、
+    状态码齐全；
+  * ARM 产物：`viewUnified2.so`/EXEC marker 字符串存在、hook `.symtab` 值为奇数
+    (Thumb)、`a7r3p_g_exec_diag` 32 B 且在 `port-artifacts.json` 中、未定义符号仍只有
+    weak `pthread_create`。
+- port 模块 67 tests OK。全仓 **643 tests OK**（624 baseline + 19 新增；本轮完整运行结果）。
+- `python -B persist/port/run_armed_smoke.py --check-only` rc0（新 pin；仅离线）。
+- **runner 仅 empty-fixture harness，绝不可用于当前 SD / 部署**：`EXPECTED_RC=5`
+  (`NOOP_NO_VALID_SLOT`) 只在 SD 没有 `STATE.BIN` 且没有 `SLOT_*` manifests 的
+  empty fixture 下成立（2026-12-22 的 smoke 是这种情况）。**当前相机 SD 已有有效
+  `SLOT_A` manifest 和 `STATE OK`**：按 EXEC 后同一 ARMED DSO 会走完整 STATE 写 /
+  FL4 init_module / dlopen 路径，不是 no-op。并且 runner 只等 240 s，而 worker 在
+  EXEC 之后可能仍会 wait_init 最长约 360 s——runner 超时不会停止 worker（清理仅
+  RAM、不 dlclose，DSO 仍映射），不能把 rc!=0 当作“什么也没发生”。
+  `run_armed_smoke.py` 的 docstring、参数描述、`--check-only` 输出与运行时警告，以及
+  `port-artifacts.json` 的 `armed_smoke.expected_no_valid_rc_scope` 都已写明
+  **EMPTY FIXTURE ONLY / NEVER with a valid SLOT_A/STATE OK SD**；`load_verified_smoke_dso`
+  还会检查该 scope 文本存在。该 runner 的真机路径仍**未批准/未运行**。
+
+### F) 残余风险 / 未验证（必须在任何上机前正视）
+
+- 独立评审的 **P1**（`maps_writable=false` 但 `vu2_patch_words` 已先读 `*dis/*ex` →
+  base 已映射但 RW 槽页未映射时 SIGSEGV）已修：同一 maps 快照先对两槽
+  `maps_readable`，不可读则不读不写、继续有界 WAIT_MAP。**P2**（只在 `patched` 后接受
+  flag；nanosleep 失败不 busy-loop，state 7 / last_rc -4 fail closed）也已修并有 host
+  回归。残余理论竞态：检查 `maps_readable` 与真正读取之间若同进程把该页 unmap 仍可能
+  崩（正常固件不这么做；非本轮可证）。
+- **完全没有设备验证**：本轮没有接触相机；新 ARMED DSO 没有被 dlopen/执行。之前对
+  A7R3A 的运行期证据只有静态 ELF 定位（RTTI→vtable）与 relocated stock 值的只读验证；
+  **未验证**按 EXEC 真会经该槽 dispatch，未验证现场两 word 在 patch 时仍为 stock
+  （被改写则 REFUSE），未验证 viewUnified2 映射的 rw 属性（静态 ELF 无 RELRO；以
+  `/proc/self/maps` 为准），未验证多线程写 vtable 与 UI 并发、指令/数据一致性、Thumb
+  状态切换（`blx` 按 bit0 切到 Thumb；EXEC hook 有 `dmb ish`）。
+- 若固件不是这版 / 库名/映射不同 / 槽值非 relocated stock：fail-closed（REFUSED 或
+  TIMEOUT），不会 Fsys/SD。这是有意的。
+- **600 s 只约束 arming**；PATCHED 后等用户 EXEC 无超时（线程存活并每 200 ms wake，
+  无 Fsys）；一直不按则无加载、无 marker。相比 R3（hook 在 UI 线程直接
+  `pthread_create` 起 worker），本轮由 worker 轮询 flag 触发，时序/线程模型不同，
+  但 hook 不直接调用 `device_attempt`，`device_attempt` 仍只执行一次。
+- DIS hook 恒返回 0 会隐藏 CertificationLogo 的 stock disabled 语义（同 R3）；EXEC
+  hook 恒返回 1 并设 flag 而非执行 stock `Normal::execProc` 后续逻辑。R3 同样替换这
+  两个槽；但 A7R3A 上除菜单入口外的其它调用方影响未验证。
+- `TOTAL_MS` 现在包含 EXEC 等待（见 C）；旧分段字段仍在。
+- `struct a7r3p_a7r3a_maps` / dev 体积 +4 B（追加 `vu2_base`）；BSS 页成本略增。
+- 既有 safety 设计（A 盘 only、FAT=0x03、PF='E'、STATE TRYING/OK、ensure tmpfs、
+  health 等）未改动；但真实机器上的 STOCK 值/时序/并发仍是判断题。**不可仅凭离线测试
+  就上机或安装到 `/etc`。**
+- `run_armed_smoke.py` 不是部署/验证工具：对当前有效 SD 会造成完整 STATE/FL4/dlopen
+  动作，且 240 s 超时不终止 worker。需要真实上机验证时应另行设计一次性、针对明确
+  fixture 的授权流程。
 
 ## 7. 复现（离线；不执行 ARM 产物）
 

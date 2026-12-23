@@ -1,30 +1,35 @@
-# A7R3A 自动加载 / USB 注入 / 更新回滚操作教程
+# A7R3A EXEC 触发加载 / USB 注入 / 更新回滚操作教程
 
 适用目录：`D:\opencode\A7R3A-expanded-menu`。所有命令在 PowerShell 中、以该目录为当前目录运行。
 当前相机不是出厂干净状态：nflasha10 `/etc` 和 nflasha5 的 WBI 快照头已经按批准改过，见文末。
 
-## 0. 当前安装状态（2026-12-22 晚）
+## 0. 当前安装状态（2026-12-23 晚）
 
 - `/etc/ld.so.preload`：内容 `/etc/A7R3PRE.SO\n`
-- `/etc/A7R3PRE.SO`：**实验版 ARMED loader**，154,092 B，SHA-256
-  `9b4eb1de586a362d40baf44fb280fbe1622b7c25f9314bbcad46f5def89e1206`
-  （带 early get_drv 探测；上一稳定版 f5a2 的备份在
-  `build\persist-loader\pin-f5a29b05-backup-20261222\`）
+- `/etc/A7R3PRE.SO`：**R3 式 EXEC 触发 ARMED loader**，182,160 B，SHA-256
+  `ea7a4e7fbcc787171bcec5db7e946bb5ee131314c49977ce1d1021f709119908`
+  （冷启动只安装 `CertificationLogo` 的 RAM 钩子，按 EXEC 后才访问 SD/Fsys；
+  备份在 `build\persist-loader\pin-ea7a4e7f-exec-trigger-20261223\`）
 - SD：`A7R3EXT\PERSIST` 有原 seq1 的 `SLOT_A.MF`、`PLUGIN_A.SO`、`FL4_A.KO`、`STATE.BIN=OK`，
   另有历史测试文件 `R1_WRITE.TXT`
 - WBI 头（nflasha5）为零；真冷启动会重新执行 `/etc/ld.so.preload`
-- **耗时警告**：不同 boot 的 SD/Fsys 就绪时间实测约 13–160 秒，全流程约 20–165 秒。
-  当前不能保证 10 秒内，也不要再依据“固定约 20 秒”判断失败。
-- **中断警告**：如果 loader 已经写了 `STATE=TRYING` 却在完成前断电，下次会自动拒绝
-  （`ARMED_RC=6`）。等足约 3 分钟；不要反复重启。若粘性 TRYING，用 §5 恢复。
+- 旧版“开机自动访问 SD”已被证明会卡在 Fsys A盘未就绪（有时只有 USB 连接后才可用），
+  因此已改成 **EXEC/认证标识菜单项触发**。未执行该项前，loader 不初始化 Fsys、不读 SD、
+  不加载 FL4/addon、不改 STATE。
+- **中断警告**：按 EXEC 后 loader 才可能写 `STATE=TRYING`；如果这次加载在完成前断电，
+  下次按 EXEC 会被拒绝（`ARMED_RC=6`）。若粘性 TRYING，用 §5 恢复。
 
 ## 1. 日常使用
 
-1. 不接 USB 也可，正常装电池开机。
-2. **至少等 3 分钟**；慢的 boot 到约 2 分 45 秒才完成。
-3. 按 `MENU`，顶栏应出现扩展菜单。
-4. 不保证每次速度一致。无 USB 启动的 A 盘就绪时间是变动的，目前没有办法安全压到 10 秒。
-5. 不要在没有确认“已加载”前拔电池；也不要等一分钟没看到就重启。
+1. 插 SD，不接 USB 也可；正常装电池冷启动。
+2. 等待相机进入正常界面（此时扩展菜单不会自动出现；这是预期的，loader 在等 EXEC）。
+3. 打开 `MENU`，到 **设置第 7 页**找原生条目 **“认证标识” / CertificationLogo**。
+   `DIS` 槽被 RAM 钩子改为返回 0，所以它应从不可用/隐藏变为可用。
+4. **进入该项并按中央确认键执行（R3 的 EXEC 就是这个 `execProc` 虚拟动作，不是独立物理键）**。
+5. 执行后 loader 才开始初始化 Fsys/SD、加载 FL4/addon；等几秒到几十秒后按 `MENU`
+   看扩展菜单。首次实机验收见 `docs/PERSISTENCE-FEASIBILITY.md` §22.11 的当前状态。
+6. 按 EXEC 之后如果不出现菜单，先保持相机开机并报告，不要反复断电或立刻接 USB，以免
+   分不清是 EXEC 没触发还是 SD 仍未就绪。
 
 若等待/使用时异常，接 USB 后只读检查：
 
@@ -37,7 +42,10 @@ python -u build\readonly_cmd.py "/bin/busybox cat /proc/uptime; /bin/busybox cat
 - `ARMED_RC=6`：`STATE=TRYING` 粘性拒绝，见 §5。
 - `ARMED_RC=0` 但 `fl4_step` 等非正常：按结果码诊断，不要重试同一 boot。
 
-使用 `readonly_cmd.py` 会把相机切进 Service Mode；诊断完请拔 USB / 退出服务模式再按 `MENU`。
+使用 `readonly_cmd.py` 会把相机切进 Service Mode，并可能让原本未就绪的 SD 变得可用，
+因此它会污染“无需 USB”判断；诊断完请拔 USB / 退出服务模式再按 `MENU`。
+新 EXEC 版的 RAM 诊断还可读 `g_exec_diag`：`EXEC_STATE=3` 表示已挂钩等待 EXEC，
+`EXEC_HIT=1` 表示钩子确实被原生菜单项执行过。
 
 ## 2. 临时停用自动加载（SD DISABLE 旁路）
 
@@ -51,8 +59,9 @@ python -B persist\persist_sd_layout.py show --sd $sd
 
 或者直接在 SD 的 `A7R3EXT\PERSIST\` 新建名为 `DISABLE` 的文件（1 字节也可以，非空不是必须）。
 
-插回相机开机。loader 仍会加载进 im.elf 并挂 `/tmp_bt`，但策略看到 DISABLE 后返回
-`ARMED_RC=1`（NOOP_DISABLED），**不加载 FL4、不加载 addon、不改 STATE**。此实测通过。
+插回相机开机。loader 仍会加载进 im.elf 并只装 DIS/EXEC 钩子；等按 EXEC 进入策略后，
+看到 DISABLE 返回 `ARMED_RC=1`（NOOP_DISABLED），**不加载 FL4、不加载 addon、不改 STATE**。
+这是旧自动版实测过的策略旁路；EXEC 版下仍需按 EXEC 才会走到该旁路判断。
 
 重新启用：
 
@@ -60,7 +69,7 @@ python -B persist\persist_sd_layout.py show --sd $sd
 python -B persist\persist_sd_layout.py enable --sd $sd
 ```
 
-或直接删除 `DISABLE` 文件。再冷启动即可恢复自动加载（实测通过：清除后 marker `ARMED_RC=0`）。
+或直接删除 `DISABLE` 文件。再冷启动并按 EXEC 即可恢复自动加载。
 
 旁路并不等于“完全停止进程”：`/etc/ld.so.preload` 仍会让新进程映射 ARMED DSO，但除
 `im.elf` 外的进程会立即返回；im.elf 看到 DISABLE 后不加载插件/模块。若要完全移除持久入口，
@@ -97,7 +106,8 @@ python -B persist\persist_sd_layout.py show --sd $sd
 并按脚本提示决定是否加 `--force`。不改 `STATE.BIN`（它仍是 A 的成功状态）；loader 会看到
 有效的更高 seq B，验证其 SHA/ELF 后再选择。
 
-3. 安全弹出 SD，插回相机开机。等待足够时间（实际可到约 3 分钟），按 `MENU`。
+3. 安全弹出 SD，插回相机冷启动；进入设置第 7 页执行“认证标识”/CertificationLogo（EXEC），
+   等加载完成后按 `MENU`。
 4. 成功后 `STATE.BIN` 会记录新槽/新 digest/OK。可再读卡用 `show` 查看。
 
 注意：若新插件在 grace/health 阶段失败，`STATE` 会留 TRYING，下次启动拒绝自动重试。
@@ -133,7 +143,7 @@ python -B persist\persist_sd_layout.py recover --sd $sd
 ```
 
 如果没有 `recover` 可用，也可手工把 `STATE.BIN` 改名/移走保留证据。**不要删 manifest/payload。**
-插回相机开机，会按有效槽重新尝试。
+插回相机冷启动，再进入设置第 7 页执行“认证标识”/CertificationLogo（EXEC），会按有效槽重新尝试。
 
 实机中曾出现 `ARMED_RC=6 (NOOP/REFUSE STATE_TRYING)`，确认后只删除 STATE，再由 ARMED loader
 自动加载成功。这是已验证的恢复路径。
@@ -143,8 +153,8 @@ python -B persist\persist_sd_layout.py recover --sd $sd
 - 如果上一个好版本保留在另一槽（A 仍好，B 新失败），先清 STATE，再把 B manifest/文件移走，
   让 A 成为唯一有效槽，或安装一个**有效但 seq 较高**的旧版本 B；当前策略选最高有效 seq。
 - 之前实机验证的回滚方式：把 `SLOT_A.MF` 从 seq2 写回原 seq1，并保持 payload 不变；
-  重启后 `STATE_SEQ=1`、`STATE_OK` 且自动加载成功。若只是更换 manifest/payload 备份，
-  恢复备份的 `SLOT*.MF`/`PLUGIN_*.SO`/`FL4_*.KO`，如 STATE 为 TRYING 先清 STATE，再开机。
+  重启并按 EXEC 后 `STATE_SEQ=1`、`STATE_OK` 且加载成功。若只是更换 manifest/payload 备份，
+  恢复备份的 `SLOT*.MF`/`PLUGIN_*.SO`/`FL4_*.KO`，如 STATE 为 TRYING 先清 STATE，再开机并按 EXEC。
 - 若新插件加载失败造成 TRYING，按 §5.1 清 STATE 后用备份恢复整个 PERSIST 目录。
 
 ### 5.3 完全移除持久自动入口（回滚 nflasha10）
@@ -165,9 +175,9 @@ nflasha5 备份**，不要 raw 写 nflasha5；WBI 状态改动不是靠这个 nf
 
 ## 6. USB 手动注入（备用路线；与自动加载互斥）
 
-**手动注入用的 `r3a_inject.py` 是旧的纯 RAM 注入方式；在当前已安装自动 loader 的相机上，
-不要直接和自动加载同时用，以免 FL4/addon 被双重安装。** 要用手动注入，请先按 §2 设置 SD
-`DISABLE`，冷启动使自动路径在 `ARMED_RC=1` no-op 结束后，再接 USB 运行旧注入命令。
+**手动注入用的 `r3a_inject.py` 是旧的纯 RAM 注入方式；在当前已安装 EXEC loader 的相机上，
+不要同时按 EXEC，以免 FL4/addon 被双重安装。** 要用手动注入，请先按 §2 设置 SD
+`DISABLE`，冷启动但**不要按 EXEC**；此时 loader 只等触发、不访问 SD。再接 USB 运行旧注入命令。
 （本组合“持久 preload 存在 + DISABLE + USB 手动注入”没有在本次实机专门复测；
 旧 V1.82 的手动注入本身以前已两轮实机通过。）
 
@@ -193,18 +203,17 @@ python -u host\r3a_inject.py --so build\addon_lut.so --force
 python -u build\readonly_cmd.py "/bin/busybox grep -a -E 'SDK_INSTALL_COMPLETE|SDK_LUT_READY=|SDK_FAULT' /tmp_bt/addon.log | /bin/busybox tail -n 8" 20
 ```
 
-6. 手动注入是 RAM only，断电即清。恢复自动加载：删 SD 的 DISABLE，然后正常关机/开机，
-   等约 3 分钟。
+6. 手动注入是 RAM only，断电即清。恢复 EXEC 触发加载：删 SD 的 DISABLE，然后正常关机/开机，
+   进设置第 7 页执行“认证标识”/CertificationLogo。
 
 若 `r3a_inject.py` 提示驱动/型号/PID 不符，不要用 `--force` 硬来；先检查 USB 连接模式与
 `host\win_usb_driver.py status`。当前驱动是 libusb-win32；不要同时运行自动加载诊断连接。
 
 ## 7. 当前已知限制（务必读）
 
-- 启动延迟不可稳定小于 10 秒；实测无 USB 等待 A 盘/Fsys 可达约 13–160 秒，全链路约
-  20–165 秒。实验 early get_drv 一次25秒成功、一次160秒成功，尚不稳定。
-- 两次没等够时间就看菜单会误判失败；确认状态以 `/tmp_bt/a7r3_persist_smoke_result.txt`
-  与 addon.log 为准。
+- 旧自动版已证实无 USB 时会卡在 A盘/Fsys 未就绪；新版改为 EXEC 触发，取消开机自动轮询。
+  尚未完成设备验收：按 EXEC 后是否能独立让 SD 就绪、完整加载需要多久，都以实机结果为准，
+  不可承诺 10 秒；确认状态仍以 `/tmp_bt/a7r3_persist_smoke_result.txt` 与 addon.log 为准。
 - 更新测试只实机改了 `SLOT_A.MF` 的 seq/digest（payload 字节相同），完整 B 槽新 plugin/FL4
   自动切换未实机验收；更新前备份整个 PERSIST。
 - 没有长期稳定性/硬断电耐久/异常负载验收；不能保证防死机。

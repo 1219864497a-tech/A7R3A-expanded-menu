@@ -752,6 +752,165 @@ class SmokeResultTests(unittest.TestCase):
         self.assertEqual((d["rc"], d["created"], d["match"]), ("0", "1", "1"))
         e = result1(out, "smokeresult_tmpfs_detail")
         self.assertEqual((e["rc"], e["created"], e["match"]), ("0", "1", "1"))
+        # Marker buffer enlarged 512 -> 1024: every field at maximum decimal
+        # width (the old 512-byte buffer would have overflowed / truncated) is
+        # written byte-exactly, including the appended EXEC trigger block.
+        f = result1(out, "smokeresult_maxfields")
+        self.assertEqual((f["rc"], f["created"]), ("0", "1"))
+        self.assertEqual(int(f["size"]), 531)
+        hexline = [ln for ln in out.splitlines() if ln.startswith("SMOKEHEX ")]
+        self.assertEqual(len(hexline), 1)
+        got = bytes.fromhex(hexline[0].split(" ", 1)[1]).decode("ascii")
+        maxv = "2147483647"
+        minv = "-2147483648"
+        expected = "".join(x + "\n" for x in (
+            "ARMED_RC=" + maxv,
+            "FL4_STEP=" + maxv, "FL4_RC=" + minv, "FL4_AUX=" + maxv,
+            "TMPFS_STEP=" + maxv, "TMPFS_RC=" + minv,
+            "INIT_ATTEMPTS=" + maxv, "INIT_ROUNDS=" + maxv,
+            "INIT_LIGHT_CHECKS=" + maxv, "EARLY_GET_DRV_ATTEMPTS=" + maxv,
+            "EARLY_GET_DRV_OK=" + maxv, "EARLY_GET_DRV_CS=" + maxv,
+            "INIT_START_CS=" + maxv, "INIT_READY_CS=" + maxv,
+            "INIT_MS=" + maxv, "TOTAL_MS=" + maxv,
+            "EXEC_STATE=" + maxv, "EXEC_ROUNDS=" + maxv,
+            "EXEC_PATCH_CS=" + maxv, "EXEC_HIT_CS=" + maxv,
+            "EXEC_HIT=" + maxv, "EXEC_HIT_COUNT=7",
+            "EXEC_WAIT_MS=" + maxv,
+        ))
+        self.assertEqual(got, expected)
+        self.assertGreater(len(got), 512)  # genuinely needs the enlarged buffer
+
+
+class ExecTriggerHostTests(unittest.TestCase):
+    """Host fake harness, real a7r3a_port.c code: A7R3A viewUnified2 trigger.
+
+    The fake viewUnified2 mapping is placed so the A7R3A slot VAs land on a
+    host-side fake vtable; the classifier/patcher/wait loop under test are the
+    exact functions linked into the ARM ARMED DSO.  Nothing here is executed
+    on ARM/camera.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_scenario(True, "exectrigger")
+
+    def test_exec_diag_and_marker_detail_layouts_are_appended(self):
+        a = result1(self.out, "exec_layout")
+        self.assertEqual(
+            tuple(int(a[k]) for k in ("size", "state", "rounds", "patch_cs",
+                                      "hit_cs", "hit", "hit_count", "wait_ms",
+                                      "last_rc")),
+            (32, 0, 4, 8, 12, 16, 20, 24, 28))
+        b = result1(self.out, "exec_detail_layout")
+        self.assertEqual(
+            tuple(int(b[k]) for k in ("exec_state", "exec_rounds",
+                                      "exec_patch_cs", "exec_hit_cs",
+                                      "exec_hit", "exec_hit_count",
+                                      "exec_wait_ms")),
+            (60, 64, 68, 72, 76, 80, 84))
+        self.assertEqual(int(b["size"]), 88)
+
+    def test_pure_classifier_stock_match_wait_refuse_unwritable(self):
+        r = result1(self.out, "exec_classify")
+        self.assertEqual(
+            tuple(int(r[k]) for k in ("ok", "raw", "half1", "half2", "ref1",
+                                      "ref2", "ref3", "unw1", "unw2",
+                                      "wrongbase")),
+            (0, 1, 1, 1, -2, -2, -2, -1, -1, -2))
+
+    def test_injected_buffer_patch_only_on_exact_stock_and_preserves_hook_bits(self):
+        ok = result1(self.out, "exec_patch_ok")
+        self.assertEqual((ok["rc"], ok["dis"], ok["ex"], ok["lowbits"]),
+                         ("0", "11111111", "22222223", "1"))
+        raw = result1(self.out, "exec_patch_raw")
+        self.assertEqual((raw["rc"], raw["dis"], raw["ex"]),
+                         ("1", "004372ed", "004372e1"))
+        half = result1(self.out, "exec_patch_half")
+        self.assertEqual(half["rc"], "1")
+        self.assertEqual(half["ex"], "004372e1")
+        self.assertNotEqual(half["dis"], "11111111")   # no partial hook write
+        ref = result1(self.out, "exec_patch_refuse")
+        self.assertEqual(ref["rc"], "-2")
+        self.assertEqual(ref["dis"], "deadbeef")       # untouched
+        self.assertNotEqual(ref["ex"], "22222223")
+        unw = result1(self.out, "exec_patch_unwritable")
+        self.assertEqual(unw["rc"], "-1")
+        self.assertNotEqual(unw["dis"], "11111111")
+        self.assertNotEqual(unw["ex"], "22222223")
+
+    def test_wait_refuses_unexpected_slot_values_without_fsys(self):
+        r = result1(self.out, "exec_refuse")
+        self.assertEqual((r["rc"], r["state"], r["rounds"], r["patch_cs"],
+                          r["hit_cs"], r["hit"], r["hit_count"], r["last_rc"]),
+                         ("0", "5", "1", "0", "0", "0", "0", "-2"))
+        self.assertEqual((r["dis"], r["ex"]), ("11111111", "22222223"))
+
+    def test_wait_times_out_when_viewunified2_never_maps(self):
+        r = result1(self.out, "exec_timeout")
+        self.assertEqual((r["rc"], r["state"], r["rounds"], r["patch_cs"],
+                          r["hit_cs"], r["hit"], r["last_rc"]),
+                         ("0", "6", "3", "0", "0", "0", "0"))
+
+    def test_wait_refuses_read_only_mapping_before_any_write(self):
+        r = result1(self.out, "exec_unwritable_wait")
+        self.assertEqual((r["rc"], r["state"], r["rounds"], r["last_rc"],
+                          r["patch_cs"]),
+                         ("0", "5", "1", "-1", "0"))
+        self.assertNotIn(r["dis"], ("11111111",))
+        self.assertNotIn(r["ex"], ("22222223",))
+
+    def test_wait_does_not_deref_mapped_but_unreadable_slot_ranges(self):
+        # P1 regression: viewUnified2 base is mapped but the RW segment/slots
+        # are absent from the same maps snapshot.  The fake base puts the slot
+        # VAs at non-canonical x86-64 addresses, so any dereference would fault
+        # and the subprocess/scenario would die.  It must instead keep a
+        # bounded WAIT_MAP and end in TIMEOUT with no patch attempt.
+        r = result1(self.out, "exec_no_readable")
+        self.assertEqual(
+            (r["rc"], r["state"], r["rounds"], r["patch_cs"], r["hit_cs"],
+             r["hit"], r["last_rc"], r["vu2_mapped"]),
+            ("0", "6", "3", "0", "0", "0", "0", "1"))
+
+    def test_nanosleep_failure_after_patch_fails_closed_without_busy_loop(self):
+        # P2 regression: the sleep right after PATCH fails (non-EINTR).  The
+        # loop must stop after exactly one failed nanosleep with state
+        # SLEEP_FAIL and last_rc=-4; hooks were installed but the worker
+        # returns 0, so no Fsys/SD/boot action happens.
+        r = result1(self.out, "exec_sleep_fail")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "state", "rounds", "patch_cs",
+                                 "hit_cs", "hit", "hit_count", "wait_ms",
+                                 "last_rc", "patched_words")),
+            ("0", "7", "1", "100000", "0", "0", "0", "0", "-4", "1"))
+        self.assertEqual(r["sleep"], "1")
+
+    def test_full_wait_raw_then_relocated_patch_then_exec_hit(self):
+        r = result1(self.out, "exec_full")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "state", "rounds", "patch_cs",
+                                 "hit_cs", "hit", "hit_count", "wait_ms",
+                                 "last_rc", "seen_patched", "dis_rc",
+                                 "exec_rc1", "exec_rc2", "vu2_ok")),
+            ("1", "4", "4", "100120", "100250", "1", "2", "2500", "0", "1",
+             "0", "1", "1", "1"))
+        again = result1(self.out, "exec_hook_again")
+        self.assertEqual((again["rc"], again["dis_rc"]), ("1", "0"))
+
+    def test_no_fsys_sd_fl4_dlopen_or_sleep_before_hit_in_wait(self):
+        c = counts(self.out)
+        for k in ("get_drv", "get_mutex", "unlock", "set_ctx", "fopen_r",
+                  "fopen_w", "fread", "fwrite", "pf_fsync", "pf_fclose",
+                  "get_mounts", "dlopen", "dlopen_null", "sys_init_module",
+                  "sys_write", "sys_write_stage", "sys_write_abi", "sys_fsync",
+                  "sys_unlink", "fsfirst", "fsnext"):
+            self.assertEqual(c[k], 0, k)
+        side = result1(self.out, "exec_side_effects")
+        self.assertEqual((side["mount"], side["lstat"], side["sleep"],
+                          side["initmod"], side["dlopen"]),
+                         ("0", "0", "0", "0", "0"))
+        self.assertGreaterEqual(int(side["open"]), 1)  # /proc reads only
+        u = untagged(self.out)
+        self.assertEqual((u["bad"], u["locks_held"]), ("0", "0"))
 
 
 class EnsureTmpfsTests(unittest.TestCase):
@@ -1250,6 +1409,187 @@ class SourceAuditTests(unittest.TestCase):
         self.assertIn("#define A7R3P_GRACE_MS       30000u", pol)
 
 
+def _c_function_body(code: str, signature: str) -> str:
+    """Return the brace-delimited body of the first C function with signature."""
+    i = code.index(signature)
+    j = code.index("{", i)
+    depth = 0
+    for k in range(j, len(code)):
+        if code[k] == "{":
+            depth += 1
+        elif code[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return code[j + 1:k]
+    raise AssertionError("unbalanced braces after %r" % signature)
+
+
+class ExecTriggerSourceAuditTests(unittest.TestCase):
+    """Static evidence for the A7R3A EXEC-triggered ARMED preload change."""
+
+    def test_exec_constants_are_exact_a7r3a_values_and_r3_offsets_are_not_used(self):
+        h = _code((PORT / "a7r3a_port.h").read_text(encoding="utf-8"))
+        expected = {
+            "A7R3P_VU2_SLOT_DIS_VA": "0x0088D9E0UL",
+            "A7R3P_VU2_SLOT_EXEC_VA": "0x0088DA00UL",
+            "A7R3P_VU2_STOCK_DIS": "0x004372EDUL",
+            "A7R3P_VU2_STOCK_EXEC": "0x004372E1UL",
+        }
+        for k, v in expected.items():
+            self.assertRegex(h, r"#\s*define\s+%s\s+%s" % (k, re.escape(v)), k)
+        self.assertRegex(h, r"#\s*ifndef\s+A7R3P_EXEC_POLL_MS\s*\n\s*#\s*define\s+A7R3P_EXEC_POLL_MS\s+200u")
+        self.assertRegex(h, r"#\s*ifndef\s+A7R3P_EXEC_TIMEOUT_MS\s*\n\s*#\s*define\s+A7R3P_EXEC_TIMEOUT_MS\s+600000u")
+        # R3's loader constants differ and must never appear in executable code.
+        r3 = ("0x0088D898", "0x0088D8B8", "0x004371B9", "0x004371AD",
+              "0x88D898", "0x88D8B8", "0x4371B9", "0x4371AD")
+        for p in (PORT / "a7r3a_port.h", PORT / "a7r3a_port.c",
+                  PORT / "a7r3a_port_preload.c"):
+            c = _code(p.read_text(encoding="utf-8"))
+            for v in r3:
+                self.assertNotIn(v, c, "%s uses R3 constant %s" % (p.name, v))
+
+    def test_armed_gate_then_exec_trigger_then_existing_wait_init_ensure_boot_order(self):
+        g = _code((PORT / "a7r3a_port_preload.c").read_text(encoding="utf-8"))
+        self.assertRegex(g, r"#ifndef\s+A7R3P_PRELOAD_ARMED\s*\n#\s*define\s+A7R3P_PRELOAD_ARMED\s+0")
+        i_gate = g.index("if (A7R3P_PRELOAD_ARMED != 1)")
+        i_ret = g.index("return -38;", i_gate)
+        i_exec = g.index("a7r3p_a7r3a_wait_exec_trigger(&a7r3p_g_port_dev")
+        i_wait = g.index("a7r3p_a7r3a_wait_init(&a7r3p_g_port_dev")
+        i_ens = g.index("a7r3p_a7r3a_ensure_tmp_bt(&a7r3p_g_port_dev)")
+        i_boot = g.index("a7r3p_boot(&a7r3p_g_boot, &port)")
+        self.assertLess(i_gate, i_ret)
+        self.assertLess(i_ret, i_exec)
+        self.assertLess(i_exec, i_wait)
+        self.assertLess(i_wait, i_ens)
+        self.assertLess(i_ens, i_boot)
+        # no Fsys/SD/boot call textually precedes the EXEC-trigger wait
+        pre = g[i_ret:i_exec]
+        for bad in ("a7r3p_a7r3a_wait_init(", "a7r3p_a7r3a_ensure_tmp_bt(",
+                    "a7r3p_boot(", "a7r3p_a7r3a_init(", "dlopen"):
+            self.assertNotIn(bad, pre, bad)
+        # no early return -38 may appear before the ARMED gate check
+        # (first occurrence of return -38 is the gate itself)
+        self.assertEqual(g.count("return -38;"), 1)
+        # refusal/timeout returns 17 without a marker; the smoke finish copies
+        # the appended EXEC diagnostics from the BSS diag.
+        self.assertIn("A7R3P_RES_NO_EXEC_TRIGGER", g)
+        self.assertIn("A7R3P_EXEC_POLL_MS", g)
+        self.assertIn("A7R3P_EXEC_TIMEOUT_MS", g)
+        self.assertIn("static struct a7r3p_a7r3a_exec_diag a7r3p_g_exec_diag", g)
+        # ARMED single-shot guard after the gate: repeated calls cannot re-run
+        # wait_init/boot (the EXEC hook itself only sets a flag).
+        self.assertIn("a7r3p_g_attempt_once", g)
+        self.assertLess(i_ret, g.index("__atomic_exchange_n(&a7r3p_g_attempt_once"))
+        self.assertIn("A7R3P_RES_NOOP_ALREADY_ATTEMPTED", g)
+        for fld in ("state", "rounds", "patch_cs", "hit_cs", "hit",
+                    "hit_count", "wait_ms"):
+            self.assertIn("a7r3p_g_exec_diag." + fld, g, fld)
+            self.assertIn("d.exec_" + fld + " = a7r3p_g_exec_diag." + fld, g, fld)
+
+    def test_exec_wait_only_reads_proc_checks_maps_and_patches_vtable(self):
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        body = _c_function_body(c, "int a7r3p_a7r3a_wait_exec_trigger(")
+        for good in ("a7r3p_a7r3a_maps_load", "a7r3p_a7r3a_maps_writable",
+                     "a7r3p_a7r3a_maps_readable",
+                     "a7r3p_a7r3a_vu2_patch_words", "a7r3p_a7r3a_uptime_cs",
+                     "__atomic_load_n(&a7r3p_g_exec_hit_flag",
+                     "A7R3P_EXEC_STATE_HIT", "A7R3P_EXEC_STATE_REFUSED",
+                     "A7R3P_EXEC_STATE_TIMEOUT", "A7R3P_EXEC_STATE_SLEEP_FAIL",
+                     "A7R3P_VU2_SLEEP_FAIL", "a7r3p_sleep_ms_exact(poll_ms) != 0"):
+            self.assertIn(good, body, good)
+        for bad in ("dev->fsys", "a7r3p_a7r3a_init(", "a7r3p_a7r3a_select_drive",
+                    "a7r3p_port_acquire", "a7r3p_a7r3a_ensure_tmp_bt",
+                    "a7r3p_boot", "init_module", "dlopen", "open_retry",
+                    "write_all_fd", "A7R3P_A7R3A_SYS_MOUNT"):
+            self.assertNotIn(bad, body, bad)
+        # in each round the EXEC flag is checked before any maps read
+        self.assertLess(body.index("a7r3p_g_exec_hit_flag"),
+                        body.index("a7r3p_a7r3a_maps_load(&dev->maps)"))
+        # P1: both slot ranges must be maps_readable in the SAME snapshot
+        # before the call that dereferences them.
+        self.assertIn("if (patched &&", body)
+        self.assertLess(body.index("if (patched &&"),
+                        body.index("__atomic_load_n(&a7r3p_g_exec_hit_flag"))
+        self.assertLess(body.index("a7r3p_a7r3a_maps_readable(&dev->maps"),
+                        body.index("a7r3p_a7r3a_vu2_patch_words("))
+        # P2: sleep failure returns immediately (no `(void)` ignored result)
+        self.assertNotIn("(void)a7r3p_sleep_ms_exact(poll_ms)", body)
+        self.assertIn("A7R3P_EXEC_STATE_SLEEP_FAIL;", body)
+        self.assertIn("diag->last_rc = A7R3P_VU2_SLEEP_FAIL;", body)
+        cls_body = _c_function_body(c, "int a7r3p_a7r3a_vu2_classify(")
+        for bad in ("maps", "fsys", "a7r3p_sys", "dlopen"):
+            self.assertNotIn(bad, cls_body, bad)
+        patch_body = _c_function_body(c, "int a7r3p_a7r3a_vu2_patch_words(")
+        for bad in ("maps", "fsys", "a7r3p_sys", "dlopen"):
+            self.assertNotIn(bad, patch_body, bad)
+        # writable==0 returns before any *dis/*ex read
+        self.assertLess(patch_body.index("if (!writable)"),
+                        patch_body.index("*dis"))
+        self.assertLess(patch_body.index("if (!writable)"),
+                        patch_body.index("*ex"))
+        # R3 raw/half-relocated wait logic is present verbatim
+        self.assertIn("if ((dis_raw || dis_ok) && (ex_raw || ex_ok))", cls_body)
+        self.assertIn("return A7R3P_VU2_WAIT;", cls_body)
+        self.assertIn("return A7R3P_VU2_PATCH;", cls_body)
+        self.assertIn("return A7R3P_VU2_REFUSE;", cls_body)
+
+    def test_hooks_are_thumb_attributed_pointer_verbatim_and_atomic_idempotent(self):
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        self.assertIn('target("thumb")', c)
+        self.assertIn("A7R3P_THUMB_HOOK_ATTR int a7r3p_a7r3a_pre_dis_hook(void *self)", c)
+        self.assertIn("A7R3P_THUMB_HOOK_ATTR int a7r3p_a7r3a_pre_exec_hook(void *self)", c)
+        self.assertIn("(uint32_t)(uintptr_t)&a7r3p_a7r3a_pre_dis_hook", c)
+        self.assertIn("(uint32_t)(uintptr_t)&a7r3p_a7r3a_pre_exec_hook", c)
+        # no masking of the Thumb bit: the pointer is converted, not & ~1
+        self.assertNotRegex(c, r"a7r3p_a7r3a_pre_(?:dis|exec)_hook\s*\)\s*&\s*~?1")
+        self.assertIn("__atomic_store_n(&a7r3p_g_exec_hit_flag, 1u, __ATOMIC_RELEASE)", c)
+        self.assertIn("__atomic_load_n(&a7r3p_g_exec_hit_flag, __ATOMIC_ACQUIRE)", c)
+        self.assertIn("__atomic_fetch_add(&a7r3p_g_exec_hit_count", c)
+        dis_body = _c_function_body(c, "int a7r3p_a7r3a_pre_dis_hook(")
+        self.assertRegex(dis_body, r"return\s+0\s*;")
+        self.assertNotIn("Bkup", dis_body)
+        ex_body = _c_function_body(c, "int a7r3p_a7r3a_pre_exec_hook(")
+        self.assertRegex(ex_body, r"return\s+1\s*;")
+        self.assertNotIn("wait_init", ex_body)
+        self.assertNotIn("a7r3p_boot", ex_body)
+        self.assertNotIn("a7r3p_device_attempt", ex_body)
+        self.assertNotIn("a7r3p_a7r3a_wait_exec_trigger", ex_body)
+
+    def test_marker_writer_buffer_enlarged_bounded_and_exec_block_appended(self):
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        self.assertIn("char buf[1024];", c)
+        self.assertNotIn("char buf[512];", c)
+        self.assertIn("a7r3p_buf_int", c)
+        # no unbounded format_int(buf + n, ...) append remains
+        self.assertNotIn("a7r3p_format_int(buf + n", c)
+        body = _c_function_body(c, "int a7r3p_a7r3a_write_smoke_result_info(")
+        for lit in ("EXEC_STATE=", "EXEC_ROUNDS=", "EXEC_PATCH_CS=",
+                    "EXEC_HIT_CS=", "EXEC_HIT=", "EXEC_HIT_COUNT=",
+                    "EXEC_WAIT_MS="):
+            self.assertIn(lit, c, lit)
+        # EXEC block comes after the retained timing block / TOTAL_MS
+        self.assertLess(body.index("total_ms_literal"), body.index("exec_state_literal"))
+        self.assertLess(body.index("exec_state_literal"), body.index("exec_wait_ms_literal"))
+        # still fails closed (no tmpfs write) when the content would not fit
+        self.assertLess(body.index("if (n >= (uint32_t)sizeof(buf))"),
+                        body.index("a7r3p_tmp_bt_is_tmpfs()"))
+
+    def test_exec_state_codes_and_marker_field_names_are_present(self):
+        h = _code((PORT / "a7r3a_port.h").read_text(encoding="utf-8"))
+        for name, val in (("A7R3P_EXEC_STATE_IDLE", "0u"),
+                          ("A7R3P_EXEC_STATE_WAIT_MAP", "1u"),
+                          ("A7R3P_EXEC_STATE_WAIT_RELOC", "2u"),
+                          ("A7R3P_EXEC_STATE_PATCHED", "3u"),
+                          ("A7R3P_EXEC_STATE_HIT", "4u"),
+                          ("A7R3P_EXEC_STATE_REFUSED", "5u"),
+                          ("A7R3P_EXEC_STATE_TIMEOUT", "6u"),
+                          ("A7R3P_EXEC_STATE_SLEEP_FAIL", "7u")):
+            self.assertRegex(h, r"#\s*define\s+%s\s+%s" % (name, val))
+        self.assertRegex(h, r"#\s*define\s+A7R3P_VU2_SLEEP_FAIL\s+\(-4\)")
+        self.assertIn("uintptr_t vu2_base;", h)
+        self.assertIn("A7R3P_RES_NO_EXEC_TRIGGER 17", h)
+
+
 # --------------------------------------------------------------------------
 # ARM compile-only artifacts (NEVER executed)
 # --------------------------------------------------------------------------
@@ -1399,6 +1739,34 @@ def _symbols_info(data: bytes):
     return out
 
 
+def _symtab_info(data: bytes):
+    """Return {name: {value,size,type,shndx}} from ELF32 .symtab (DSO/object).
+
+    The ARM test artifacts keep their `.symtab`; values are DSO-relative VAs
+    (for the dlopen'd candidate the mapping base is the first mapping of the
+    loaded object, so `base + value` is the in-process address).  Thumb
+    function symbols carry bit0=1 in st_value.
+    """
+    secs = loader_tests._elf32_sections(data)
+    by_name = {s["name"]: s for s in secs}
+    sym = by_name.get(".symtab")
+    if not sym:
+        return {}
+    strsec = secs[sym["link"]]
+    strtab = data[strsec["offset"]:strsec["offset"] + strsec["size"]]
+    out = {}
+    for i in range(sym["size"] // 16):
+        st_name, value, size, info, other, shndx = struct.unpack_from(
+            "<IIIBBH", data, sym["offset"] + i * 16)
+        if st_name == 0:
+            continue
+        end = strtab.find(b"\0", st_name)
+        name = strtab[st_name:end].decode("ascii", "replace")
+        out[name] = {"value": value, "size": size, "type": info & 0xF,
+                     "shndx": shndx}
+    return out
+
+
 class ArmArtifactTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1435,6 +1803,36 @@ class ArmArtifactTests(unittest.TestCase):
                     "result_path": "/tmp_bt/a7r3_persist_smoke_result.txt",
                     "result_prefix": "ARMED_RC=",
                     "not_run": True,
+                    "expected_no_valid_rc_scope": (
+                        "EMPTY FIXTURE ONLY: SD with no STATE.BIN and no SLOT "
+                        "manifests. NEVER with a valid SLOT_A/STATE OK SD (the "
+                        "current camera SD): after EXEC the worker would run "
+                        "the full STATE/FL4/dlopen path."),
+                },
+                # EXEC-triggered ARMED preload (A7R3A viewUnified2 slots):
+                # offline only, NOT device tested.  The ARMED worker now
+                # waits for the EXEC hook before any Fsys init / SD access.
+                "exec_trigger": {
+                    "armed_only": True,
+                    "device_tested": False,
+                    "poll_ms": 200,
+                    "timeout_ms": 600000,
+                    "timeout_scope": "arming phase (mapping+relocation+patch); hit wait after PATCHED is unbounded",
+                    "vu2_slot_dis_va": "0x0088D9E0",
+                    "vu2_slot_exec_va": "0x0088DA00",
+                    "vu2_stock_dis": "0x004372ED",
+                    "vu2_stock_exec": "0x004372E1",
+                    "no_fsys_sd_fl4_dlopen_before_hit": True,
+                    "slot_readable_checked_before_deref": True,
+                    "hit_requires_patched": True,
+                    "sleep_failure_state": 7,
+                    "sleep_failure_last_rc": -4,
+                    "readable_but_unwritable": "UNWRITABLE(-1) -> REFUSED",
+                    "unreadable_slots": "unreadable: no deref; bounded WAIT_MAP -> TIMEOUT",
+                    "marker_fields": ["EXEC_STATE", "EXEC_ROUNDS", "EXEC_PATCH_CS",
+                                      "EXEC_HIT_CS", "EXEC_HIT", "EXEC_HIT_COUNT",
+                                      "EXEC_WAIT_MS"],
+                    "no_exec_trigger_rc": 17,
                 },
             },
             "artifacts": [
@@ -1455,6 +1853,30 @@ class ArmArtifactTests(unittest.TestCase):
                  "sha256": hashlib.sha256(cls.obj.read_bytes()).hexdigest()},
             ],
         }
+        # Record DSO-relative symbol offsets for /proc/<pid>/mem diagnostics.
+        armed_syms = _symtab_info(cls.armed_data)
+        want_syms = (
+            "a7r3p_g_exec_diag", "a7r3p_g_exec_hit_flag",
+            "a7r3p_g_exec_hit_count", "a7r3p_g_init_diag",
+            "a7r3p_g_port_dev", "a7r3p_g_smoke_last_rc",
+            "a7r3p_g_smoke_total_ms", "a7r3p_g_entry_cs",
+            "a7r3p_g_init_ready", "a7r3p_g_boot",
+            "a7r3p_g_attempt_once",
+            "a7r3p_a7r3a_pre_dis_hook", "a7r3p_a7r3a_pre_exec_hook",
+            "a7r3p_a7r3a_vu2_classify", "a7r3p_a7r3a_vu2_patch_words",
+            "a7r3p_a7r3a_wait_exec_trigger",
+        )
+        report["armed_symbols"] = {
+            n: {"value": armed_syms[n]["value"], "size": armed_syms[n]["size"],
+                "type": armed_syms[n]["type"]} for n in want_syms
+        }
+        report["armed_symbols_note"] = (
+            "DSO-relative .symtab values of the ARMED smoke artifact; "
+            "in-process address = load base (first mapping of the loaded "
+            "object) + value. Thumb hook symbols have bit0=1. "
+            "a7r3p_g_exec_diag layout: state@0 rounds@4 patch_cs@8 hit_cs@12 "
+            "hit@16 hit_count@20 wait_ms@24 last_rc@28 (size 32)."
+        )
         (BUILD / "port-artifacts.json").write_text(
             json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
@@ -1557,6 +1979,71 @@ class ArmArtifactTests(unittest.TestCase):
                           asm["result_path"], asm["result_prefix"], asm["not_run"]),
                          (1, 5, "/tmp_bt/a7r3_persist_smoke_result.txt",
                           "ARMED_RC=", True))
+        et = cand["exec_trigger"]
+        self.assertEqual((et["armed_only"], et["device_tested"], et["poll_ms"],
+                          et["timeout_ms"], et["vu2_slot_dis_va"],
+                          et["vu2_slot_exec_va"], et["vu2_stock_dis"],
+                          et["vu2_stock_exec"], et["no_exec_trigger_rc"]),
+                         (True, False, 200, 600000, "0x0088D9E0",
+                          "0x0088DA00", "0x004372ED", "0x004372E1", 17))
+        self.assertTrue(et["no_fsys_sd_fl4_dlopen_before_hit"])
+        self.assertTrue(et["slot_readable_checked_before_deref"])
+        self.assertTrue(et["hit_requires_patched"])
+        self.assertEqual((et["sleep_failure_state"], et["sleep_failure_last_rc"]),
+                         (7, -4))
+        self.assertIn("unreadable", et["unreadable_slots"])
+        self.assertIn("UNWRITABLE", et["readable_but_unwritable"])
+        self.assertIn("EMPTY FIXTURE ONLY",
+                      asm["expected_no_valid_rc_scope"])
+        self.assertIn("NEVER with a valid SLOT_A/STATE OK SD",
+                      asm["expected_no_valid_rc_scope"])
+        self.assertEqual(et["marker_fields"],
+                         ["EXEC_STATE", "EXEC_ROUNDS", "EXEC_PATCH_CS",
+                          "EXEC_HIT_CS", "EXEC_HIT", "EXEC_HIT_COUNT",
+                          "EXEC_WAIT_MS"])
+        self.assertIn("unbounded", et["timeout_scope"])
+
+    def test_armed_dso_contains_exec_trigger_path_marker_strings(self):
+        d = self.armed_data
+        for tok in (b"viewUnified2.so", b"EXEC_STATE=", b"EXEC_ROUNDS=",
+                    b"EXEC_PATCH_CS=", b"EXEC_HIT_CS=", b"EXEC_HIT=",
+                    b"EXEC_HIT_COUNT=", b"EXEC_WAIT_MS="):
+            self.assertIn(tok, d, tok)
+        # the ARMED DSO still has the only allowed undefined symbol
+        self.assertEqual(loader_tests._elf_dyn_undefined(d), ["pthread_create"])
+        self.assertEqual(loader_tests._elf_dt_needed(d), [])
+
+    def test_armed_hooks_are_thumb_and_exec_diag_symbols_are_reported(self):
+        syms = _symtab_info(self.armed_data)
+        for name in ("a7r3p_a7r3a_pre_dis_hook", "a7r3p_a7r3a_pre_exec_hook"):
+            self.assertIn(name, syms, name)
+            self.assertEqual(syms[name]["value"] & 1, 1,
+                             "%s must be a Thumb function pointer" % name)
+            self.assertEqual(syms[name]["type"], 2)  # STT_FUNC
+            self.assertLess(syms[name]["size"], 128)
+        for name in ("a7r3p_g_exec_diag", "a7r3p_g_exec_hit_flag",
+                     "a7r3p_g_exec_hit_count", "a7r3p_g_init_diag",
+                     "a7r3p_g_port_dev", "a7r3p_a7r3a_wait_exec_trigger",
+                     "a7r3p_a7r3a_vu2_classify",
+                     "a7r3p_a7r3a_vu2_patch_words"):
+            self.assertIn(name, syms, name)
+        self.assertEqual(syms["a7r3p_g_exec_diag"]["size"], 32)
+        self.assertGreater(syms["a7r3p_g_exec_diag"]["value"], 0)
+        # the object file also keeps the odd Thumb addresses
+        osyms = _symtab_info(self.obj.read_bytes())
+        for name in ("a7r3p_a7r3a_pre_dis_hook", "a7r3p_a7r3a_pre_exec_hook"):
+            self.assertEqual(osyms[name]["value"] & 1, 1, name)
+        # report mirrors the ARMED .symtab values (for /proc/<pid>/mem reads)
+        rep = json.loads((BUILD / "port-artifacts.json").read_text(encoding="utf-8"))
+        asy = rep["armed_symbols"]
+        for name in ("a7r3p_g_exec_diag", "a7r3p_g_exec_hit_flag",
+                     "a7r3p_g_exec_hit_count", "a7r3p_g_init_diag",
+                     "a7r3p_g_port_dev", "a7r3p_a7r3a_pre_dis_hook",
+                     "a7r3p_a7r3a_pre_exec_hook"):
+            self.assertEqual(asy[name]["value"], syms[name]["value"], name)
+            self.assertGreater(asy[name]["value"], 0)
+        self.assertEqual(asy["a7r3p_g_exec_diag"]["size"], 32)
+        self.assertIn("a7r3p_g_exec_diag layout", rep["armed_symbols_note"])
 
 
 class ArmedSmokeRunnerTests(unittest.TestCase):
@@ -1573,6 +2060,27 @@ class ArmedSmokeRunnerTests(unittest.TestCase):
         self.assertIn("ARMED smoke DSO size=", p.stdout)
         self.assertIn("expected ARMED_RC=5", p.stdout)
         self.assertIn("no camera code imported", p.stdout)
+
+    def test_runner_is_explicitly_empty_fixture_only_not_for_valid_sd(self):
+        # Review follow-up: EXPECTED_RC=5 / NOOP_NO_VALID_SLOT is valid ONLY for
+        # an empty fixture.  The current camera SD has SLOT_A/STATE OK: after
+        # EXEC the same ARMED DSO would run the full STATE/FL4/dlopen path and
+        # the 240 s runner timeout would not stop the worker (<=360 s wait_init).
+        text = self.RUNNER.read_text(encoding="utf-8")
+        for tok in ("EMPTY-FIXTURE-ONLY", "NEVER use this runner for deployment",
+                    "NEVER run it with a valid SD", "current camera SD",
+                    "240 s", "360 s"):
+            self.assertIn(tok, text, tok)
+        p = self._run("--check-only")
+        self.assertIn("EMPTY-FIXTURE no-STATE SD", p.stdout)
+        self.assertIn("NEVER for a valid SLOT_A/STATE OK SD", p.stdout)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "a7r3_armed_smoke_runner_scope_test", self.RUNNER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertIn("EMPTY FIXTURE ONLY", mod.EMPTY_FIXTURE_SCOPE)
+        self.assertIn("NEVER with a valid SLOT_A/STATE OK SD", mod.EMPTY_FIXTURE_SCOPE)
 
     def test_runner_refuses_without_confirmation_flag(self):
         p = self._run()

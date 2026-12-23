@@ -863,3 +863,52 @@ R3 `origin/feat/persistent-entry-flash`（`4e6c9ee`）的设计是“最小持�
   SD/Fsys就绪时间高度波动，且可能仍须等很久。当前实验版不能消除2分钟级延迟，更不能
   保证10s。若继续追低延迟，需要不同机制而非继续调轮询；在此之前建议用户预计约3分钟，
   在已确认完成前不要反复断电（会粘TRYING）。
+
+### 22.10 根因更正：无USB时A盘一直未就绪，USB诊断连接本身触发/伴随SD就绪（2026-12-22 23:10）
+
+- 用户再次拔电池，等待至少3分钟仍无菜单。只读检查时 uptime204.72s：marker已经
+  `ARMED_RC=0/FL4_STEP=8/TMPFS_STEP=6`；`INIT_READY_CS=19725 (197.25s)/
+  INIT_MS=195260/TOTAL_MS=201520 (201.52s)`、`INIT_ROUNDS=682/LIGHT_CHECKS=681/
+  EARLY_GET_DRV_OK=1/ATTEMPTS=4`。用户等待3分钟时仍未到完成，刚满3分17秒才ready。
+- **关键旁证**：这一次ready时间(197.25s)恰好在我用USB `readonly_cmd`接进Service Mode
+  诊断时（uptime204.72s查看）；此前无USB等1分钟没ready的boot也在我们连接后很快ready
+  （uptime167查看时ready160.54s）。反观此前我们“很快”的测试（13s/17.6s/25.1s）都是
+  启动后持续USB/Servie Mode连接。**高度可信：A盘/Fsys挂载未由loader自身的只读轮询或
+  get_drv调用触发；直到USB主机进入/交互Service Mode才就绪。**
+- 结论更正：这解释了为什么用户纯电池启动总看不到菜单，而我们在场测试常"很快成功"。
+  **“无需电脑的全自动加载”在标准开机中尚未真正成功**——此前把USB观测者效应误判为speed
+  改善。继续调轮询/early get_drv/ grace没有意义；必须让loader自身触发SD挂载，或改变触发
+  路径（更复杂/风险更高）。在解决前，实际工作方式只能是：正常开机后接USB/进入Service
+  Mode即可让A盘就绪，随后loader应完成；或者直接用USB手动注入。不要再声称10s/30s无人值守。
+- 当前这次经USB连接后marker rc0、addon/FL4也应已加载；状态与长期可靠性待重新评估。
+  **Goal status此前已complete，但此发现说明“无需USB自动加载”这一关键说法未成立；后续
+  需重开任务/新的用户批准，先研究loader如何主动挂载A盘，否则只能作为USB辅助加载。**
+
+### 22.11 R3式 EXEC vtable 触发版（A7R3A专用偏移）已构建并实机安装，待无USB按EXEC验证
+
+- 用户决定“我们也EXEC按键触发”，授权继续、无需逐次询问、保证安全。注意 R3 的 EXEC
+  是 `CertificationLogo` 原生菜单项的虚函数 `execProc` 动作，不是独立物理EXEC键。
+- 离线逆向（`build/exec-hook-re/FINDINGS.md`）：A7R3A viewUnified2.so 的
+  `CmnViewProcessDataElementCustomCertificationLogo` RTTI/vtable；vptr地址点
+  `0x0088D998`，DIS槽 `0x0088D9E0` 原重定位stock `base+0x004372ED`，EXEC槽
+  `0x0088DA00` stock `base+0x004372E1`。与本boot实际 `viewUnified2` base 0x1699b000
+  的只读 `/proc/149/mem` 值完全一致。绝不能直接用R3的0x88D898/0x88D8B8常量。
+- 独立review抓出并已修 P1：slot未可读时不能解引用；现在同一maps快照先检查两slot
+  readable，再传入writable；不可读在有界arming期WAIT_MAP，可读但不可写REFUSED。
+  另加 sleep失败fail-closed state7/last_rc-4；仅 `patched && hit_flag` 才接受触发；
+  无Fsys/SD/FL4/dlopen之前的旧自动轮询已移除，改为等EXEC命中后才调用原wait_init/boot。
+- 新 ARMED pin **ea7a4e7fbcc787171bcec5db7e946bb5ee131314c49977ce1d1021f709119908**
+  (182,160B, md5 `cbdbb832e7e090a3df889dde271788d9`)；unarmed171,720B
+  `0d66cbf5…f8fe4`，port.o144,772B `06ce7af7…a144`；643 tests OK，runner --check-only rc0。
+  备份 `build/persist-loader/pin-ea7a4e7f-exec-trigger-20261223/`。P1后的独立review：
+  **批准一次已授权的完整EXEC-trigger boot**（可正常写STATE/loadFL4/dlopen）。
+- 2026-12-23晚已通过 `host/replace_preload_armed_a7r3a.py` 原子替换 /etc/A7R3PRE.SO，
+  ld.so.preload/SD/其他分区未动；随后冷boot验证新DSO映到im.elf PID150、无FL4、无/tmp_bt。
+  只读diag base 0x041b5000 + g_exec_diag 0x40584：
+  `EXEC_STATE=3(PATCHED), EXEC_ROUNDS=3125, EXEC_PATCH_CS=509(5.09s), EXEC_HIT=0,
+  EXEC_HIT_COUNT=0`（uptime658时读）；说明已只装钩子，未触发任何Fsys/SD动作。
+- **下一步真实验收**：请用户拔掉USB、拔电池重装冷启动，无USB等正常UI -> 进入设置第7页找
+  “认证标识”/CertificationLogo（DIS钩子应使其可用）-> 按OK/执行。若EXEC使SD就绪，则
+  应自动加载并出现扩展菜单；如不，保持开机报告，再由host读取EXEC_HIT_CS与INIT_READY_CS。
+  旧的 `run_armed_smoke.py` 仅适用于空fixture/no STATE（expected rc5），当前有效SD会走完整
+  加载，**不得用它当无写入烟测**。设备未验收前不要宣称EXEC版成功。

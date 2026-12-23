@@ -217,6 +217,10 @@ struct a7r3p_a7r3a_maps {
     uintptr_t fsys_base;   /* lowest mapping whose ELF basename is libInfraFsys.so */
     uintptr_t libdl_base;  /* lowest mapping whose ELF basename is libdl-2.11.2.so */
     struct a7r3p_a7r3a_map_range ranges[A7R3P_A7R3A_MAPS_MAX_RANGES];
+    /* Appended (existing offsets unchanged): lowest mapping whose ELF basename
+     * is viewUnified2.so, 0 when that library is not mapped yet.  Used by the
+     * EXEC-trigger wait before any Fsys/SD access. */
+    uintptr_t vu2_base;
 };
 
 /* All state of one port instance.  Zero-initialise it.  The Fsys function
@@ -256,6 +260,12 @@ struct a7r3p_a7r3a_dev {
  * Deliberately distinct from the official 0..15 a7r3p_result codes; no STATE
  * has been written and no init_module/dlopen happened when this is returned. */
 #define A7R3P_RES_FAIL_ENSURE_TMPFS 16
+/* ARMED EXEC-trigger wait refused, timed out before PATCHED, or the hook was
+ * otherwise never hit: returned before wait_init/ensure/boot, so NO Fsys/SD/
+ * FL4/dlopen call happened and no tmpfs marker was written.  In-RAM
+ * diagnostics: a7r3p_g_exec_diag (state/rounds/last_rc) and
+ * a7r3p_g_smoke_last_rc == this code. */
+#define A7R3P_RES_NO_EXEC_TRIGGER 17
 
 /* Experimental: in the detail-10 light wait, occasionally try get_drv("A:\\")
  * directly (only drive A, full mmc/fs/PF validation, no get_mount_drives mask
@@ -387,6 +397,16 @@ struct a7r3p_a7r3a_smoke_detail {
     uint32_t early_get_drv_attempts;
     uint32_t early_get_drv_ok;
     uint32_t early_get_drv_ok_cs;
+    /* EXEC-trigger diagnostics (appended; existing field offsets unchanged).
+     * Emitted as EXEC_STATE=/EXEC_ROUNDS=/EXEC_PATCH_CS=/EXEC_HIT_CS=/
+     * EXEC_HIT=/EXEC_HIT_COUNT=/EXEC_WAIT_MS= when any of them is non-zero. */
+    uint32_t exec_state;
+    uint32_t exec_rounds;
+    uint32_t exec_patch_cs;
+    uint32_t exec_hit_cs;
+    uint32_t exec_hit;
+    uint32_t exec_hit_count;
+    uint32_t exec_wait_ms;
 };
 int a7r3p_a7r3a_write_smoke_result_info(int rc,
                                         const struct a7r3p_a7r3a_smoke_detail *d);
@@ -411,6 +431,119 @@ int a7r3p_a7r3a_ensure_tmp_bt(struct a7r3p_a7r3a_dev *dev);
 int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
                           uint32_t max_rounds,
                           struct a7r3p_a7r3a_init_diag *diag);
+
+/* ---- EXEC-triggered ARMED preload (A7R3A viewUnified2 CertificationLogo) --
+ *
+ * R3 reference: preload mode waits for viewUnified2.so and patches the
+ * CertificationLogo vtable in RAM only after BOTH slots equal their relocated
+ * stock values.  The A7R3A offsets below were located statically and the
+ * relocated stock runtime words were verified read-only on an A7R3A
+ * (see build/exec-hook-re/FINDINGS.md); these are NOT the R3 constants
+ * (R3: 0x88D898/0x88D8B8/0x4371B9/0x4371AD and must never be used here).
+ *
+ * The worker calls a7r3p_a7r3a_wait_exec_trigger() BEFORE any Fsys init / SD
+ * access.  It reads only /proc/self/maps and /proc/uptime, sleeps, and writes
+ * the two hook pointers into the relocated vtable only after exact stock
+ * verification.  Refusal/timeout returns 0 without touching Fsys/SD/FL4/
+ * dlopen and without installing anything. */
+#define A7R3P_VU2_SLOT_DIS_VA    0x0088D9E0UL /* CertificationLogo vtable +0x48 */
+#define A7R3P_VU2_SLOT_EXEC_VA   0x0088DA00UL /* CertificationLogo vtable +0x68 */
+#define A7R3P_VU2_STOCK_DIS      0x004372EDUL /* R_ARM_RELATIVE addend, Thumb entry 0x4372EC */
+#define A7R3P_VU2_STOCK_EXEC     0x004372E1UL /* R_ARM_RELATIVE addend, Thumb entry 0x4372E0 */
+#ifndef A7R3P_EXEC_POLL_MS
+#  define A7R3P_EXEC_POLL_MS      200u     /* R3-style poll interval          */
+#endif
+#ifndef A7R3P_EXEC_TIMEOUT_MS
+#  define A7R3P_EXEC_TIMEOUT_MS   600000u  /* arming-phase timeout (R3 value) */
+#endif
+/* Compile-time hard round cap for the arming phase (no runtime division, so
+ * no __aeabi_uidiv import is introduced). */
+#define A7R3P_EXEC_MAX_ROUNDS \
+    ((A7R3P_EXEC_TIMEOUT_MS + A7R3P_EXEC_POLL_MS - 1u) / A7R3P_EXEC_POLL_MS)
+
+/* Result of inspecting the two slots (pure; no memory access, no Fsys):
+ *   PATCH      both words exactly equal base+stock -> safe to install hooks
+ *   WAIT       both are each stock-raw or stock-relocated: relocation still
+ *              in progress (R3 logic: raw or half-relocated -> keep waiting)
+ *   UNWRITABLE the slots are not inside wr-mapped memory (refuse, never wait)
+ *   REFUSE     at least one word is neither its raw addend nor its relocated
+ *              stock pointer: different firmware/build, do not patch
+ *   WRITE_FAIL hooks did not read back exactly after the two stores
+ *   SLEEP_FAIL wait poll nanosleep failed (non-EINTR): fail closed, no Fsys
+ */
+#define A7R3P_VU2_PATCH            0
+#define A7R3P_VU2_WAIT             1
+#define A7R3P_VU2_UNWRITABLE      (-1)
+#define A7R3P_VU2_REFUSE          (-2)
+#define A7R3P_VU2_WRITE_FAIL      (-3)
+#define A7R3P_VU2_SLEEP_FAIL      (-4)
+int a7r3p_a7r3a_vu2_classify(uint32_t load_base, uint32_t dis_word,
+                             uint32_t exec_word, int writable);
+
+/* Same classification on caller-supplied slot pointers ("injected buffers"
+ * for host tests).  Only when the result is PATCH does it store exec_hook in
+ * the EXEC slot and dis_hook in the DIS slot (R3 order), then read both back.
+ * The hook words are stored exactly as given (Thumb bit included on ARM).
+ * Caller guarantees the pointers are readable (wait_exec_trigger requires
+ * maps_readable for both slot ranges before ANY dereference); when
+ * writable==0 this function returns UNWRITABLE without touching the words. */
+int a7r3p_a7r3a_vu2_patch_words(uint32_t load_base, volatile uint32_t *dis,
+                                volatile uint32_t *ex, int writable,
+                                uint32_t dis_hook, uint32_t exec_hook);
+
+/* EXEC wait state, observable in the marker as EXEC_STATE= and in the glue
+ * BSS (a7r3p_g_exec_diag) when no marker can be written. */
+#define A7R3P_EXEC_STATE_IDLE       0u /* never started (BSS zero)             */
+#define A7R3P_EXEC_STATE_WAIT_MAP   1u /* no map yet, or base mapped but slots */
+                                       /* not readable in maps: retry, no read */
+#define A7R3P_EXEC_STATE_WAIT_RELOC 2u /* mapped; slots raw/half-relocated     */
+#define A7R3P_EXEC_STATE_PATCHED    3u /* hooks installed; waiting for EXEC    */
+#define A7R3P_EXEC_STATE_HIT        4u /* EXEC hook fired; boot proceeds       */
+#define A7R3P_EXEC_STATE_REFUSED    5u /* unexpected value / unwritable / fail */
+#define A7R3P_EXEC_STATE_TIMEOUT    6u /* arming-phase timeout before PATCHED  */
+#define A7R3P_EXEC_STATE_SLEEP_FAIL 7u /* poll nanosleep failed: fail closed   */
+
+struct a7r3p_a7r3a_exec_diag {
+    uint32_t state;       /* A7R3P_EXEC_STATE_*                                   */
+    uint32_t rounds;      /* wait poll iterations performed (200 ms each)         */
+    uint32_t patch_cs;    /* /proc/uptime centiseconds when hooks were installed  */
+    uint32_t hit_cs;      /* /proc/uptime centiseconds when hit flag was observed */
+    uint32_t hit;         /* 1 after the worker observed the EXEC trigger flag    */
+    uint32_t hit_count;   /* EXEC hook invocations observed at hit time (>=1)     */
+    uint32_t wait_ms;     /* poll start -> hit, milliseconds (0 if not hit)       */
+    int32_t  last_rc;     /* last A7R3P_VU2_* classification result               */
+};
+
+/* EXEC hook pair installed into the RAM vtable by wait_exec_trigger().
+ * DIS always returns 0 (never disabled, like R3 pre_dis_hook).  EXEC bumps the
+ * hit counter, stores the atomic trigger flag and returns 1 (like the stock
+ * Thumb EXEC path).  Idempotent; they only touch BSS and never block/call
+ * out.  Declared here so host tests can invoke them and offline symbol audits
+ * can verify the Thumb low bits. */
+int a7r3p_a7r3a_pre_dis_hook(void *self);
+int a7r3p_a7r3a_pre_exec_hook(void *self);
+
+/* Wait for viewUnified2.so, verify both CertificationLogo slots and install
+ * the in-RAM hooks; then wait until the EXEC hook sets its atomic flag.
+ * poll_ms = wait poll interval, timeout_ms = arming-phase timeout (0 = use
+ * A7R3P_EXEC_TIMEOUT_MS; the glue passes A7R3P_EXEC_POLL_MS /
+ * A7R3P_EXEC_TIMEOUT_MS explicitly and A7R3P_EXEC_MAX_ROUNDS is the
+ * compile-time hard round cap).  Only
+ * /proc/self/maps, /proc/uptime and nanosleep are used; NO Fsys, SD, FL4 or
+ * dlopen call happens here.  A slot word is read only when BOTH slot ranges
+ * are maps_readable in the same snapshot; mapped-but-unreadable stays a
+ * bounded WAIT_MAP (no dereference), readable-but-unwritable is passed as
+ * writable=0 -> UNWRITABLE -> REFUSED.  The hit flag is accepted only after
+ * patched==1 (hooks installed by this call).  A failed nanosleep returns 0
+ * with state SLEEP_FAIL / last_rc A7R3P_VU2_SLEEP_FAIL.  Returns 1 only once
+ * the EXEC hook has fired (diag->state == A7R3P_EXEC_STATE_HIT); 0 on
+ * REFUSED/TIMEOUT/SLEEP_FAIL (then no Fsys action may follow).  After
+ * PATCHED it waits for the user's EXEC press without timeout (the live hook
+ * only sets the flag; the worker still has to run wait_init/ensure/boot once,
+ * after the hit). */
+int a7r3p_a7r3a_wait_exec_trigger(struct a7r3p_a7r3a_dev *dev,
+                                  uint32_t poll_ms, uint32_t timeout_ms,
+                                  struct a7r3p_a7r3a_exec_diag *diag);
 
 /* ---- callbacks, also directly callable by the host tests ---------------- */
 int a7r3p_a7r3a_drive_is_allowed(void *ctx);

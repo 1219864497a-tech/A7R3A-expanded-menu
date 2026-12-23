@@ -333,6 +333,12 @@ static int a7r3p_maps_line(void *arg, char *line)
         } else if (a7r3p_streq(base, "libdl-2.11.2.so")) {
             if (m->libdl_base == 0 || lo < m->libdl_base)
                 m->libdl_base = lo;
+        } else if (a7r3p_streq(base, "viewUnified2.so")) {
+            /* Lowest mapping of the firmware UI library = its load base.
+             * Only parsed here; nothing is dereferenced until the EXEC wait
+             * has verified the relocated vtable slots. */
+            if (m->vu2_base == 0 || lo < m->vu2_base)
+                m->vu2_base = lo;
         }
     }
     return 0;
@@ -884,6 +890,21 @@ static const char a7r3p_a7r3a_init_ms_literal[] __attribute__((used)) =
     "INIT_MS=";
 static const char a7r3p_a7r3a_total_ms_literal[] __attribute__((used)) =
     "TOTAL_MS=";
+/* EXEC-trigger diagnostics (appended after the existing marker fields). */
+static const char a7r3p_a7r3a_exec_state_literal[] __attribute__((used)) =
+    "EXEC_STATE=";
+static const char a7r3p_a7r3a_exec_rounds_literal[] __attribute__((used)) =
+    "EXEC_ROUNDS=";
+static const char a7r3p_a7r3a_exec_patch_cs_literal[] __attribute__((used)) =
+    "EXEC_PATCH_CS=";
+static const char a7r3p_a7r3a_exec_hit_cs_literal[] __attribute__((used)) =
+    "EXEC_HIT_CS=";
+static const char a7r3p_a7r3a_exec_hit_literal[] __attribute__((used)) =
+    "EXEC_HIT=";
+static const char a7r3p_a7r3a_exec_hit_count_literal[] __attribute__((used)) =
+    "EXEC_HIT_COUNT=";
+static const char a7r3p_a7r3a_exec_wait_ms_literal[] __attribute__((used)) =
+    "EXEC_WAIT_MS=";
 
 /* "E:\A7R3EXT\PERSIST\<name>" for drive A: X is the observed PF letter ('E'),
  * not the Fsys drive letter 'A'. */
@@ -1696,6 +1717,258 @@ int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
     }
 }
 
+/* ===================== EXEC-triggered ARMED preload ======================
+ * A7R3A viewUnified2.so CertificationLogo vtable (R3-style trigger).
+ *
+ * Offline evidence: build/exec-hook-re/FINDINGS.md.  The four constants and
+ * the R3 pre_patch_slots state machine are A7R3A-specific here; the R3
+ * offsets 0x88D898/0x88D8B8/0x4371B9/0x4371AD MUST NOT be used.
+ *
+ * This block only ever reads /proc/self/maps and /proc/uptime and sleeps
+ * until BOTH slots hold their exact relocated stock pointers inside writable
+ * mappings.  Then it writes the two hook pointers in RAM.  It never calls
+ * Fsys, never touches SD/FL4/dlopen, and never writes a file.  The ARMED
+ * worker only proceeds to wait_init/ensure_tmp_bt/boot after the EXEC hook
+ * has set the atomic trigger flag below. */
+
+#if defined(__arm__) || defined(__thumb__)
+/* Hooks must be Thumb functions so their function-pointer values (which are
+ * stored verbatim, low bit included) are odd like the firmware vtable's. */
+#  define A7R3P_THUMB_HOOK_ATTR __attribute__((noinline, used, target("thumb")))
+#else
+#  define A7R3P_THUMB_HOOK_ATTR __attribute__((noinline, used))
+#endif
+
+/* /proc/self/maps consumers are the only code that touches the vtable
+ * words.  The flag/count are the ONLY state shared with the hooks. */
+static volatile uint32_t a7r3p_g_exec_hit_flag __attribute__((used));
+static volatile uint32_t a7r3p_g_exec_hit_count __attribute__((used));
+
+/* DIS hook: says "not disabled" (returns 0), like R3 pre_dis_hook.  It
+ * deliberately does not call the stock BackupManager::Bkup_Read. */
+A7R3P_THUMB_HOOK_ATTR int a7r3p_a7r3a_pre_dis_hook(void *self)
+{
+    (void)self;
+    return 0;
+}
+
+/* EXEC hook: idempotent.  Every virtual EXEC dispatch returns 1 (same as the
+ * stock Thumb path) and only bumps a counter + stores the release flag; the
+ * ARMED worker wakes up and runs wait_init/ensure_tmp_bt/boot exactly once.
+ * Never blocks, allocates, or calls out. */
+A7R3P_THUMB_HOOK_ATTR int a7r3p_a7r3a_pre_exec_hook(void *self)
+{
+    (void)self;
+    (void)__atomic_fetch_add(&a7r3p_g_exec_hit_count, 1u, __ATOMIC_RELAXED);
+    __atomic_store_n(&a7r3p_g_exec_hit_flag, 1u, __ATOMIC_RELEASE);
+    return 1;
+}
+
+/* Pure: classify two injected 32-bit slot words for a given load base.
+ * Mirrors R3 pre_patch_slots exactly: both relocated -> PATCH; either word
+ * raw or relocated (and the other at least raw/relocated) -> WAIT; anything
+ * else -> REFUSE.  Writability is a separate precondition (UNWRITABLE). */
+int a7r3p_a7r3a_vu2_classify(uint32_t load_base, uint32_t dis_word,
+                             uint32_t exec_word, int writable)
+{
+    uint32_t want_dis = load_base + (uint32_t)A7R3P_VU2_STOCK_DIS;
+    uint32_t want_ex = load_base + (uint32_t)A7R3P_VU2_STOCK_EXEC;
+    int dis_raw, dis_ok, ex_raw, ex_ok;
+
+    if (!writable)
+        return A7R3P_VU2_UNWRITABLE;
+    if (load_base == 0u)
+        return A7R3P_VU2_REFUSE;
+    dis_raw = (dis_word == (uint32_t)A7R3P_VU2_STOCK_DIS);
+    dis_ok = (dis_word == want_dis);
+    ex_raw = (exec_word == (uint32_t)A7R3P_VU2_STOCK_EXEC);
+    ex_ok = (exec_word == want_ex);
+    if (dis_ok && ex_ok)
+        return A7R3P_VU2_PATCH;
+    if ((dis_raw || dis_ok) && (ex_raw || ex_ok))
+        return A7R3P_VU2_WAIT;
+    return A7R3P_VU2_REFUSE;
+}
+
+/* Verify and (only on exact stock match) install the two hook pointers into
+ * the given slot words.  R3 writes EXEC first, then DIS; the same order is
+ * used here and both words are read back before reporting PATCH.
+ * Callers must guarantee dis/ex are readable (wait_exec_trigger checks the
+ * /proc/self/maps snapshot first).  This function itself never dereferences
+ * the words when writable==0. */
+int a7r3p_a7r3a_vu2_patch_words(uint32_t load_base, volatile uint32_t *dis,
+                                volatile uint32_t *ex, int writable,
+                                uint32_t dis_hook, uint32_t exec_hook)
+{
+    int st;
+
+    if (!dis || !ex || dis_hook == 0u || exec_hook == 0u)
+        return A7R3P_VU2_REFUSE;
+    if (!writable)
+        return A7R3P_VU2_UNWRITABLE; /* no read/write of the slot words */
+    st = a7r3p_a7r3a_vu2_classify(load_base, *dis, *ex, writable);
+    if (st != A7R3P_VU2_PATCH)
+        return st;
+    *ex = exec_hook;
+    *dis = dis_hook;
+    if (*ex != exec_hook || *dis != dis_hook)
+        return A7R3P_VU2_WRITE_FAIL;
+    return A7R3P_VU2_PATCH;
+}
+
+static int a7r3p_sleep_ms_exact(uint32_t ms);
+
+#ifdef A7R3P_PORT_HOST_TEST
+extern void a7r3p_port_test_exec_round_hook(uint32_t round);
+#endif
+
+/* Wait for viewUnified2, verify/patch the CertificationLogo slots, then wait
+ * for the EXEC hook flag.  See a7r3a_port.h for the full contract.
+ *
+ * Ordering in each round: host-test hook (host only) -> EXEC flag check
+ * (accepted ONLY when patched is already true: hooks installed in this call)
+ * -> (if not patched yet) maps load / readability check / classify / patch ->
+ * timeout check -> nanosleep(poll_ms).  Nothing here is an Fsys/SD/FL4/dlopen
+ * call.
+ *
+ * Pointer safety (review P1): the slot words are NEVER dereferenced unless
+ * BOTH slot ranges are inside readable mappings of the SAME /proc/self/maps
+ * snapshot.  A viewUnified2.so whose read-only first mapping is present but
+ * whose RW segment (the vtable page) is not mapped yet therefore remains a
+ * bounded WAIT_MAP (no read, no write), retried until the arming timeout.
+ * Readable but non-writable slots are safe to read: writable=0 goes through
+ * classify() -> UNWRITABLE -> REFUSED without any write.
+ *
+ * Nanosleep failure (review P2): a failed sleep after/before PATCH must not
+ * busy-loop; it fails closed immediately with state SLEEP_FAIL and
+ * last_rc=A7R3P_VU2_SLEEP_FAIL, returning 0 (no Fsys/SD/boot follows).
+ *
+ * timeout_ms bounds only the ARMING phase (mapping + relocation + patch),
+ * exactly like R3 pre_poller's 600 s window.  After PATCHED the worker keeps
+ * checking the live hook flag (200 ms) with no further timeout: the user's
+ * EXEC press is what starts the boot, and until then no Fsys call is made. */
+int a7r3p_a7r3a_wait_exec_trigger(struct a7r3p_a7r3a_dev *dev,
+                                  uint32_t poll_ms, uint32_t timeout_ms,
+                                  struct a7r3p_a7r3a_exec_diag *diag)
+{
+    uint32_t round, start_cs, patched = 0u;
+
+    if (!dev || !diag)
+        return 0;
+    /* 0 means the compile-time default.  The arming-phase cap is checked by
+     * wall time (/proc/uptime, 10 ms units) AND by the compile-time round
+     * count A7R3P_EXEC_MAX_ROUNDS; both avoid a runtime division (which would
+     * add an __aeabi_uidiv import to the DSO).  Host tests pass poll_ms=0
+     * (no sleep) and a small timeout_ms, driving uptime via the round hook. */
+    if (timeout_ms == 0u)
+        timeout_ms = A7R3P_EXEC_TIMEOUT_MS;
+
+    start_cs = a7r3p_a7r3a_uptime_cs();
+    diag->state = A7R3P_EXEC_STATE_WAIT_MAP;
+    diag->rounds = 0u;
+    diag->patch_cs = 0u;
+    diag->hit_cs = 0u;
+    diag->hit = 0u;
+    diag->hit_count = 0u;
+    diag->wait_ms = 0u;
+    diag->last_rc = 0;
+
+    for (round = 1u;; round++) {
+#ifdef A7R3P_PORT_HOST_TEST
+        a7r3p_port_test_exec_round_hook(round);
+#endif
+        diag->rounds = round;
+        /* Causality: only trust the trigger flag after THIS call installed the
+         * hooks (patched==1).  A pre-existing flag can never short-circuit the
+         * classification/arming phase. */
+        if (patched &&
+            __atomic_load_n(&a7r3p_g_exec_hit_flag, __ATOMIC_ACQUIRE) != 0u) {
+            uint32_t now_cs = a7r3p_a7r3a_uptime_cs();
+            diag->hit = 1u;
+            diag->hit_count =
+                __atomic_load_n(&a7r3p_g_exec_hit_count, __ATOMIC_RELAXED);
+            if (diag->hit_count == 0u)
+                diag->hit_count = 1u;
+            diag->hit_cs = now_cs;
+            if (now_cs >= start_cs)
+                diag->wait_ms = (now_cs - start_cs) * 10u;
+            diag->state = A7R3P_EXEC_STATE_HIT;
+            return 1;
+        }
+        if (!patched) {
+            if (a7r3p_a7r3a_maps_load(&dev->maps) &&
+                dev->maps.vu2_base != 0u) {
+                uintptr_t base = dev->maps.vu2_base;
+                volatile uint32_t *dis =
+                    (volatile uint32_t *)(base +
+                                          (uintptr_t)A7R3P_VU2_SLOT_DIS_VA);
+                volatile uint32_t *ex =
+                    (volatile uint32_t *)(base +
+                                          (uintptr_t)A7R3P_VU2_SLOT_EXEC_VA);
+                /* P1: no dereference (*dis / *ex inside patch_words) before
+                 * both ranges are proven readable in this same snapshot. */
+                if (a7r3p_a7r3a_maps_readable(&dev->maps,
+                                              (const void *)dis, 4u) &&
+                    a7r3p_a7r3a_maps_readable(&dev->maps,
+                                              (const void *)ex, 4u)) {
+                    int writable =
+                        a7r3p_a7r3a_maps_writable(&dev->maps,
+                                                  (const void *)dis, 4u) &&
+                        a7r3p_a7r3a_maps_writable(&dev->maps,
+                                                  (const void *)ex, 4u);
+                    int st = a7r3p_a7r3a_vu2_patch_words(
+                        (uint32_t)base, dis, ex, writable,
+                        (uint32_t)(uintptr_t)&a7r3p_a7r3a_pre_dis_hook,
+                        (uint32_t)(uintptr_t)&a7r3p_a7r3a_pre_exec_hook);
+
+                    diag->last_rc = st;
+                    if (st == A7R3P_VU2_PATCH) {
+                        patched = 1u;
+                        diag->patch_cs = a7r3p_a7r3a_uptime_cs();
+                        diag->state = A7R3P_EXEC_STATE_PATCHED;
+                    } else if (st == A7R3P_VU2_WAIT) {
+                        diag->state = A7R3P_EXEC_STATE_WAIT_RELOC;
+                    } else {
+                        diag->state = A7R3P_EXEC_STATE_REFUSED;
+                        return 0;
+                    }
+                } else {
+                    /* RW segment / slot page not mapped or not readable yet:
+                     * do NOT read or write.  Retry in the bounded arming wait
+                     * (WAIT_MAP until timeout, then TIMEOUT). */
+                    diag->state = A7R3P_EXEC_STATE_WAIT_MAP;
+                }
+            } else {
+                diag->state = A7R3P_EXEC_STATE_WAIT_MAP;
+            }
+            if (!patched) {
+                uint32_t now_cs;
+
+                if (round >= A7R3P_EXEC_MAX_ROUNDS) {
+                    diag->state = A7R3P_EXEC_STATE_TIMEOUT;
+                    return 0;
+                }
+                now_cs = a7r3p_a7r3a_uptime_cs();
+                if (now_cs >= start_cs &&
+                    (now_cs - start_cs) * 10u >= timeout_ms) {
+                    diag->state = A7R3P_EXEC_STATE_TIMEOUT;
+                    return 0;
+                }
+            }
+        }
+        if (poll_ms != 0u) {
+            /* P2: never busy-loop on a failed nanosleep (only EINTR is
+             * retried inside a7r3p_sleep_ms_exact).  Fail closed before any
+             * Fsys/SD/boot action. */
+            if (a7r3p_sleep_ms_exact(poll_ms) != 0) {
+                diag->state = A7R3P_EXEC_STATE_SLEEP_FAIL;
+                diag->last_rc = A7R3P_VU2_SLEEP_FAIL;
+                return 0;
+            }
+        }
+    }
+}
+
 static intptr_t a7r3p_open_retry(const char *path, long flags, long mode)
 {
     for (;;) {
@@ -1819,10 +2092,28 @@ static uint32_t a7r3p_buf_puts(char *buf, uint32_t cap, uint32_t n,
     return n;
 }
 
+/* Bounded integer append: never writes past cap, even if an earlier
+ * a7r3p_buf_puts() already filled the buffer.  The marker writer fails closed
+ * (returns -1) if n == cap before touching tmpfs. */
+static uint32_t a7r3p_buf_int(char *buf, uint32_t cap, uint32_t n, int v)
+{
+    char tmp[16];
+    uint32_t k = a7r3p_format_int(tmp, v);
+    uint32_t i;
+
+    for (i = 0u; i < k && n < cap; i++)
+        buf[n++] = tmp[i];
+    return n;
+}
+
 int a7r3p_a7r3a_write_smoke_result_info(
     int rc, const struct a7r3p_a7r3a_smoke_detail *d)
 {
-    char buf[512];
+    /* Enlarged from 512: the all-fields marker (existing timing block + the
+     * EXEC trigger block, all values at INT32_MIN/MAX width) must fit without
+     * truncation.  Every append is bounded (a7r3p_buf_puts/a7r3p_buf_int) and
+     * the writer refuses to touch tmpfs if the content did not fit. */
+    char buf[1024];
     uint32_t n = 0;
     intptr_t fd;
 
@@ -1830,35 +2121,35 @@ int a7r3p_a7r3a_write_smoke_result_info(
         return -1;
     n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                        a7r3p_a7r3a_smoke_prefix_literal);
-    n += a7r3p_format_int(buf + n, rc);
+    n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, rc);
     if (n < (uint32_t)sizeof(buf))
         buf[n++] = '\n';
     if (d->fl4_step != 0u) {
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_fl4_step_literal);
-        n += a7r3p_format_int(buf + n, (int)d->fl4_step);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->fl4_step);
         if (n < (uint32_t)sizeof(buf))
             buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_fl4_rc_literal);
-        n += a7r3p_format_int(buf + n, (int)d->fl4_rc);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->fl4_rc);
         if (n < (uint32_t)sizeof(buf))
             buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_fl4_aux_literal);
-        n += a7r3p_format_int(buf + n, (int)d->fl4_aux);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->fl4_aux);
         if (n < (uint32_t)sizeof(buf))
             buf[n++] = '\n';
     }
     if (d->ensure_step != 0u) {
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_tmpfs_step_literal);
-        n += a7r3p_format_int(buf + n, (int)d->ensure_step);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->ensure_step);
         if (n < (uint32_t)sizeof(buf))
             buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_tmpfs_rc_literal);
-        n += a7r3p_format_int(buf + n, (int)d->ensure_rc);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->ensure_rc);
         if (n < (uint32_t)sizeof(buf))
             buf[n++] = '\n';
     }
@@ -1866,43 +2157,76 @@ int a7r3p_a7r3a_write_smoke_result_info(
         d->init_start_cs != 0u || d->total_ms != 0u) {
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_init_attempts_literal);
-        n += a7r3p_format_int(buf + n, (int)d->init_attempts);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->init_attempts);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_init_rounds_literal);
-        n += a7r3p_format_int(buf + n, (int)d->init_rounds);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->init_rounds);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_init_light_literal);
-        n += a7r3p_format_int(buf + n, (int)d->init_light_checks);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->init_light_checks);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_early_attempts_literal);
-        n += a7r3p_format_int(buf + n, (int)d->early_get_drv_attempts);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->early_get_drv_attempts);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_early_ok_literal);
-        n += a7r3p_format_int(buf + n, (int)d->early_get_drv_ok);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->early_get_drv_ok);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_early_cs_literal);
-        n += a7r3p_format_int(buf + n, (int)d->early_get_drv_ok_cs);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->early_get_drv_ok_cs);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_init_start_literal);
-        n += a7r3p_format_int(buf + n, (int)d->init_start_cs);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->init_start_cs);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_init_ready_literal);
-        n += a7r3p_format_int(buf + n, (int)d->init_ready_cs);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->init_ready_cs);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_init_ms_literal);
-        n += a7r3p_format_int(buf + n, (int)d->init_ms);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->init_ms);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_total_ms_literal);
-        n += a7r3p_format_int(buf + n, (int)d->total_ms);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->total_ms);
+        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
+    }
+    if (d->exec_state != 0u || d->exec_rounds != 0u ||
+        d->exec_patch_cs != 0u || d->exec_hit_cs != 0u ||
+        d->exec_hit != 0u || d->exec_hit_count != 0u ||
+        d->exec_wait_ms != 0u) {
+        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
+                           a7r3p_a7r3a_exec_state_literal);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_state);
+        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
+        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
+                           a7r3p_a7r3a_exec_rounds_literal);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_rounds);
+        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
+        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
+                           a7r3p_a7r3a_exec_patch_cs_literal);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_patch_cs);
+        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
+        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
+                           a7r3p_a7r3a_exec_hit_cs_literal);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_hit_cs);
+        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
+        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
+                           a7r3p_a7r3a_exec_hit_literal);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_hit);
+        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
+        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
+                           a7r3p_a7r3a_exec_hit_count_literal);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_hit_count);
+        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
+        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
+                           a7r3p_a7r3a_exec_wait_ms_literal);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_wait_ms);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
     }
     if (n >= (uint32_t)sizeof(buf))

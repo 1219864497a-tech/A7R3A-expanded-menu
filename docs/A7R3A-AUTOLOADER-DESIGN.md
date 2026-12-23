@@ -12,6 +12,14 @@
 > 断路器仍挡不住 **loader 自身在写 TRYING 前崩溃**、**SD 的 TRYING 写入掉电后未持久**
 > 和 **OK 之后的延迟/异步故障**（详见 §8.3、§14）。固定等待是未测量的启发式，不是
 > 精确就绪证明；没有做过任何设备验证。
+>
+> **2026-12-23 增补（EXEC 触发，仍仅离线）**：设计已演进为 R3 风格 EXEC 触发；当前实现、
+> 新 pin、诊断与残余风险见 `persist/port/README.md` §6.12，A7R3A 槽位/stock 值离线证据见
+> `build/exec-hook-re/FINDINGS.md`。仅 `A7R3P_PRELOAD_ARMED==1` 构建的 worker 会先等
+> `viewUnified2.so`、校验 A7R3A CertificationLogo 两槽的 relocated stock 值后安装 RAM
+> hook，用户按 EXEC（hook 置 flag）之后才进行 `wait_init/ensure_tmp_bt/boot`；在那之前
+> 不调用 Fsys/SD/FL4/dlopen。本文 §1、§5 中“不依赖 R3 EXEC/vtable 触发、固定等待后
+> 自动尝试”的早期描述已被该实现取代。**仍然没有设备验证，不得据此上机或安装 `/etc`。**
 
 ---
 

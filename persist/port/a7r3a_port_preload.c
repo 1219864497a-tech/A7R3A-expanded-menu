@@ -61,11 +61,22 @@ static struct a7r3p_a7r3a_dev a7r3p_g_port_dev;
 static struct a7r3p_boot a7r3p_g_boot;
 static int a7r3p_g_init_ready; /* set ONLY after wait_init succeeded */
 static struct a7r3p_a7r3a_init_diag a7r3p_g_init_diag __attribute__((used));
+/* EXEC-trigger wait diagnostics (BSS, zero-initialised; appended marker
+ * block EXEC_STATE=/EXEC_ROUNDS=/EXEC_PATCH_CS=/EXEC_HIT_CS=/EXEC_HIT=/
+ * EXEC_HIT_COUNT=/EXEC_WAIT_MS=).  Kept in RAM even when the hook never fires
+ * (then no tmpfs marker can be written), readable via /proc/<pid>/mem. */
+static struct a7r3p_a7r3a_exec_diag a7r3p_g_exec_diag __attribute__((used));
 /* Last ARMED finish rc, kept in RAM (BSS) for read-only /proc/PID/mem checks
  * when no safe tmpfs exists to write the smoke marker (e.g. ensure failed). */
 static volatile int a7r3p_g_smoke_last_rc __attribute__((used));
 static uint32_t a7r3p_g_entry_cs;
 static volatile uint32_t a7r3p_g_smoke_total_ms __attribute__((used));
+/* ARMED single-shot: the EXEC hook only sets a flag, the one worker thread
+ * calls a7r3p_device_attempt() once.  Even if it were called again, this
+ * atomic exchange makes any later call return immediately: wait_init/boot are
+ * never re-run and existing STATE/policy state is never reset. (Unarmed
+ * builds still return -38 before touching this guard.) */
+static volatile uint32_t a7r3p_g_attempt_once __attribute__((used));
 
 /* ARMED smoke only: after a7r3p_boot() (or an init failure) has returned,
  * a7r3p_a7r3a_write_smoke_result() first re-checks the strict last-/tmp_bt
@@ -97,6 +108,13 @@ static int a7r3p_armed_smoke_finish(int rc)
     d.early_get_drv_attempts = a7r3p_g_init_diag.early_get_drv_attempts;
     d.early_get_drv_ok = a7r3p_g_init_diag.early_get_drv_ok;
     d.early_get_drv_ok_cs = a7r3p_g_init_diag.early_get_drv_ok_cs;
+    d.exec_state = a7r3p_g_exec_diag.state;
+    d.exec_rounds = a7r3p_g_exec_diag.rounds;
+    d.exec_patch_cs = a7r3p_g_exec_diag.patch_cs;
+    d.exec_hit_cs = a7r3p_g_exec_diag.hit_cs;
+    d.exec_hit = a7r3p_g_exec_diag.hit;
+    d.exec_hit_count = a7r3p_g_exec_diag.hit_count;
+    d.exec_wait_ms = a7r3p_g_exec_diag.wait_ms;
     (void)a7r3p_a7r3a_write_smoke_result_info(rc, &d);
     return rc;
 }
@@ -111,7 +129,28 @@ int a7r3p_device_attempt(void)
 
     if (A7R3P_PRELOAD_ARMED != 1)
         return -38; /* candidate compiled but intentionally not armed */
+    if (__atomic_exchange_n(&a7r3p_g_attempt_once, 1u, __ATOMIC_ACQ_REL) != 0u)
+        return A7R3P_RES_NOOP_ALREADY_ATTEMPTED;
     a7r3p_g_entry_cs = a7r3p_a7r3a_uptime_cs();
+    /* EXEC-trigger gate (R3-style): BEFORE any Fsys init / SD access, wait
+     * for viewUnified2.so, verify both CertificationLogo slots are exactly
+     * the relocated stock pointers and install the in-RAM DIS/EXEC hooks.
+     * Only after the EXEC hook sets its atomic flag does this function fall
+     * through to the existing wait_init -> ensure_tmp_bt -> boot sequence.
+     * The wait itself reads only /proc/self/maps and /proc/uptime, sleeps,
+     * and (on a verified stock vtable) writes two vtable words in RAM; it
+     * makes no Fsys/SD/FL4/dlopen call.  Refusal/timeout returns the unique
+     * rc 17 without touching any of them and without writing a marker. */
+    if (!a7r3p_a7r3a_wait_exec_trigger(&a7r3p_g_port_dev,
+                                       A7R3P_EXEC_POLL_MS,
+                                       A7R3P_EXEC_TIMEOUT_MS,
+                                       &a7r3p_g_exec_diag)) {
+        uint32_t now_cs = a7r3p_a7r3a_uptime_cs();
+        if (a7r3p_g_entry_cs != 0u && now_cs >= a7r3p_g_entry_cs)
+            a7r3p_g_smoke_total_ms = (now_cs - a7r3p_g_entry_cs) * 10u;
+        a7r3p_g_smoke_last_rc = A7R3P_RES_NO_EXEC_TRIGGER;
+        return A7R3P_RES_NO_EXEC_TRIGGER;
+    }
     if (!a7r3p_g_init_ready) {
         if (!a7r3p_a7r3a_wait_init(&a7r3p_g_port_dev,
                                    A7R3P_PRELOAD_INIT_POLL_MS,

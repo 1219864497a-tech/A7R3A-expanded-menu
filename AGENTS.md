@@ -469,9 +469,43 @@ Working tree is dirty from many deliberate edits; never reset unrelated changes.
   readiness varies ~13–160s. No reliable sub-10s path yet; don't claim speed reliable.
   Current experimental pin still installed; addon/FL4 now active, STATE likely OK.
   Logs build/device_persist_earlydrv_usercheck{1,2,3}.log; docs §22.9.
+- **CRITICAL CORRECTION: standalone (no USB) auto-load never actually succeeded; USB diagnosis.**
+  User battery pull waited >=3min no menu. Read-only check at uptime204.72 found marker rc0
+  with **INIT_READY_CS=19725 (197.25s), INIT_MS=195260, TOTAL_MS=201520**, rounds682,
+  earlyok1. This ready moment coincided with our USB Service Mode connection that ran the
+  check (uptime204.72). Every previous user "no menu" boot became ready near our USB check;
+  all fast measurements (13/17/25s) were while our USB/Service Mode polling was active.
+  **So A盘/Fsys is not ready in normal standalone boot; only when host connects Service Mode.
+  Our claims of automatic no-PC loading and speed optimizations were invalid due observer
+  effect.** After our connection marker rc0/addon loaded (need recheck). To get true
+  standalone auto, loader must actively mount/trigger SD; polling/early get_drv won't help.
+  Do NOT claim no-USB auto works. Docs §22.10. Goal was marked complete but this invalidates
+  that claim; user should be told plainly and decide whether further risky mount trigger work.
 - Test helper scripts in build/ are uncommitted. No git commit made.
 - All earlier agent reports are in docs; no background subagents remain.
 - User-facing operations manual written (Chinese): `docs/A7R3A-PERSIST-OPERATIONS.md`
   covers daily boot/wait, SD DISABLE/enable, SD slot update/backup/rollback, sticky STATE
   recovery, removing /etc preload, and USB manual injection fallback (with DISABLE first to
   avoid double load). Explicitly labels untested payload B-slot switching and timing limits.
+- **2026-12-23 R3-style EXEC vtable trigger implemented + installed (not yet user-tested):
+  A7R3A-specific CertificationLogo vtable slots:** evidence build/exec-hook-re/FINDINGS.md;
+  vptr addr point 0x88D998, DIS slot base+0x88D9E0 stock base+0x4372ED, EXEC slot
+  base+0x88DA00 stock base+0x4372E1. Runtime read before hook exactly matched. ARMED worker
+  now sleeps1s, polls maps for viewUnified2, verifies both slot ranges readable/writable
+  in same snapshot and values exact, writes hooks in RAM (DIS returns0; EXEC atomic hit
+  flag return1) then waits for hit with NO Fsys/SD call. After hit only, runs existing
+  wait_init/ensure/policy boot. Unarmed unchanged -38. P1 missing-readable guard found by
+  independent review and fixed; P2 hit requires patched && flag; sleep failure state7 rc-4;
+  `run_armed_smoke.py` now EMPTY-FIXTURE-ONLY warning (never use current valid SD). 643
+  tests OK; independent re-review approved one authorized full EXEC-trigger boot. New ARMED
+  pin ea7a4e7fbcc787171bcec5db7e946bb5ee131314c49977ce1d1021f709119908 (182160B, md5 cbdbb8…),
+  unarmed171720 sha0d66cbf5…f8fe4, port.o144772 sha06ce7af7…a144; backup
+  build/persist-loader/pin-ea7a4e7f-exec-trigger-20261223/. Replaced /etc/A7R3PRE.SO via
+  host/replace_preload_armed_a7r3a.py (OLD_MD5 now d43c… for 9b4e; PIN new). Cold boot at
+  dusk Dec23 PID150 mapped new DSO, no FL4/no tmpfs before EXEC; g_exec_diag base041b5000+
+  0x40584 read state3 PATCHED patch_cs509 (5.09s), hit0 count0 at uptime658. **Next: user
+  should unplug USB, pull battery/cold boot with no USB, open Settings page7
+  “认证标识”/CertificationLogo (DIS override should make it available), select/execute
+  (R3's EXEC is this native execProc action, not a separate physical button). Then wait and
+  check MENU. If no menu, keep camera on and report so host can read EXEC_HIT/INIT_READY_CS.
+  Do not yet claim device success.** docs PERSISTENCE §22.11.

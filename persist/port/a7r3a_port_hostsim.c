@@ -20,6 +20,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <stddef.h>
 
 #include "a7r3a_port.h"
 #include "sha256.h"
@@ -129,10 +130,23 @@ static uint32_t g_stage_size;
 static uint32_t g_stage_cap;
 static int g_stage_created;
 
-/* Fake fixed RAM smoke-result file (ARMED smoke marker). */
-static unsigned char g_smoke_buf[64];
+/* Fake fixed RAM smoke-result file (ARMED smoke marker).  Enlarged with the
+ * marker writer's buf[1024]: the all-fields marker must fit untruncated. */
+#define H_SMOKE_BUF 1024u
+static unsigned char g_smoke_buf[H_SMOKE_BUF];
 static uint32_t g_smoke_size;
 static int g_smoke_created;
+
+/* ---- EXEC-trigger host test: fake viewUnified2 vtable words --------------
+ * Only this host simulator maps these words at the A7R3A slot offsets; the
+ * real device reads /proc/self/maps and the firmware's own mapping. */
+static uint32_t g_vu2_words[16]; /* [0] = DIS slot, [8] = EXEC slot (+0x20) */
+static int g_exec_script;        /* 0=off, 1=full wait/patch/hit, 2=refuse, 3=timeout */
+static int g_exec_map_is_ro;     /* 1: fake viewUnified2 map line is r--p       */
+static int g_exec_seen_patched;  /* round hook: hook pointers were in the words */
+static int g_exec_dis_rc;        /* return value of the DIS hook the test called */
+static int g_exec_exec_rc1;      /* return value of the first EXEC hook call     */
+static int g_exec_exec_rc2;      /* return value of the second EXEC hook call    */
 
 /* Fake /tmp_bt marker files (only their existence matters to the port). */
 static int g_tmp_arm, g_tmp_off, g_tmp_quit;
@@ -372,6 +386,128 @@ void a7r3p_port_test_wait_hook(uint32_t round)
     }
     g_wait_ready_after_round = 0u;
     g_wait_action = 0;
+}
+
+/* ---- EXEC-trigger fake vtable helpers (host only) -----------------------
+ * The fake viewUnified2 mapping is placed so that
+ *   load_base + A7R3P_VU2_SLOT_DIS_VA  == &g_vu2_words[0]
+ *   load_base + A7R3P_VU2_SLOT_EXEC_VA == &g_vu2_words[8] (+0x20)
+ * (host x86-64 32-bit arithmetic wraps exactly like the ARM slot words). */
+static uintptr_t hs_vu2_base(void)
+{
+    return (uintptr_t)&g_vu2_words[0] - (uintptr_t)A7R3P_VU2_SLOT_DIS_VA;
+}
+
+static void hs_vu2_set_raw(void)
+{
+    g_vu2_words[0] = (uint32_t)A7R3P_VU2_STOCK_DIS;
+    g_vu2_words[8] = (uint32_t)A7R3P_VU2_STOCK_EXEC;
+}
+
+static void hs_vu2_set_reloc(void)
+{
+    uint32_t b = (uint32_t)hs_vu2_base();
+    g_vu2_words[0] = b + (uint32_t)A7R3P_VU2_STOCK_DIS;
+    g_vu2_words[8] = b + (uint32_t)A7R3P_VU2_STOCK_EXEC;
+}
+
+/* Append one raw line to the active fake /proc/self/maps text. */
+static void hs_maps_append_text(const char *line)
+{
+    char *nt;
+    size_t old;
+
+    old = strlen(g_maps_text);
+    nt = (char *)malloc(old + strlen(line) + 1);
+    if (!nt)
+        exit(3);
+    memcpy(nt, g_maps_text, old);
+    memcpy(nt + old, line, strlen(line) + 1);
+    free(g_maps_text);
+    g_maps_text = nt;
+}
+
+/* Append one /usr/lib/viewUnified2.so line covering the fake vtable words. */
+static void hs_maps_append_vu2(int writable)
+{
+    char line[256];
+    uintptr_t lo = hs_vu2_base();
+    uintptr_t hi = (uintptr_t)&g_vu2_words[0] + 0x30u;
+    int n;
+
+    n = snprintf(line, sizeof(line),
+                 "%llx-%llx %s 00000000 00:00 0 /usr/lib/viewUnified2.so\n",
+                 (unsigned long long)lo, (unsigned long long)hi,
+                 writable ? "rw-p" : "r--p");
+    if (n <= 0 || (size_t)n >= sizeof(line))
+        exit(3);
+    hs_maps_append_text(line);
+}
+
+/* P1 regression: viewUnified2.so base is mapped (r-xp page) but the RW
+ * segment / slot VAs (base+0x88D9E0, base+0x88DA00) are NOT in any readable
+ * mapping of this snapshot.  The chosen base makes the slot addresses
+ * non-canonical on x86-64, so any dereference would fault: the port must
+ * check maps_readable (same snapshot) and never touch the slot words. */
+static void hs_maps_append_phantom_vu2(void)
+{
+    hs_maps_append_text(
+        "7ffffff00000-7ffffff01000 r-xp 00000000 00:00 0 /usr/lib/viewUnified2.so\n");
+}
+
+/* Called by a7r3a_port.c (under A7R3P_PORT_HOST_TEST) at the start of every
+ * wait_exec_trigger() poll round.  Drives the fake viewUnified2 mapping and
+ * slot relocation so the REAL wait/classify/patch code runs unmodified. */
+void a7r3p_port_test_exec_round_hook(uint32_t round)
+{
+    if (g_exec_script == 1) {
+        if (round == 2u) {
+            hs_vu2_set_raw();
+            hs_maps_append_vu2(1);
+            snprintf(g_uptime_text, sizeof(g_uptime_text), "1001.00 2001.00\n");
+        } else if (round == 3u) {
+            hs_vu2_set_reloc();
+            snprintf(g_uptime_text, sizeof(g_uptime_text), "1001.20 2001.20\n");
+        } else if (round == 4u) {
+            uint32_t want_dis =
+                (uint32_t)(uintptr_t)&a7r3p_a7r3a_pre_dis_hook;
+            uint32_t want_ex =
+                (uint32_t)(uintptr_t)&a7r3p_a7r3a_pre_exec_hook;
+            if (g_vu2_words[0] == want_dis && g_vu2_words[8] == want_ex)
+                g_exec_seen_patched = 1;
+            /* Both hooks must be callable without any Fsys/side effects. */
+            g_exec_dis_rc = a7r3p_a7r3a_pre_dis_hook((void *)0);
+            g_exec_exec_rc1 = a7r3p_a7r3a_pre_exec_hook((void *)0);
+            g_exec_exec_rc2 = a7r3p_a7r3a_pre_exec_hook((void *)0);
+            snprintf(g_uptime_text, sizeof(g_uptime_text), "1002.50 2002.50\n");
+        }
+    } else if (g_exec_script == 2) {
+        /* round 1: mapped but neither raw nor relocated (other build) */
+        g_vu2_words[0] = 0x11111111u;
+        g_vu2_words[8] = 0x22222223u;
+        hs_maps_append_vu2(1);
+    } else if (g_exec_script == 3) {
+        /* never mapped: uptime advances 1 s per round, so timeout_ms=2500
+         * elapses on the 3rd round (wall-clock path, not the hard round cap) */
+        snprintf(g_uptime_text, sizeof(g_uptime_text), "%u.00 %u.00\n",
+                 1000u + round, 2000u + round);
+    } else if (g_exec_script == 4 && round == 1u) {
+        /* mapped and correctly relocated but the map line is read-only */
+        hs_vu2_set_reloc();
+        hs_maps_append_vu2(0);
+    } else if (g_exec_script == 5 && round == 1u) {
+        /* mapped + correctly relocated immediately -> PATCH in round 1; the
+         * caller sets g_sleep_fail_rc so the following nanosleep fails. */
+        hs_vu2_set_reloc();
+        hs_maps_append_vu2(1);
+    } else if (g_exec_script == 6) {
+        /* mapped viewUnified2 base but unreadable slot VAs; uptime advances
+         * 1 s per round so timeout_ms=2500 ends the bounded WAIT_MAP wait. */
+        if (round == 1u)
+            hs_maps_append_phantom_vu2();
+        snprintf(g_uptime_text, sizeof(g_uptime_text), "%u.00 %u.00\n",
+                 1000u + round, 2000u + round);
+    }
 }
 
 /* ---------------------------------------------------------- fake Fsys ----- */
@@ -1290,6 +1426,13 @@ static void hs_reset_state(void)
     g_module_loaded = 0;
     g_modules_report = 1;
     g_stage_read_corrupt = 0;
+    memset(g_vu2_words, 0, sizeof(g_vu2_words));
+    g_exec_script = 0;
+    g_exec_map_is_ro = 0;
+    g_exec_seen_patched = 0;
+    g_exec_dis_rc = -99;
+    g_exec_exec_rc1 = -99;
+    g_exec_exec_rc2 = -99;
 
     g_c_sys_open = g_c_sys_read = g_c_sys_write = g_c_sys_fsync = 0;
     g_c_sys_close = g_c_sys_init_module = g_c_sys_sleep = 0;
@@ -2437,6 +2580,44 @@ static void scenario_smokeresult(void)
            r5, g_smoke_created, g_smoke_size,
            (g_smoke_size == (uint32_t)strlen(e5) &&
             memcmp(g_smoke_buf, e5, g_smoke_size) == 0));
+    {
+        /* All fields at maximum decimal width: the old 512-byte marker buffer
+         * could not hold this; it must now fit in 1024 and stay untruncated. */
+        struct a7r3p_a7r3a_smoke_detail d;
+        int rr;
+        unsigned i;
+
+        memset(&d, 0, sizeof(d));
+        d.fl4_step = 0x7fffffffu;
+        d.fl4_rc = (-2147483647 - 1);
+        d.fl4_aux = 0x7fffffffu;
+        d.ensure_step = 0x7fffffffu;
+        d.ensure_rc = (-2147483647 - 1);
+        d.init_attempts = 0x7fffffffu;
+        d.init_rounds = 0x7fffffffu;
+        d.init_light_checks = 0x7fffffffu;
+        d.init_start_cs = 0x7fffffffu;
+        d.init_ready_cs = 0x7fffffffu;
+        d.init_ms = 0x7fffffffu;
+        d.total_ms = 0x7fffffffu;
+        d.early_get_drv_attempts = 0x7fffffffu;
+        d.early_get_drv_ok = 0x7fffffffu;
+        d.early_get_drv_ok_cs = 0x7fffffffu;
+        d.exec_state = 0x7fffffffu;
+        d.exec_rounds = 0x7fffffffu;
+        d.exec_patch_cs = 0x7fffffffu;
+        d.exec_hit_cs = 0x7fffffffu;
+        d.exec_hit = 0x7fffffffu;
+        d.exec_hit_count = 7u;
+        d.exec_wait_ms = 0x7fffffffu;
+        rr = a7r3p_a7r3a_write_smoke_result_info(0x7fffffff, &d);
+        printf("RESULT smokeresult_maxfields rc=%d created=%d size=%u\n",
+               rr, g_smoke_created, g_smoke_size);
+        printf("SMOKEHEX ");
+        for (i = 0u; i < g_smoke_size; i++)
+            printf("%02x", g_smoke_buf[i]);
+        printf("\n");
+    }
     hs_print_common();
 }
 
@@ -2560,6 +2741,158 @@ static void scenario_waitinit(void)
            diag.at_boot_cs, diag.init_ready_cs, diag.init_elapsed_ms,
            diag.light_checks, diag.early_get_drv_attempts,
            diag.early_get_drv_ok, diag.early_get_drv_ok_cs);
+    hs_print_common();
+}
+
+/* EXEC-trigger: pure classifier / injected-buffer patch / real wait loop
+ * against the fake viewUnified2 mapping (script-driven by the round hook). */
+static void scenario_exectrigger(void)
+{
+    struct a7r3p_a7r3a_exec_diag diag;
+    uint32_t b = 0x12345000u;
+    uint32_t wd = b + (uint32_t)A7R3P_VU2_STOCK_DIS;
+    uint32_t we = b + (uint32_t)A7R3P_VU2_STOCK_EXEC;
+    uint32_t words[9];
+    uint32_t fdw = 0x11111111u, few = 0x22222223u;
+    int c_ok, c_raw, c_half1, c_half2, c_ref1, c_ref2, c_ref3;
+    int c_unw1, c_unw2, c_wrongb;
+    int p_ok, p_raw, p_half, p_ref, p_unw;
+    int r;
+
+    printf("RESULT exec_layout size=%u state=%u rounds=%u patch_cs=%u hit_cs=%u hit=%u hit_count=%u wait_ms=%u last_rc=%u\n",
+           (unsigned)sizeof(struct a7r3p_a7r3a_exec_diag),
+           (unsigned)offsetof(struct a7r3p_a7r3a_exec_diag, state),
+           (unsigned)offsetof(struct a7r3p_a7r3a_exec_diag, rounds),
+           (unsigned)offsetof(struct a7r3p_a7r3a_exec_diag, patch_cs),
+           (unsigned)offsetof(struct a7r3p_a7r3a_exec_diag, hit_cs),
+           (unsigned)offsetof(struct a7r3p_a7r3a_exec_diag, hit),
+           (unsigned)offsetof(struct a7r3p_a7r3a_exec_diag, hit_count),
+           (unsigned)offsetof(struct a7r3p_a7r3a_exec_diag, wait_ms),
+           (unsigned)offsetof(struct a7r3p_a7r3a_exec_diag, last_rc));
+    printf("RESULT exec_detail_layout size=%u exec_state=%u exec_rounds=%u exec_patch_cs=%u exec_hit_cs=%u exec_hit=%u exec_hit_count=%u exec_wait_ms=%u\n",
+           (unsigned)sizeof(struct a7r3p_a7r3a_smoke_detail),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail, exec_state),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail, exec_rounds),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail, exec_patch_cs),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail, exec_hit_cs),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail, exec_hit),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail, exec_hit_count),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail, exec_wait_ms));
+
+    /* ---- A: pure classifier, no memory touched ---------------------------- */
+    c_ok = a7r3p_a7r3a_vu2_classify(b, wd, we, 1);
+    c_raw = a7r3p_a7r3a_vu2_classify(b, (uint32_t)A7R3P_VU2_STOCK_DIS,
+                                     (uint32_t)A7R3P_VU2_STOCK_EXEC, 1);
+    c_half1 = a7r3p_a7r3a_vu2_classify(b, wd, (uint32_t)A7R3P_VU2_STOCK_EXEC, 1);
+    c_half2 = a7r3p_a7r3a_vu2_classify(b, (uint32_t)A7R3P_VU2_STOCK_DIS, we, 1);
+    c_ref1 = a7r3p_a7r3a_vu2_classify(b, wd, 0xDEADBEEFu, 1);
+    c_ref2 = a7r3p_a7r3a_vu2_classify(b, 0xDEADBEEFu, we, 1);
+    c_ref3 = a7r3p_a7r3a_vu2_classify(b, 0u, 0u, 1);
+    c_unw1 = a7r3p_a7r3a_vu2_classify(b, wd, we, 0);
+    c_unw2 = a7r3p_a7r3a_vu2_classify(b, (uint32_t)A7R3P_VU2_STOCK_DIS,
+                                      (uint32_t)A7R3P_VU2_STOCK_EXEC, 0);
+    c_wrongb = a7r3p_a7r3a_vu2_classify(b + 0x1000u, wd, we, 1);
+    printf("RESULT exec_classify ok=%d raw=%d half1=%d half2=%d ref1=%d ref2=%d ref3=%d unw1=%d unw2=%d wrongbase=%d\n",
+           c_ok, c_raw, c_half1, c_half2, c_ref1, c_ref2, c_ref3, c_unw1,
+           c_unw2, c_wrongb);
+
+    /* ---- B: patch_words on injected stack words -------------------------- */
+    words[0] = wd;
+    words[8] = we;
+    p_ok = a7r3p_a7r3a_vu2_patch_words(b, &words[0], &words[8], 1, fdw, few);
+    printf("RESULT exec_patch_ok rc=%d dis=%08x ex=%08x lowbits=%d\n",
+           p_ok, words[0], words[8],
+           (int)(((words[0] & 1u) == 1u) && ((words[8] & 1u) == 1u)));
+    words[0] = (uint32_t)A7R3P_VU2_STOCK_DIS;
+    words[8] = (uint32_t)A7R3P_VU2_STOCK_EXEC;
+    p_raw = a7r3p_a7r3a_vu2_patch_words(b, &words[0], &words[8], 1, fdw, few);
+    printf("RESULT exec_patch_raw rc=%d dis=%08x ex=%08x\n",
+           p_raw, words[0], words[8]);
+    words[0] = wd;
+    words[8] = (uint32_t)A7R3P_VU2_STOCK_EXEC;
+    p_half = a7r3p_a7r3a_vu2_patch_words(b, &words[0], &words[8], 1, fdw, few);
+    printf("RESULT exec_patch_half rc=%d dis=%08x ex=%08x\n",
+           p_half, words[0], words[8]);
+    words[0] = 0xDEADBEEFu;
+    words[8] = we;
+    p_ref = a7r3p_a7r3a_vu2_patch_words(b, &words[0], &words[8], 1, fdw, few);
+    printf("RESULT exec_patch_refuse rc=%d dis=%08x ex=%08x\n",
+           p_ref, words[0], words[8]);
+    words[0] = wd;
+    words[8] = we;
+    p_unw = a7r3p_a7r3a_vu2_patch_words(b, &words[0], &words[8], 0, fdw, few);
+    printf("RESULT exec_patch_unwritable rc=%d dis=%08x ex=%08x\n",
+           p_unw, words[0], words[8]);
+
+    /* ---- C: REFUSED on unexpected slot values (real wait loop) ----------- */
+    hs_setup();
+    g_exec_script = 2;
+    memset(&diag, 0, sizeof(diag));
+    r = a7r3p_a7r3a_wait_exec_trigger(&g_dev, 0u, 50u, &diag);
+    printf("RESULT exec_refuse rc=%d state=%u rounds=%u patch_cs=%u hit_cs=%u hit=%u hit_count=%u last_rc=%d dis=%08x ex=%08x\n",
+           r, diag.state, diag.rounds, diag.patch_cs, diag.hit_cs, diag.hit,
+           diag.hit_count, diag.last_rc, g_vu2_words[0], g_vu2_words[8]);
+
+    /* ---- D: TIMEOUT when viewUnified2 never maps ------------------------- */
+    hs_setup();
+    g_exec_script = 3;
+    memset(&diag, 0, sizeof(diag));
+    r = a7r3p_a7r3a_wait_exec_trigger(&g_dev, 0u, 2500u, &diag);
+    printf("RESULT exec_timeout rc=%d state=%u rounds=%u patch_cs=%u hit_cs=%u hit=%u last_rc=%d\n",
+           r, diag.state, diag.rounds, diag.patch_cs, diag.hit_cs, diag.hit,
+           diag.last_rc);
+
+    /* ---- E: mapped but NOT writable -> REFUSED (no write attempted) ------ */
+    hs_setup();
+    g_exec_script = 4;
+    memset(&diag, 0, sizeof(diag));
+    r = a7r3p_a7r3a_wait_exec_trigger(&g_dev, 0u, 50u, &diag);
+    printf("RESULT exec_unwritable_wait rc=%d state=%u rounds=%u last_rc=%d patch_cs=%u dis=%08x ex=%08x\n",
+           r, diag.state, diag.rounds, diag.last_rc, diag.patch_cs,
+           g_vu2_words[0], g_vu2_words[8]);
+
+    /* ---- E2 (P1): base mapped but slot VAs NOT readable -> no deref, wait -- */
+    hs_setup();
+    g_exec_script = 6;
+    memset(&diag, 0, sizeof(diag));
+    r = a7r3p_a7r3a_wait_exec_trigger(&g_dev, 0u, 2500u, &diag);
+    printf("RESULT exec_no_readable rc=%d state=%u rounds=%u patch_cs=%u hit_cs=%u hit=%u last_rc=%d vu2_mapped=%d\n",
+           r, diag.state, diag.rounds, diag.patch_cs, diag.hit_cs, diag.hit,
+           diag.last_rc, (int)(g_dev.maps.vu2_base != 0u));
+
+    /* ---- E3 (P2): nanosleep fails right after PATCH -> fail closed --------- */
+    hs_setup();
+    g_exec_script = 5;
+    g_sleep_fail_rc = -22;
+    memset(&diag, 0, sizeof(diag));
+    r = a7r3p_a7r3a_wait_exec_trigger(&g_dev, 200u, 2500u, &diag);
+    printf("RESULT exec_sleep_fail rc=%d state=%u rounds=%u patch_cs=%u hit_cs=%u hit=%u hit_count=%u wait_ms=%u last_rc=%d patched_words=%d sleep=%u\n",
+           r, diag.state, diag.rounds, diag.patch_cs, diag.hit_cs, diag.hit,
+           diag.hit_count, diag.wait_ms, diag.last_rc,
+           (int)(g_vu2_words[0] ==
+                     (uint32_t)(uintptr_t)&a7r3p_a7r3a_pre_dis_hook &&
+                 g_vu2_words[8] ==
+                     (uint32_t)(uintptr_t)&a7r3p_a7r3a_pre_exec_hook),
+           g_c_sys_sleep);
+    g_sleep_fail_rc = 0;
+
+    /* ---- F: full path: no map -> raw -> relocated -> patch -> EXEC hit --- */
+    hs_setup();
+    g_exec_script = 1;
+    memset(&diag, 0, sizeof(diag));
+    r = a7r3p_a7r3a_wait_exec_trigger(&g_dev, 0u, 10000u, &diag);
+    printf("RESULT exec_full rc=%d state=%u rounds=%u patch_cs=%u hit_cs=%u hit=%u hit_count=%u wait_ms=%u last_rc=%d seen_patched=%d dis_rc=%d exec_rc1=%d exec_rc2=%d vu2_ok=%d\n",
+           r, diag.state, diag.rounds, diag.patch_cs, diag.hit_cs, diag.hit,
+           diag.hit_count, diag.wait_ms, diag.last_rc, g_exec_seen_patched,
+           g_exec_dis_rc, g_exec_exec_rc1, g_exec_exec_rc2,
+           (int)(g_dev.maps.vu2_base == hs_vu2_base()));
+    /* another EXEC press must be idempotent (returns 1; DIS stays 0). */
+    r = a7r3p_a7r3a_pre_exec_hook((void *)0);
+    printf("RESULT exec_hook_again rc=%d dis_rc=%d\n", r,
+           a7r3p_a7r3a_pre_dis_hook((void *)0));
+    printf("RESULT exec_side_effects mount=%u lstat=%u sleep=%u initmod=%u dlopen=%u open=%u\n",
+           g_c_sys_mount, g_c_sys_lstat, g_c_sys_sleep,
+           g_c_sys_init_module, g_c_dlopen, g_c_sys_open);
     hs_print_common();
 }
 
@@ -2833,6 +3166,8 @@ int main(int argc, char **argv)
         scenario_ensuretmb();
     else if (strcmp(sc, "waitinit") == 0)
         scenario_waitinit();
+    else if (strcmp(sc, "exectrigger") == 0)
+        scenario_exectrigger();
     else if (strcmp(sc, "adaptivegrace") == 0)
         scenario_adaptivegrace();
     else if (strcmp(sc, "grace") == 0)
