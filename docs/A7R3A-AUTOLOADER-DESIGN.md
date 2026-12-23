@@ -27,6 +27,11 @@
 > 在 EXEC 后、完整 init 失败 detail10 的 light wait 且 A 缺失时，做一次显式 A-only
 > `/dev/mmcb` mount（flags 0x41000100）。**mount 已移到 early get_drv probe 之前**
 > （设备首测发现 early probe 会阻塞/成功后 mount 不可达，2026-12-23 排序修正）。
+> 第二次设备反馈：首次 full init 失败常为 detail11（只进 light_mode2），故 mount 现提前到
+> **每次 full init 失败 detail10/detail11 的失败处理处**（仍先于 light_mode 选择/重试），
+> 并追加 FIRST_FAIL_DETAIL/FIRST_LIGHT_MODE/LIGHT_MODE1_ROUNDS/LIGHT_MODE2_ROUNDS 诊断。
+> 评审修正：helper 入口自己读 fresh mask，A 已存在即 skip（不记录/不调用/不消耗
+> one-shot）；light_mode2 的 select_drive 返回 detail10 时也在该转换处立即尝试 mount。
 > **正常 mount 可能写 FAT metadata**；该实验未经设备验证，详见
 > `persist/port/README.md` §6.13。
 

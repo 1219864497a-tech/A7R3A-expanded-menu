@@ -132,7 +132,7 @@ static int g_stage_created;
 
 /* Fake fixed RAM smoke-result file (ARMED smoke marker).  Enlarged with the
  * marker writer's buf[1024]: the all-fields marker must fit untruncated. */
-#define H_SMOKE_BUF 1024u
+#define H_SMOKE_BUF 2048u
 static unsigned char g_smoke_buf[H_SMOKE_BUF];
 static uint32_t g_smoke_size;
 static int g_smoke_created;
@@ -214,6 +214,20 @@ static int g_drive_present[H_MAX_DRIVES];
 static int g_locked[H_MAX_DRIVES];
 static unsigned g_mount_mask;
 static int g_bad;
+/* Which fake drive backs the in-memory SD files; default 0 (old tests).
+ * Drive-letter scan scenarios can set e.g. 1 (B:) and give that object an
+ * arbitrary PF letter.  File APIs accept only the R3-style effective PF
+ * letter of THIS drive; a path naming any other drive is an invariant
+ * violation (a rejected / non-mmc candidate must never get file I/O). */
+static int g_sd_drive_index;
+static char hs_fake_sd_pf(void)
+{
+    uint8_t *b = (uint8_t *)&g_drv_blob[g_sd_drive_index][0];
+    char pf = (char)b[A7R3P_DRV_OFF_PF];
+    if (pf < 'A' || pf > 'Z')
+        pf = (char)('A' + g_sd_drive_index);
+    return pf;
+}
 
 /* Active Fsys_Mount fake (one-shot mount experiment).  Default = fail and
  * leave g_mount_mask unchanged, so pre-existing waitinit scenarios keep their
@@ -394,6 +408,20 @@ void a7r3p_port_test_wait_hook(uint32_t round)
     } else if (g_wait_action == 4) {
         g_drive_present[0] = 1;
         snprintf(g_uptime_text, sizeof(g_uptime_text), "5005.00 5007.00\n");
+    } else if (g_wait_action == 5) {
+        /* End of round 1 (first full init failed detail11 -> mode2): the A
+         * bit disappears; the next mode2 select_drive retry will fail
+         * detail10.  Re-arm for round+1 with action 6. */
+        g_mount_mask = 0u;
+        g_drive_present[0] = 0;
+        g_wait_ready_after_round = round + 1u;
+        g_wait_action = 6;
+        return;
+    } else if (g_wait_action == 6) {
+        /* End of the mode2 detail10-transition round: after the immediate
+         * mount succeeded, make the drive present for the next full init. */
+        g_drive_present[0] = 1;
+        snprintf(g_uptime_text, sizeof(g_uptime_text), "2705.00 3705.00\n");
     }
     g_wait_ready_after_round = 0u;
     g_wait_action = 0;
@@ -618,15 +646,17 @@ static void *hs_fsys_fopen(const char *path, const char *mode)
     int drive_i, h, r;
     struct hs_file *f;
 
-    /* Real A-drive contract: PF prefix letter is 'E' (not 'A').  The fake
-     * rejects anything else so a regression to 'A' fails tests. */
-    if (!path || !mode || path[0] != A7R3P_A7R3A_SD_PF_LETTER ||
+    /* The only file-I/O drive is g_sd_drive_index (the validated mmc SD);
+     * its prefix must be the R3-style effective PF letter (raw drv+0x0a if
+     * A..Z else the drive letter).  Any other drive prefix (e.g. a rejected
+     * nflash candidate's letter/PF) is an invariant violation. */
+    if (!path || !mode || path[0] != hs_fake_sd_pf() ||
         path[1] != ':' || path[2] != '\\') {
         hs_log("INVARIANT fopen bad path/PF prefix: %s", path ? path : "-");
         g_bad++;
         return NULL;
     }
-    drive_i = (int)A7R3P_A7R3A_SD_DRIVE_INDEX;
+    drive_i = g_sd_drive_index;
     if (strncmp(path + 3, pfx, sizeof(pfx) - 1) != 0) {
         hs_log("INVARIANT fopen path outside PERSIST: %s", path);
         g_bad++;
@@ -839,8 +869,8 @@ static int hs_fsys_mount(const char *path, uint32_t flags, uint8_t *out_letter,
  * 2 = no more/no match; any other nonzero = error (like real Fsys 0x8000xxxx). */
 static int hs_fs_list_valid(void *drv)
 {
-    if (drv != (void *)&g_drv_blob[0][0] ||
-        g_cur_ctx != (void *)&g_ctx[0][0])
+    if (drv != (void *)&g_drv_blob[g_sd_drive_index][0] ||
+        g_cur_ctx != (void *)&g_ctx[g_sd_drive_index][0])
         return 0;
     return 1;
 }
@@ -856,10 +886,13 @@ static int hs_fsys_prfile_fsfirst(void *drv, const char *pat, unsigned attr,
                                   void *info)
 {
     int i;
+    char expect_pat[40];
     g_c_fsfirst++;
     hs_log("fsfirst attr=%x pattern=%s", attr, pat ? pat : "-");
+    snprintf(expect_pat, sizeof(expect_pat), "%c:\\A7R3EXT\\PERSIST\\*",
+             hs_fake_sd_pf());
     if (!hs_fs_list_valid(drv) || !info || !pat || attr != 0x80u ||
-        strcmp(pat, "E:\\A7R3EXT\\PERSIST\\*") != 0) {
+        strcmp(pat, expect_pat) != 0) {
         g_bad++;
         return (int)0x80000001u;
     }
@@ -1391,6 +1424,7 @@ static void hs_reset_state(void)
     int i;
     hs_sd_clear();
     hs_free_texts();
+    g_sd_drive_index = 0;
     for (i = 0; i < H_MAX_FDS; i++)
         hs_fd_close(i);
     free(g_stage);
@@ -1794,7 +1828,9 @@ static void scenario_select_empty(void)
 
 static void scenario_select_pf(void)
 {
-    static const char pfs[] = { 'E', 'A', 'B', 'F' };
+    /* R3-style PF: any 'A'..'Z' is accepted as-is; anything else falls back
+     * to the drive letter.  Old E-only expectation no longer applies. */
+    static const char pfs[] = { 'E', 'A', 'B', 'F', '?', 'a' };
     unsigned k;
 
     for (k = 0; k < sizeof(pfs) / sizeof(pfs[0]); k++) {
@@ -1805,10 +1841,11 @@ static void scenario_select_pf(void)
         g_mount_mask = 1u;
         hs_fill_fake_fsys(&g_dev);
         ok = a7r3p_a7r3a_select_drive(&g_dev);
-        printf("RESULT select_pf pf=%c ok=%d selected=%d get_drv=%u get_mutex=%u unlock=%u set_ctx=%u letter=%c\n",
+        printf("RESULT select_pf pf=%c ok=%d selected=%d get_drv=%u get_mutex=%u unlock=%u set_ctx=%u letter=%c pf_letter=%c\n",
                pfs[k], ok, g_dev.selected, g_c_get_drv, g_c_get_mutex,
                g_c_unlock, g_c_set_ctx,
-               g_dev.drive_letter ? g_dev.drive_letter : '-');
+               g_dev.drive_letter ? g_dev.drive_letter : '-',
+               g_dev.pf_letter ? g_dev.pf_letter : '-');
     }
     hs_print_common();
 }
@@ -2663,6 +2700,28 @@ static void scenario_smokeresult(void)
         d.mount_letter = 0x7fffffffu;
         d.mount_after = 0x7fffffffu;
         d.mount_after_cs = 0x7fffffffu;
+        d.first_init_fail_detail = 0x7fffffffu;
+        d.first_light_mode = 0x7fffffffu;
+        d.light_mode1_rounds = 0x7fffffffu;
+        d.light_mode2_rounds = 0x7fffffffu;
+        d.select_fail_step = 0x7fffffffu;
+        d.acquire_fail_step = 0x7fffffffu;
+        d.acquire_get_drv_rc = (-2147483647 - 1);
+        d.acquire_drv_ptr = 0x7fffffffu;
+        d.acquire_mutex_id = (-2147483647 - 1);
+        d.acquire_fs_type = 0x7fffffffu;
+        d.acquire_pf = 0x7fffffffu;
+        d.acquire_name_len = 0x7fffffffu;
+        d.acquire_state_word = 0x7fffffffu;
+        d.acquire_ctx_ptr = 0x7fffffffu;
+        d.acquire_lock_poisoned = 0x7fffffffu;
+        d.post_exec_delay_ms = 0x7fffffffu;
+        d.post_exec_delay_rc = (-2147483647 - 1);
+        d.acquire_letter = 0x7fffffffu;
+        d.selected_letter = 0x7fffffffu;
+        d.selected_pf = 0x7fffffffu;
+        d.scan_bit_count = 0x7fffffffu;
+        d.scan_mask = 0x7fffffffu;
         rr = a7r3p_a7r3a_write_smoke_result_info(0x7fffffff, &d);
         printf("RESULT smokeresult_maxfields rc=%d created=%d size=%u\n",
                rr, g_smoke_created, g_smoke_size);
@@ -2767,13 +2826,18 @@ static void scenario_waitinit(void)
     g_wait_action = 4;
     memset(&diag, 0, sizeof(diag));
     r = a7r3p_a7r3a_wait_init(&g_dev, 0u, 5u, &diag);
-    printf("RESULT waitinit_selretry rc=%d selected=%d attempts=%u rounds=%u stage=%u flags=%u mounts=%u fopen_w=%u initmod=%u detail=%u start_cs=%u ready_cs=%u init_ms=%u light=%u early_attempts=%u early_ok=%u early_cs=%u\n",
+    printf("RESULT waitinit_selretry rc=%d selected=%d attempts=%u rounds=%u stage=%u flags=%u mounts=%u fopen_w=%u initmod=%u detail=%u start_cs=%u ready_cs=%u init_ms=%u light=%u early_attempts=%u early_ok=%u early_cs=%u mount_attempted=%u mount_before=%u mount_rc=%d mount_letter=%u mount_after=%u mount_after_cs=%u mount_calls=%u first_fail_detail=%u first_light_mode=%u mode1_rounds=%u mode2_rounds=%u\n",
            r, g_dev.selected, diag.attempts, diag.poll_rounds,
            diag.last_fail_stage, diag.last_maps_flags, g_c_sys_mount,
            g_c_fopen_w, g_c_sys_init_module, diag.last_init_fail_detail,
            diag.at_boot_cs, diag.init_ready_cs, diag.init_elapsed_ms,
            diag.light_checks, diag.early_get_drv_attempts,
-           diag.early_get_drv_ok, diag.early_get_drv_ok_cs);
+           diag.early_get_drv_ok, diag.early_get_drv_ok_cs,
+           diag.mount_attempted, diag.mount_before, diag.mount_rc,
+           diag.mount_letter, diag.mount_after, diag.mount_after_cs,
+           g_c_fsys_mount, diag.first_init_fail_detail,
+           diag.first_light_mode, diag.light_mode1_rounds,
+           diag.light_mode2_rounds);
 
     /* F: get_mount_drives keeps reporting no A, but the experimental direct
      * get_drv("A:\\") succeeds (fake get_drv ignores mask): the early probe
@@ -2832,6 +2896,9 @@ static void scenario_waitinit_mount(void)
            (unsigned)g_fsys_mount_flags, g_fsys_mount_bootinfo_nonnull,
            g_c_sys_init_module, g_c_fopen_w, g_c_dlopen, g_bad,
            hs_locks_held());
+    printf("RESULT mount_success_diag first_fail_detail=%u first_light_mode=%u mode1_rounds=%u mode2_rounds=%u\n",
+           diag.first_init_fail_detail, diag.first_light_mode,
+           diag.light_mode1_rounds, diag.light_mode2_rounds);
     /* marker block from the same diag (mirrors the glue copy). */
     memset(&sd, 0, sizeof(sd));
     sd.mount_attempted = diag.mount_attempted;
@@ -2869,6 +2936,9 @@ static void scenario_waitinit_mount(void)
            g_c_fsys_mount, g_fsys_mount_path, (unsigned)g_fsys_mount_flags,
            g_c_sys_init_module, g_c_fopen_w, g_c_dlopen, g_c_sys_mount,
            g_bad, hs_locks_held());
+    printf("RESULT mount_error_diag first_fail_detail=%u first_light_mode=%u mode1_rounds=%u mode2_rounds=%u\n",
+           diag.first_init_fail_detail, diag.first_light_mode,
+           diag.light_mode1_rounds, diag.light_mode2_rounds);
 
     /* (b2) mount fails (rc -5, mask stays 0) but the early get_drv fallback
      * WOULD succeed if called: it must still run after the failed mount and
@@ -2892,6 +2962,41 @@ static void scenario_waitinit_mount(void)
            diag.mount_letter, diag.mount_after, diag.mount_after_cs,
            g_c_fsys_mount, g_c_sys_init_module, g_c_fopen_w, g_c_dlopen,
            g_bad, hs_locks_held());
+    printf("RESULT mount_fallback_diag first_fail_detail=%u first_light_mode=%u mode1_rounds=%u mode2_rounds=%u\n",
+           diag.first_init_fail_detail, diag.first_light_mode,
+           diag.light_mode1_rounds, diag.light_mode2_rounds);
+
+    /* (b3, review reachability): first full init fails detail11 while A is in
+     * the mask -> helper MUST skip on its fresh-mask gate (no mount attempt,
+     * zero mount fields, one-shot NOT consumed).  light_mode2 later gets a
+     * select_drive failure detail10 just after the mask loses A: the helper
+     * is called IMMEDIATELY at that transition (not next round), succeeds and
+     * wakes A -> next round full init succeeds.  Exactly one mount call. */
+    hs_setup();
+    hs_set_drive(0, "/dev/mmcblk0", A7R3P_CONFIRMED_FAT_FS_TYPE, 0);
+    g_mount_mask = 1u;
+    g_drive_present[0] = 0;
+    g_fsys_mount_rc = 0;
+    g_fsys_mount_effect = 1;
+    hs_fill_fake_fsys(&g_dev);
+    snprintf(g_uptime_text, sizeof(g_uptime_text), "2700.00 3700.00\n");
+    g_wait_ready_after_round = 1u;
+    g_wait_action = 5;
+    memset(&diag, 0, sizeof(diag));
+    r = a7r3p_a7r3a_wait_init(&g_dev, 0u, 8u, &diag);
+    printf("RESULT mount_mode2_detail10 rc=%d selected=%d attempts=%u rounds=%u light=%u early_attempts=%u early_ok=%u early_cs=%u detail=%u stage=%u mount_attempted=%u mount_before=%u mount_rc=%d mount_letter=%u mount_after=%u mount_after_cs=%u mount_calls=%u mount_path=%s mount_flags=%08x initmod=%u fopen_w=%u dlopen=%u sys_mount=%u bad=%d locks=%d\n",
+           r, g_dev.selected, diag.attempts, diag.poll_rounds,
+           diag.light_checks, diag.early_get_drv_attempts,
+           diag.early_get_drv_ok, diag.early_get_drv_ok_cs,
+           diag.last_init_fail_detail, diag.last_fail_stage,
+           diag.mount_attempted, diag.mount_before, diag.mount_rc,
+           diag.mount_letter, diag.mount_after, diag.mount_after_cs,
+           g_c_fsys_mount, g_fsys_mount_path, (unsigned)g_fsys_mount_flags,
+           g_c_sys_init_module, g_c_fopen_w, g_c_dlopen, g_c_sys_mount,
+           g_bad, hs_locks_held());
+    printf("RESULT mount_mode2_detail10_diag first_fail_detail=%u first_light_mode=%u mode1_rounds=%u mode2_rounds=%u\n",
+           diag.first_init_fail_detail, diag.first_light_mode,
+           diag.light_mode1_rounds, diag.light_mode2_rounds);
 
     /* (c) A bit already present: no mount call at all. */
     hs_setup();
@@ -2908,6 +3013,9 @@ static void scenario_waitinit_mount(void)
            diag.light_checks, diag.mount_attempted, diag.mount_before,
            diag.mount_rc, diag.mount_after, diag.mount_after_cs,
            g_c_fsys_mount, g_bad, hs_locks_held());
+    printf("RESULT mount_not_needed_diag first_fail_detail=%u first_light_mode=%u mode1_rounds=%u mode2_rounds=%u\n",
+           diag.first_init_fail_detail, diag.first_light_mode,
+           diag.light_mode1_rounds, diag.light_mode2_rounds);
 
     /* (d) rc==0 but the after mask still lacks A: no unsafe success, no
      * retry (still only one call over multiple later light rounds). */
@@ -2927,7 +3035,363 @@ static void scenario_waitinit_mount(void)
            diag.mount_rc, diag.mount_letter, diag.mount_after,
            diag.mount_after_cs, g_c_fsys_mount, g_c_sys_init_module,
            g_c_fopen_w, g_c_dlopen, g_c_sys_mount, g_bad, hs_locks_held());
+    printf("RESULT mount_no_effect_diag first_fail_detail=%u first_light_mode=%u mode1_rounds=%u mode2_rounds=%u\n",
+           diag.first_init_fail_detail, diag.first_light_mode,
+           diag.light_mode1_rounds, diag.light_mode2_rounds);
 
+    hs_print_common();
+}
+
+/* Minimal one-shot device init (a7r3p_a7r3a_try_init_once), the ARMED device
+ * path that replaced wait_init.  Real port.c + fake Fsys.
+ *   oneshot [<pack-in> <pack-out> <mode>]
+ * Without pack args only the failure cases run.  With args the success case
+ * also mirrors the glue order: try_init_once -> ensure_tmp_bt -> make_port
+ * -> a7r3p_boot(pack). */
+static void hs_print_oneshot(const char *tag, int rc,
+                             const struct a7r3p_a7r3a_init_diag *d)
+{
+    printf("RESULT %s rc=%d selected=%d attempts=%u rounds=%u light=%u flags=%u stage=%u detail=%u first_fail_detail=%u first_light_mode=%u start_cs=%u ready_cs=%u init_ms=%u early_attempts=%u early_ok=%u early_cs=%u mount_attempted=%u mount_before=%u mount_rc=%d mount_letter=%u mount_after=%u mount_after_cs=%u get_mounts=%u get_drv=%u get_mutex=%u unlock=%u set_ctx=%u fsys_mount=%u sys_mount=%u sleeps=%u fopen_r=%u fopen_w=%u initmod=%u dlopen=%u bad=%d locks=%d acq_sel_step=%u acq_fail_step=%u acq_get_drv_rc=%d acq_drv_ptr=%u acq_mutex_id=%d acq_fs_type=%u acq_pf=%u acq_name_len=%u acq_state_word=%u acq_ctx_ptr=%u acq_lock_poisoned=%u acq_letter=%u delay_ms=%u delay_rc=%d selected_letter=%u selected_pf=%u scan_bit_count=%u scan_mask=%u fsfirst=%u fsnext=%u\n",
+           tag, rc, g_dev.selected, d->attempts, d->poll_rounds,
+           d->light_checks, d->last_maps_flags, d->last_fail_stage,
+           d->last_init_fail_detail, d->first_init_fail_detail,
+           d->first_light_mode, d->at_boot_cs, d->init_ready_cs,
+           d->init_elapsed_ms, d->early_get_drv_attempts,
+           d->early_get_drv_ok, d->early_get_drv_ok_cs,
+           d->mount_attempted, d->mount_before, d->mount_rc,
+           d->mount_letter, d->mount_after, d->mount_after_cs,
+           g_c_mounts, g_c_get_drv, g_c_get_mutex, g_c_unlock, g_c_set_ctx,
+           g_c_fsys_mount, g_c_sys_mount, g_c_sys_sleep, g_c_fopen_r,
+           g_c_fopen_w, g_c_sys_init_module, g_c_dlopen, g_bad,
+           hs_locks_held(), d->select_fail_step, d->acquire_fail_step,
+           d->acquire_get_drv_rc, d->acquire_drv_ptr, d->acquire_mutex_id,
+           d->acquire_fs_type, d->acquire_pf, d->acquire_name_len,
+           d->acquire_state_word, d->acquire_ctx_ptr,
+           d->acquire_lock_poisoned, d->acquire_letter,
+           d->post_exec_delay_ms, d->post_exec_delay_rc,
+           d->selected_letter, d->selected_pf, d->scan_bit_count,
+           d->scan_mask, g_c_fsfirst, g_c_fsnext);
+}
+
+static void scenario_oneshot(int argc, char **argv)
+{
+    struct a7r3p_a7r3a_init_diag diag;
+    struct a7r3p_port port;
+    static struct a7r3p_boot boot;
+    int r, en, mk, rc;
+
+    (void)argc;
+    (void)argv;
+    printf("RESULT oneshot_layout init_size=%u off_attempts=%u off_rounds=%u off_light=%u off_stage=%u off_flags=%u off_start=%u off_ready=%u off_ms=%u off_detail=%u off_first_detail=%u off_first_mode=%u off_mount=%u smoke_size=%u smoke_mount=%u off_sel_step=%u off_acq_fail=%u off_acq_get_drv_rc=%u off_acq_drv_ptr=%u off_acq_mutex_id=%u off_acq_fs_type=%u off_acq_pf=%u off_acq_name_len=%u off_acq_state_word=%u off_acq_ctx_ptr=%u off_acq_lock_poisoned=%u off_delay_ms=%u off_delay_rc=%u smoke_sel=%u smoke_acq=%u smoke_mutex=%u smoke_state=%u smoke_ctx=%u smoke_delay_ms=%u off_acq_letter=%u off_selected_letter=%u off_selected_pf=%u off_scan_bit_count=%u off_scan_mask=%u smoke_selected_letter=%u smoke_selected_pf=%u smoke_scan_bit_count=%u smoke_scan_mask=%u\n",
+           (unsigned)sizeof(struct a7r3p_a7r3a_init_diag),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, attempts),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, poll_rounds),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, light_checks),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, last_fail_stage),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, last_maps_flags),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, at_boot_cs),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, init_ready_cs),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, init_elapsed_ms),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag,
+                              last_init_fail_detail),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag,
+                              first_init_fail_detail),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, first_light_mode),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, mount_attempted),
+           (unsigned)sizeof(struct a7r3p_a7r3a_smoke_detail),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail, mount_attempted),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, select_fail_step),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, acquire_fail_step),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, acquire_get_drv_rc),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, acquire_drv_ptr),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, acquire_mutex_id),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, acquire_fs_type),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, acquire_pf),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, acquire_name_len),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, acquire_state_word),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, acquire_ctx_ptr),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag,
+                              acquire_lock_poisoned),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag,
+                              post_exec_delay_ms),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag,
+                              post_exec_delay_rc),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail,
+                              select_fail_step),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail,
+                              acquire_fail_step),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail,
+                              acquire_mutex_id),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail,
+                              acquire_state_word),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail,
+                              acquire_ctx_ptr),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail,
+                              post_exec_delay_ms),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, acquire_letter),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, selected_letter),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, selected_pf),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, scan_bit_count),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, scan_mask),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail,
+                              selected_letter),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail, selected_pf),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail,
+                              scan_bit_count),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail, scan_mask));
+
+    /* F1: mask == 0 (detail 10, no drive bits at all).  The fake early
+     * get_drv ignores the mask and the fake Fsys_Mount would succeed; legacy
+     * wait_init would retry / mount, but the one-shot must not: get_drv=0,
+     * fsys_mount=0, sleeps=0. */
+    hs_setup();
+    hs_set_drive(0, "/dev/mmcblk0", A7R3P_CONFIRMED_FAT_FS_TYPE, 0);
+    hs_set_drive(1, "/dev/nflasha10", A7R3P_CONFIRMED_FAT_FS_TYPE, 0);
+    g_mount_mask = 0u; /* no drive bits at all */
+    g_get_drv_ignore_mask = 1; /* legacy early probe would succeed if called */
+    g_fsys_mount_rc = 0;
+    g_fsys_mount_effect = 1; /* legacy Fsys_Mount would succeed if called */
+    snprintf(g_uptime_text, sizeof(g_uptime_text), "2000.00 4000.00\n");
+    memset(&diag, 0xAA, sizeof(diag));
+    r = a7r3p_a7r3a_try_init_once(&g_dev, &diag);
+    hs_print_oneshot("oneshot_fail_mask_zero", r, &diag);
+
+    /* F2: A bit present but get_drv fails (detail 11): no select_drive retry,
+     * no retry of any kind, no sleep. */
+    hs_setup();
+    hs_set_drive(0, "/dev/mmcblk0", A7R3P_CONFIRMED_FAT_FS_TYPE, 0);
+    g_mount_mask = 1u;
+    g_drive_present[0] = 0;
+    g_fsys_mount_rc = 0;
+    g_fsys_mount_effect = 1;
+    snprintf(g_uptime_text, sizeof(g_uptime_text), "2100.00 4100.00\n");
+    memset(&diag, 0xAA, sizeof(diag));
+    r = a7r3p_a7r3a_try_init_once(&g_dev, &diag);
+    hs_print_oneshot("oneshot_fail_detail11", r, &diag);
+
+    /* F3: strict validation failure (TNTFS drive): the one get_drv succeeds,
+     * the mutex is unlocked once, init fails detail 11 and still stops. */
+    hs_setup();
+    hs_set_drive(0, "/dev/mmcblk0", 0x10u, 0);
+    g_mount_mask = 1u;
+    g_fsys_mount_rc = 0;
+    g_fsys_mount_effect = 1;
+    snprintf(g_uptime_text, sizeof(g_uptime_text), "2200.00 4200.00\n");
+    memset(&diag, 0xAA, sizeof(diag));
+    r = a7r3p_a7r3a_try_init_once(&g_dev, &diag);
+    hs_print_oneshot("oneshot_fail_fs_type", r, &diag);
+
+    /* F4: state word busy (state & 0x140 != 0) -> acquire step 10. */
+    hs_setup();
+    hs_set_drive(0, "/dev/mmcblk0", A7R3P_CONFIRMED_FAT_FS_TYPE, 0x140u);
+    g_mount_mask = 1u;
+    g_fsys_mount_rc = 0;
+    g_fsys_mount_effect = 1;
+    snprintf(g_uptime_text, sizeof(g_uptime_text), "2300.00 4300.00\n");
+    memset(&diag, 0xAA, sizeof(diag));
+    r = a7r3p_a7r3a_try_init_once(&g_dev, &diag);
+    hs_print_oneshot("oneshot_fail_state_busy", r, &diag);
+
+    /* F5: ctx pointer NULL -> acquire step 12. */
+    hs_setup();
+    hs_set_drive(0, "/dev/mmcblk0", A7R3P_CONFIRMED_FAT_FS_TYPE, 0);
+    hs_set_drive_ptr_field(0, 0x250u, 0u);
+    g_mount_mask = 1u;
+    g_fsys_mount_rc = 0;
+    g_fsys_mount_effect = 1;
+    snprintf(g_uptime_text, sizeof(g_uptime_text), "2400.00 4400.00\n");
+    memset(&diag, 0xAA, sizeof(diag));
+    r = a7r3p_a7r3a_try_init_once(&g_dev, &diag);
+    hs_print_oneshot("oneshot_fail_ctx_invalid", r, &diag);
+
+    /* F6: raw PF char invalid ('?') -> R3 fallback to the drive letter 'A';
+     * selection SUCCEEDS with effective PF 'A' (old E-only gate removed). */
+    hs_setup();
+    hs_set_drive(0, "/dev/mmcblk0", A7R3P_CONFIRMED_FAT_FS_TYPE, 0);
+    hs_set_drive_pf(0, '?');
+    g_mount_mask = 1u;
+    g_fsys_mount_rc = 0;
+    g_fsys_mount_effect = 1;
+    snprintf(g_uptime_text, sizeof(g_uptime_text), "2500.00 4500.00\n");
+    memset(&diag, 0xAA, sizeof(diag));
+    r = a7r3p_a7r3a_try_init_once(&g_dev, &diag);
+    hs_print_oneshot("oneshot_pf_fallback_success", r, &diag);
+
+    /* F7: get_mutex returns < 0 -> acquire step 4, lock poisoned (detail 12). */
+    hs_setup();
+    hs_set_drive(0, "/dev/mmcblk0", A7R3P_CONFIRMED_FAT_FS_TYPE, 0);
+    g_mount_mask = 1u;
+    g_get_mutex_rc[0] = -2;
+    g_fsys_mount_rc = 0;
+    g_fsys_mount_effect = 1;
+    snprintf(g_uptime_text, sizeof(g_uptime_text), "2600.00 4600.00\n");
+    memset(&diag, 0xAA, sizeof(diag));
+    r = a7r3p_a7r3a_try_init_once(&g_dev, &diag);
+    hs_print_oneshot("oneshot_fail_get_mutex", r, &diag);
+
+    if (argc < 4) {
+        hs_print_common();
+        return;
+    }
+
+    /* S: success.  One init selects A, then the glue order is mirrored:
+     * ensure_tmp_bt -> make_port -> boot with the pack.  The legacy mount
+     * fake is armed to succeed so a regression would be visible as
+     * fsys_mount != 0. */
+    hs_setup();
+    if (hs_read_pack(argv[2]) != 0) {
+        printf("RESULT pack_read_failed=1\n");
+        return;
+    }
+    hs_set_drive(0, "/dev/mmcblk0", A7R3P_CONFIRMED_FAT_FS_TYPE, 0);
+    hs_set_drive(1, "/dev/nflasha10", A7R3P_CONFIRMED_FAT_FS_TYPE, 0);
+    g_mount_mask = 3u;
+    g_fsys_mount_rc = 0;
+    g_fsys_mount_effect = 1;
+    snprintf(g_uptime_text, sizeof(g_uptime_text), "1234.56 5678.90\n");
+    memset(&diag, 0xAA, sizeof(diag));
+    r = a7r3p_a7r3a_try_init_once(&g_dev, &diag);
+    hs_print_oneshot("oneshot_success", r, &diag);
+    if (r) {
+        hs_set_mounts("/dev/root /tmp_bt tmpfs rw,relatime 0 0\n"
+                      "/dev/root / ext4 rw 0 0\n");
+        en = a7r3p_a7r3a_ensure_tmp_bt(&g_dev);
+        printf("RESULT oneshot_ensure rc=%d step=%u ensure_rc=%d\n",
+               en, g_dev.ensure_step, g_dev.ensure_rc);
+        memset(&port, 0, sizeof(port));
+        mk = a7r3p_a7r3a_make_port(&g_dev, &port);
+        printf("RESULT oneshot_make_port rc=%d\n", mk);
+        if (mk) {
+            memset(&boot, 0, sizeof(boot));
+            boot.grace_ms = 1; /* short relative wait; fake nanosleep returns */
+            g_dlopen_log_text = "SDK_A7R3A_PORT_ALIVE\nSDK_LUT_ABI=0x3\n"
+                                "SDK_INSTALL_COMPLETE\nONESHOT-LOG\n";
+            rc = a7r3p_boot(&boot, &port);
+            printf("RESULT oneshot_boot boot_rc=%d boot_name=%s\n",
+                   rc, a7r3p_result_name(rc));
+        }
+        if (argc > 3 && strcmp(argv[3], "-") != 0)
+            (void)hs_write_pack(argv[3]);
+    }
+    hs_print_common();
+}
+
+/* Drive-letter scan scenarios (2026-12-23c): after playback, A: can be
+ * /dev/nflasha23 (nflash, fs 0) while the SD /dev/mmcb is at B: with an
+ * arbitrary PF letter.  select_drive must scan set bits, reject+unlock the
+ * nflash candidate, select the validated mmc drive and boot from it only.
+ *   drive_scan [<pack-in> <pack-out> <mode>]
+ * With pack args the mixed A=nflash / B=mmc case also runs ensure_tmp_bt ->
+ * make_port -> boot end-to-end; file APIs in the fake only accept the SD
+ * drive's effective PF and drive index, so any nflash file access flags
+ * g_bad / fails boot. */
+static void scenario_drive_scan(int argc, char **argv)
+{
+    struct a7r3p_a7r3a_init_diag diag;
+    struct a7r3p_port port;
+    static struct a7r3p_boot boot;
+    int r, en = 0, mk = 0, rc = -1;
+
+    /* D1: A = /dev/nflasha23 fs 0 (must be rejected/unlocked), B = /dev/mmcb
+     * fs 3 PF 'F' (arbitrary valid PF != E) -> selected letter B / PF F. */
+    hs_setup();
+    hs_set_drive(0, "/dev/nflasha23", 0u, 0);
+    hs_set_drive(1, "/dev/mmcb", A7R3P_CONFIRMED_FAT_FS_TYPE, 0);
+    hs_set_drive_pf(1, 'F');
+    g_sd_drive_index = 1; /* in-memory SD files belong to the B: mmc object */
+    g_mount_mask = 3u;
+    g_fsys_mount_rc = 0;
+    g_fsys_mount_effect = 1;
+    snprintf(g_uptime_text, sizeof(g_uptime_text), "1000.00 2000.00\n");
+    memset(&diag, 0xAA, sizeof(diag));
+    r = a7r3p_a7r3a_try_init_once(&g_dev, &diag);
+    hs_print_oneshot("scan_success_mixed", r, &diag);
+    if (r && argc >= 4) {
+        if (hs_read_pack(argv[2]) != 0) {
+            printf("RESULT pack_read_failed=1\n");
+            return;
+        }
+        hs_set_mounts("/dev/root /tmp_bt tmpfs rw,relatime 0 0\n"
+                      "/dev/root / ext4 rw 0 0\n");
+        en = a7r3p_a7r3a_ensure_tmp_bt(&g_dev);
+        memset(&port, 0, sizeof(port));
+        mk = a7r3p_a7r3a_make_port(&g_dev, &port);
+        if (mk) {
+            memset(&boot, 0, sizeof(boot));
+            boot.grace_ms = 1;
+            g_dlopen_log_text = "SDK_A7R3A_PORT_ALIVE\nSDK_LUT_ABI=0x3\n"
+                                "SDK_INSTALL_COMPLETE\nSCAN-LOG\n";
+            rc = a7r3p_boot(&boot, &port);
+        }
+        printf("RESULT scan_boot_mixed ensure=%d make_port=%d boot_rc=%d boot_name=%s bad=%d locks=%d initmod=%u dlopen=%u fopen_r=%u fopen_w=%u fsfirst=%u fsnext=%u\n",
+               en, mk, rc, a7r3p_result_name(rc), g_bad, hs_locks_held(),
+               g_c_sys_init_module, g_c_dlopen, g_c_fopen_r, g_c_fopen_w,
+               g_c_fsfirst, g_c_fsnext);
+        if (argc > 3 && strcmp(argv[3], "-") != 0)
+            (void)hs_write_pack(argv[3]);
+    }
+
+    /* D2: nflash-only (A=/dev/nflasha23 fs 0) -> all candidates rejected;
+     * detail 11, acq step 7, unlocked, zero file I/O, nothing selected. */
+    hs_setup();
+    hs_set_drive(0, "/dev/nflasha23", 0u, 0);
+    g_mount_mask = 1u;
+    g_fsys_mount_rc = 0;
+    g_fsys_mount_effect = 1;
+    snprintf(g_uptime_text, sizeof(g_uptime_text), "1100.00 2100.00\n");
+    memset(&diag, 0xAA, sizeof(diag));
+    r = a7r3p_a7r3a_try_init_once(&g_dev, &diag);
+    hs_print_oneshot("scan_fail_nflash_only", r, &diag);
+
+    /* D3: B=/dev/mmcb fs3 with an invalid raw PF ('?') -> R3 fallback to the
+     * drive letter 'B' (66): selection succeeds with effective PF 'B'. */
+    hs_setup();
+    hs_set_drive(0, "/dev/nflasha23", 0u, 0);
+    hs_set_drive(1, "/dev/mmcb", A7R3P_CONFIRMED_FAT_FS_TYPE, 0);
+    hs_set_drive_pf(1, '?');
+    g_mount_mask = 3u;
+    g_fsys_mount_rc = 0;
+    g_fsys_mount_effect = 1;
+    snprintf(g_uptime_text, sizeof(g_uptime_text), "1200.00 2200.00\n");
+    memset(&diag, 0xAA, sizeof(diag));
+    r = a7r3p_a7r3a_try_init_once(&g_dev, &diag);
+    hs_print_oneshot("scan_pf_fallback_success", r, &diag);
+    hs_print_common();
+}
+
+/* No-Fsys post-EXEC grace delay (a7r3p_a7r3a_post_exec_delay): pure nanosleep.
+ * The ARMED glue calls it once between the EXEC hit and try_init_once. */
+static void scenario_postexecdelay(void)
+{
+    int r;
+
+    hs_setup();
+    r = a7r3p_a7r3a_post_exec_delay(1500u);
+    printf("RESULT postexec_delay rc=%d sleep_calls=%u requested_ms=%llu get_mounts=%u get_drv=%u get_mutex=%u unlock=%u set_ctx=%u fsys_mount=%u sys_mount=%u sys_open=%u fopen_w=%u initmod=%u dlopen=%u bad=%d locks=%d\n",
+           r, g_c_sys_sleep, g_sleep_requested_ms, g_c_mounts, g_c_get_drv,
+           g_c_get_mutex, g_c_unlock, g_c_set_ctx, g_c_fsys_mount,
+           g_c_sys_mount, g_c_sys_open, g_c_fopen_w, g_c_sys_init_module,
+           g_c_dlopen, g_bad, hs_locks_held());
+
+    hs_setup();
+    g_sleep_interrupts_left = 1;
+    r = a7r3p_a7r3a_post_exec_delay(1500u);
+    printf("RESULT postexec_delay_eintr rc=%d sleep_calls=%u requested_ms=%llu get_mounts=%u get_drv=%u fsys_mount=%u sys_mount=%u bad=%d locks=%d\n",
+           r, g_c_sys_sleep, g_sleep_requested_ms, g_c_mounts, g_c_get_drv,
+           g_c_fsys_mount, g_c_sys_mount, g_bad, hs_locks_held());
+
+    hs_setup();
+    g_sleep_fail_rc = -22;
+    r = a7r3p_a7r3a_post_exec_delay(1500u);
+    printf("RESULT postexec_delay_fail rc=%d sleep_calls=%u requested_ms=%llu get_mounts=%u get_drv=%u fsys_mount=%u sys_mount=%u bad=%d locks=%d\n",
+           r, g_c_sys_sleep, g_sleep_requested_ms, g_c_mounts, g_c_get_drv,
+           g_c_fsys_mount, g_c_sys_mount, g_bad, hs_locks_held());
+
+    hs_setup();
+    r = a7r3p_a7r3a_post_exec_delay(0u);
+    printf("RESULT postexec_delay_zero rc=%d sleep_calls=%u requested_ms=%llu get_mounts=%u get_drv=%u fsys_mount=%u sys_mount=%u bad=%d locks=%d\n",
+           r, g_c_sys_sleep, g_sleep_requested_ms, g_c_mounts, g_c_get_drv,
+           g_c_fsys_mount, g_c_sys_mount, g_bad, hs_locks_held());
     hs_print_common();
 }
 
@@ -2986,6 +3450,24 @@ static void scenario_exectrigger(void)
            (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, mount_letter),
            (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, mount_after),
            (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, mount_after_cs));
+    printf("RESULT first_fail_layout smoke_size=%u smoke_first_fail=%u smoke_first_mode=%u smoke_m1=%u smoke_m2=%u init_size=%u init_first_fail=%u init_first_mode=%u init_m1=%u init_m2=%u\n",
+           (unsigned)sizeof(struct a7r3p_a7r3a_smoke_detail),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail,
+                              first_init_fail_detail),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail,
+                              first_light_mode),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail,
+                              light_mode1_rounds),
+           (unsigned)offsetof(struct a7r3p_a7r3a_smoke_detail,
+                              light_mode2_rounds),
+           (unsigned)sizeof(struct a7r3p_a7r3a_init_diag),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag,
+                              first_init_fail_detail),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag, first_light_mode),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag,
+                              light_mode1_rounds),
+           (unsigned)offsetof(struct a7r3p_a7r3a_init_diag,
+                              light_mode2_rounds));
 
     /* ---- A: pure classifier, no memory touched ---------------------------- */
     c_ok = a7r3p_a7r3a_vu2_classify(b, wd, we, 1);
@@ -3376,6 +3858,12 @@ int main(int argc, char **argv)
         scenario_waitinit();
     else if (strcmp(sc, "waitinit_mount") == 0)
         scenario_waitinit_mount();
+    else if (strcmp(sc, "oneshot") == 0)
+        scenario_oneshot(argc, argv);
+    else if (strcmp(sc, "drive_scan") == 0)
+        scenario_drive_scan(argc, argv);
+    else if (strcmp(sc, "postexecdelay") == 0)
+        scenario_postexecdelay();
     else if (strcmp(sc, "exectrigger") == 0)
         scenario_exectrigger();
     else if (strcmp(sc, "adaptivegrace") == 0)

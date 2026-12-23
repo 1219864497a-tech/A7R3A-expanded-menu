@@ -13,11 +13,16 @@ Running this harness against it after pressing EXEC would perform the FULL
 STATE/FL4/dlopen path, not a no-op.  NEVER use this runner for deployment and
 NEVER run it with a valid SD.
 
-Also: this runner waits only 240 s for the marker, while the ARMED worker may
-legitimately keep running wait_init for up to ~360 s after EXEC.  A timeout
-here does NOT stop the worker: cleanup is RAM-only and there is no dlclose, so
-the DSO stays mapped and may still write STATE / init_module / dlopen later.
-Do NOT treat rc != 0 as "nothing happened".
+MINIMAL ONE-SHOT: after EXEC the ARMED worker sleeps a 1500 ms pure-nanosleep
+no-Fsys grace and then performs exactly one a7r3p_a7r3a_try_init_once()
+attempt.  It never polls/retries and has no light wait, early get_drv or
+Fsys_Mount; a failed init stops immediately (in-RAM rc 18) with the exact
+ACQ_FAIL_STEP snapshot in g_init_diag.  If it succeeds, ensure/boot then run
+the normal policy path.
+Also: this runner waits only 240 s for the marker, and a timeout here does
+NOT stop the worker: cleanup is RAM-only and there is no dlclose, so the DSO
+stays mapped - and a successful init can still write STATE / init_module /
+dlopen later.  Do NOT treat rc != 0 as "nothing happened".
 
 NOT APPROVED / NOT RUN.  Written offline; only its pin / --check-only helpers
 were tested on the host.  Do not invoke the camera path without a fresh,
@@ -41,8 +46,12 @@ What it does (only after `--confirm-a7r3a-armed-smoke`):
     poll /proc/self/maps for viewUnified2.so, verify BOTH A7R3A CertificationLogo
     slots equal their relocated stock pointers, install the in-RAM DIS/EXEC
     hooks, and wait for the EXEC hook flag.  Only after the user presses EXEC
-    (flag set) does the existing policy/port run with measured A-drive FAT=0x03
-    / PF='E'.  On an EMPTY fixture (no STATE.BIN, no SLOT manifests) that
+    (flag set) does the worker do ONE a7r3p_a7r3a_try_init_once() attempt
+    (no retry/light wait/early get_drv/Fsys_Mount) and, only if that one init
+    selected A, continue with the existing ensure/boot/policy path using
+    measured A-drive FAT=0x03 / PF='E'.  A failed one-shot init stops with
+    in-RAM rc 18 (A7R3P_RES_ONESHOT_INIT_FAIL) and no marker unless /tmp_bt
+    is already a verified tmpfs.  On an EMPTY fixture (no STATE.BIN, no SLOT manifests) that
     returns NOOP_NO_VALID_SLOT (5); after boot the glue writes
     "ARMED_RC=5\\n" plus EXEC_* diagnostics to the tmpfs marker WITHOUT writing
     SD/STATE, init_module or dlopen.  On a valid SD (SLOT_A/STATE OK - the
@@ -101,8 +110,8 @@ EMPTY_FIXTURE_SCOPE = (
     "worker would run the full STATE/FL4/dlopen path.")
 
 # Pinned artifact (ARMED smoke build; compile-only, never executed on ARM here).
-PIN_SIZE = 186912
-PIN_SHA256 = "bb02e67d6dc3f54ec0dd5794aa4cd51e66b46a90f76f963fc9c7b86140f24af7"
+PIN_SIZE = 223436
+PIN_SHA256 = "d6ed04913e9d0ef962e6e473e8a036aaa596eefb3da11aac86d3c3b1c9ff24d1"
 
 
 def _load_module(name: str, path: Path):
@@ -200,10 +209,17 @@ def load_verified_smoke_dso() -> bytes:
     for tok in (b"/tmp_bt/a7r3_persist_smoke_result.txt", b"ARMED_RC=",
                 b"NOOP_NO_VALID_SLOT", b"/tmp_bt/a7r3_persist_addon.so",
                 b"viewUnified2.so", b"EXEC_STATE=", b"EXEC_HIT_COUNT=",
-                b"/dev/mmcb", b"MOUNT_ATTEMPTED=", b"MOUNT_AFTER_CS="):
+                b"MOUNT_ATTEMPTED=", b"MOUNT_AFTER_CS=",
+                b"ACQ_FAIL_STEP=", b"SEL_FAIL_STEP=", b"POST_EXEC_DELAY_MS=",
+                b"ACQ_LETTER=", b"SELECTED_LETTER=", b"SELECTED_PF=",
+                b"SCAN_BIT_COUNT=", b"SCAN_MASK="):
         if tok not in data:
             raise RuntimeError(f"smoke DSO lacks expected marker/path {tok!r}")
-    for tok in (b"nflash", b"/dev/mem", b"/etc", b"/dev/block", b"mmcblk"):
+    # MINIMAL ONE-SHOT: the legacy wait_init / active Fsys_Mount code is
+    # host-test-only, so the ARM DSO must not carry it (no /dev/mmcb request,
+    # no wait_init symbol).  A regression fails the pin gate here.
+    for tok in (b"nflash", b"/dev/mem", b"/etc", b"/dev/block", b"mmcblk",
+                b"/dev/mmcb", b"a7r3p_a7r3a_wait_init"):
         if tok in data:
             raise RuntimeError(f"smoke DSO contains forbidden token {tok!r}")
     return data
@@ -299,9 +315,10 @@ def main(argv=None) -> int:
           "A7R3EXT\\PERSIST has NO STATE.BIN and NO SLOT manifests. The current "
           "camera SD has a valid SLOT_A/STATE OK: NEVER use this runner there - "
           "after EXEC the ARMED DSO would run the full STATE/FL4/dlopen path.")
-    print("[!] Runner waits only 240 s; the worker may continue wait_init for up "
-          "to ~360 s after EXEC. A timeout here does NOT stop it (RAM-only "
-          "cleanup, no dlclose).")
+    print("[!] Runner waits only 240 s. MINIMAL ONE-SHOT: after EXEC there is "
+          "exactly one init attempt (no retry/light wait/early get_drv/"
+          "Fsys_Mount); failure stops with in-RAM rc 18. A timeout here does "
+          "NOT stop the worker (RAM-only cleanup, no dlclose).")
     print(f"[+] A7R3A offsets: dlopen=0x{offsets['dlopen']:x} "
           f"dlerror=0x{offsets['dlerror']:x} svc=0x{offsets['svc']:x}")
 

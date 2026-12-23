@@ -550,3 +550,91 @@ Working tree is dirty from many deliberate edits; never reset unrelated changes.
   had NOT actually received EXEC on this boot; mount experiment not yet tested. Need user
   unplug USB, battery cold boot, then truly enter CertificationLogo and press center; only
   then test active mount.** Earlier claim "same boot" by PID alone wrong (PID148 reused).
+- **More active-mount iteration (Dec23 ~21:10-21:25):** after bb02 ordering fix, device EXEC boot
+  gave ARMED_RC0/FL4/addon COMPLETE/maps7; EXEC_HIT25.75s, INIT_READY107.74s (81.99s wait),
+  INIT_ATTEMPTS2, LIGHT_CHECKS298, EARLY_ATTEMPTS0, g_init_diag mount_attempted0. Pointer
+  dev->fsys.fsys_mount was present (base+17121). Time correlation showed our USB readonly at
+  ~same time as INIT_READY → not standalone proof. Root: first full init fails detail11 (mask
+  A present, get_drv fails) → light_mode2 loop; only later detail10→mode1 but mask already A so
+  mount skipped. Interim detail11 fix called Fsys_Mount when A present → independent review
+  rejected P1; NOT deployed. Final fix: one helper active_mount_once has fresh mask gate inside
+  (A bit present → return0 before attempt bookkeeping/call); called after failed init detail10/11,
+  immediately at mode2 select_drive returning detail10 transition, and mode1 fallback; one-shot
+  shared. 655 tests; reviewer approved. Final ARMED pin edf2a718…9653 (195952B md5
+  2ea72ddd…b778), backup pin-edf2a718-mode2-mount-20261223. Installed to /etc via replace
+  (OLD_MD5 now d14ba780…04abc), USB cold boot PID149 base0x40f4000: EXEC_STATE3 PATCHED
+  patch_cs510, hit0, init_diag(88B) all0, no FL4/tmpfs/marker. New symbols: exec_diag+0x41394,
+  init_diag+0x413c0, hit_count+0x41424, hit_flag+0x41428, boot+0x41418, port_dev+0x3b2d0,
+  entry+0x3b2cc, attempt_once+0x3b2c8; hooks +0x14d01/+0x14d09. New diag fields first fail
+  detail/light mode/mode rounds appended; see README §6.13. **Next: user no-USB cold boot,
+  EXEC, report; if success marker should show MOUNT_ATTEMPTED/RC/LETTER/AFTER.** Latest code
+  likely uncommitted as of this line (check git).
+- **Final mode2 build device result (Dec23 ~21:26):** user no-USB boot PID149, EXEC_HIT_CS2278
+  (22.78s), after 134s still no marker/FL4. RAM g_exec_diag state4 hit1; init_diag: first
+  fail detail11, first light mode2, mode2_rounds481 then mode1_rounds1, mount_attempted1,
+  mount_before=2, **mount_rc=0x80000021**, mount_letter=32, mount_after=2, mount_after_cs13845,
+  attempts2, last_detail11, light_checks482 at that snapshot. So active mount was finally
+  actually called once at mode2 detail10 transition, but FAILED AlreadyMounted. After our USB
+  read connection later g_init_diag still waiting (mode2_rounds1798 at uptime709, no marker).
+- RE `build/sd-mount-re/ROUND2-80000021.md`: 0x80000021 = FSYS_E_ALREADYMOUNTED high confidence
+  (libObj error table). out_letter=32 failure sentinel. Published mask (get_mount_drives) is
+  NOT the same as private drive state: g_fsys=fsys_base+0xa9998; publishedDrivePtr[26] at +0,
+  reservation bitmap at +0x7d08, driveByDeviceId[26] at+0x68; /dev/mmcb device_id20 →
+  g_fsys+0xB8. Only two explicit ALREADYMOUNTED paths: P1 *(g_fsys+0xB8)!=0; P2 resv&1.
+  Plain flags/Async cannot bypass; auto flags unsafe (could pick B). Do not Fsys_Unmount/format.
+  Runtime g_fsys read at uptime659: pA=0x04e7eab8, pB=0x04e813e8, pMmcb=0x04e7eab8==pA,
+  resv=0x03 → device slot already occupied/published (P1 had fired). So Fsys_Mount cannot help;
+  stop repeated mount. Next safe direction: trigger normal native SD access after EXEC (e.g.
+  user presses PLAYBACK to view photos / observe whether UI action makes A ready) or wait for
+  native media subsystem; no more mount API guesses. Need verify current wait_status maybe.
+- **USER REQUESTED ROLLBACK (Dec23 ~21:38): persistent preload removed & verified.**
+  `host/install_preload_a7r3a.py --rollback` refused because local rebuilt unarmed pin no
+  longer matched; directly via readonly_cmd with explicit user authorization:
+  `busybox rm -f /etc/ld.so.preload /etc/A7R3PRE.SO; sync` then readback both absent.
+  Cold reboot (uptime reset20.78 PID149) confirmed `/etc` both gone, im.elf maps no
+  A7R3PRE, no a7r3 modules, no /tmp_bt mount. Camera left in Service Mode by last check;
+  need physical power cycle for normal use. Windows driver still libusb0 on PID0D99 (restore
+  needs admin) — project win_usb_driver.py restore from elevated PS later.
+  **Current /etc no persistent loader. Stopped the auto-load experiments; user asked for
+  reliable fallback + R3 newest branches.** No active goal maybe remains; do not resume
+  risky Fsys experiments without new request. Working tree may contain uncommitted final
+  mode2 attempt (not device-successful).
+- **R3 repo updated (Dec23 ~21:40)**: fetched origin, local main still old (no checkout/merge).
+  `origin/feat/persistent-entry-flash` now **b0d9c6f** (new commits dd875b3 2MiB mmap+atomic
+  CAS; b83f89a accept libObj lazy PLT0 for TextSprite GOT cold boot; e15b47c one-click
+  installer nflasha5 64B zero + guide; dc3e164 risk warning; b0d9c6f prebuilt loader fallback).
+  New prebuilt a7r3_loader_preload.so 13776 B sha bdc0cf60…d99b4; main e378126/v3.3
+  integrated desktop persistent installer as Beta; native-tab7-a1 66eb2a2 TextSprite chaining
+  +2MiB SD cap. We inspected loader: still only get_mount_drives then acquire existing bit,
+  no Fsys_Mount / no active SD publish. So R3's success does not give a ready-made solution to
+  A7R3A A-bit-not-published-without-USB; their camera/hardware apparently mounts SD normally.
+  New R3 docs PERSISTENT_ENTRY_GUIDE.md; important claims WBI head64 must zero and
+  one-click installer. Use git -C D:\opencode\elser3a\a7r3-ram-extension-menu show <ref>:<file>.
+- **🎉 FINAL SUCCESS: true no-USB EXEC-triggered persistent load achieved Dec23 ~22:35.**
+  After rollback baseline confirmed SD playback works, incremental one-shot experiments found
+  real bug: A: letter is NOT fixed to SD. After playback get_drv("A:\\") returned
+  `/dev/nflasha23` fs_type0; SD was at another mounted letter. Final fix = R3 rule: scan all
+  set bits of get_mount_drives, call get_drv/get_mutex/name/fs_type/state/ctx per candidate,
+  reject non-/dev/mmc* or non-FAT03 with unlock (NEVER file I/O on nflash), select first valid
+  mmc; PF from drv+0x0a if A-Z else letter. Still one-shot: only vtable hook before EXEC,
+  after EXEC pure nanosleep1.5s no Fsys, one try_init_once, fail rc18 stop. Older wait_init/
+  active_mount experiments compiled host-only and are NOT in ARM. Final pin
+  **d6ed04913e9d0ef962e6e473e8a036aaa596eefb3da11aac86d3c3b1c9ff24d1** (223436B, md5
+  f496f6272c87cd4eb4499449824aab4d), backup pin-d6ed0491-drivescan-20261223. 679 tests OK,
+  independent reviewer approved dynamic drive scan as R3-equivalent safe introspective query.
+  Camera /etc has /etc/ld.so.preload=/etc/A7R3PRE.SO\n and A7R3PRE.SO final pin; host scripts
+  install_preload_a7r3a.py/replace_preload_armed_a7r3a.py updated to final pins/oldmd5.
+  **User visually confirmed extended MENU appears with no USB. Marker final successful boot:**
+  ARMED_RC0 FL4_STEP8 FL4_AUX1 TMPFS_STEP6 TMPFS_RC0; EXEC_HIT1/HIT_COUNT1/EXEC_HIT_CS1971
+  (19.71s)/PATCH_CS519; EXEC_WAIT17710 TOTAL_MS25030; POST_EXEC_DELAY_MS1500; INIT_START2122/
+  READY2130/INIT_MS80; ATTEMPTS1 ROUNDS0 LIGHT0 EARLY0 MOUNT0 ACQFAIL0 SELFAIL0;
+  SCAN_MASK3 BIT_COUNT2 SELECTED_LETTER66('B') SELECTED_PF68('D'); ACQ_GET_DRV_RC0
+  ACQ_FS_TYPE3 ACQ_PF68 ACQ_NAME_LEN9 ACQ_STATE_WORD65536 ACQ_LOCK_POISONED0;
+  SDK_INSTALL_COMPLETE, SDK_LUT_READY0x10000, maps7. Log
+  build/device_persist_drivescan_successverify.log; docs §22.13. Goal completed. Need commit
+  final working changes (AGENTS/docs/README/tests/one-shot source/host scripts). Earlier
+  lessons corrected: Fsys polling/active mount/mount failure were dead-ends caused by wrong
+  fixed A assumption, not primary issue; rollback had been required by user but final fixed
+  loader is installed successfully. Remaining: commit, update operations guide top to final
+  success; no long-term soak. Windows USB driver libusb-win32 still bound, elevated restore
+  for normal MSC recommended after use.

@@ -319,7 +319,9 @@ class GateAndNameTests(unittest.TestCase):
         self.assertIn("A7R3A A-drive read-only probe", h)
         c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
         self.assertIn("A7R3P_CONFIRMED_FAT_FS_TYPE", c)
-        self.assertIn("A7R3P_A7R3A_SD_PF_LETTER", c)
+        # The old hard A->E PF gate is gone; R3-style fallback is used.
+        self.assertNotIn("A7R3P_A7R3A_SD_PF_LETTER", c)
+        self.assertRegex(c, r"if \(pf < 'A' \|\| pf > 'Z'\)\s*\n\s*pf = letter;")
         self.assertIn("a7r3p_a7r3a_fat_confirmed", c)
         self.assertNotIn("CTX_RESTORE", c)
         self.assertNotIn("saved_ctx", c)
@@ -380,18 +382,24 @@ class SelectTests(unittest.TestCase):
         self.assertEqual(c["get_mounts"], 1)
         self.assertEqual(c["fopen_r"], 0)
 
-    def test_a_rejection_never_falls_back_to_other_mount_bits(self):
+    def test_rejected_a_continues_to_next_valid_mmc_candidate(self):
+        # 2026-12-23c drive-letter scan: A (TNTFS) is rejected after its
+        # mutex is unlocked; the scan continues to B (valid /dev/mmc* FAT)
+        # and selects it.  C (nflash) is never touched (get_drv == 2).
         out = run_scenario(True, "select_reject")
         r = result1(out, "select_ok")
         self.assertEqual((r["rc"], r["drive_is_allowed"], r["sd_available"]),
-                         ("0", "0", "0"))
+                         ("1", "1", "1"))
         u = untagged(out)
-        self.assertEqual((u["selected"], u["bad"], u["locks_held"], u["ctx_null"]),
-                         ("0", "0", "0", "1"))
+        self.assertEqual((u["selected"], u["letter"], u["index"], u["fs"],
+                          u["name"], u["bad"], u["locks_held"], u["ctx_null"]),
+                         ("1", "B", "1", str(SYNTHETIC_FAT), "/dev/mmcblk1",
+                          "0", "0", "0"))
         c = counts(out)
-        # A was tried and rejected; B (valid-looking mmc) and C (nflash) untouched.
+        # A tried+rejected; B tried+selected; C untouched.
         self.assertEqual((c["get_drv"], c["get_mutex"], c["unlock"], c["set_ctx"]),
-                         (1, 1, 1, 0))
+                         (2, 2, 2, 1))
+        self.assertEqual(c["get_mounts"], 1)
         self.assertEqual(c["sys_init_module"], 0)
         self.assertEqual(c["dlopen"], 0)
 
@@ -418,28 +426,38 @@ class SelectTests(unittest.TestCase):
         u = untagged(out)
         self.assertEqual((u["bad"], u["locks_held"]), ("0", "0"))
 
-    def test_missing_a_bit_is_not_worked_around_with_the_b_bit(self):
+    def test_only_b_bit_set_selects_the_valid_mmc_on_b(self):
+        # 2026-12-23c: no A bit at all; only B is set and B is a valid
+        # /dev/mmc* FAT drive -> selected on B (no hardcoded A).
         out = run_scenario(True, "select_no_a")
         r = result1(out, "select_ok")
-        self.assertEqual((r["rc"], r["selected"]), ("0", "0"))
+        self.assertEqual((r["rc"], r["selected"]), ("1", "1"))
+        u = untagged(out)
+        self.assertEqual((u["selected"], u["letter"], u["index"], u["fs"],
+                          u["name"], u["bad"], u["locks_held"]),
+                         ("1", "B", "1", str(SYNTHETIC_FAT), "/dev/mmcblk1",
+                          "0", "0"))
         c = counts(out)
         self.assertEqual((c["get_drv"], c["get_mutex"], c["unlock"], c["get_mounts"]),
-                         (0, 0, 0, 1))
-        self.assertEqual(untagged(out)["bad"], "0")
+                         (1, 1, 1, 1))
 
-    def test_drive_a_pf_letter_must_be_E_and_other_letters_are_rejected(self):
+    def test_pf_letter_accepts_any_A_Z_and_falls_back_to_drive_letter(self):
+        # R3 rule: pf = drv+0x0a if 'A'..'Z', else the candidate drive letter.
         out = run_scenario(True, "select_pf")
         rows = {r["pf"]: r for r in results(out, "select_pf")}
-        self.assertEqual(set(rows), {"E", "A", "B", "F"})
-        e = rows["E"]
-        self.assertEqual((e["ok"], e["selected"], e["get_drv"], e["get_mutex"],
-                          e["unlock"], e["set_ctx"], e["letter"]),
-                         ("1", "1", "1", "1", "1", "1", "A"))
-        for pf in ("A", "B", "F"):
+        self.assertEqual(set(rows), {"E", "A", "B", "F", "?", "a"})
+        for pf in ("E", "A", "B", "F"):
             x = rows[pf]
             self.assertEqual((x["ok"], x["selected"], x["get_drv"], x["get_mutex"],
-                              x["unlock"], x["set_ctx"], x["letter"]),
-                             ("0", "0", "1", "1", "1", "0", "-"), pf)
+                              x["unlock"], x["set_ctx"], x["letter"],
+                              x["pf_letter"]),
+                             ("1", "1", "1", "1", "1", "1", "A", pf), pf)
+        for pf in ("?", "a"):  # invalid raw PF -> fallback to drive letter 'A'
+            x = rows[pf]
+            self.assertEqual((x["ok"], x["selected"], x["get_drv"], x["get_mutex"],
+                              x["unlock"], x["set_ctx"], x["letter"],
+                              x["pf_letter"]),
+                             ("1", "1", "1", "1", "1", "1", "A", "A"), pf)
         self.assertEqual(untagged(out)["bad"], "0")
 
     def test_null_ctx_is_rejected_with_one_unlock(self):
@@ -752,12 +770,13 @@ class SmokeResultTests(unittest.TestCase):
         self.assertEqual((d["rc"], d["created"], d["match"]), ("0", "1", "1"))
         e = result1(out, "smokeresult_tmpfs_detail")
         self.assertEqual((e["rc"], e["created"], e["match"]), ("0", "1", "1"))
-        # Marker buffer enlarged 512 -> 1024: every field at maximum decimal
-        # width (the old 512-byte buffer would have overflowed / truncated) is
-        # written byte-exactly, including the appended EXEC + MOUNT blocks.
+        # Marker buffer enlarged 512 -> 1024 -> 2048: every field at maximum
+        # decimal width (the old 512-byte buffer would have overflowed) is
+        # written byte-exactly, including the appended EXEC + MOUNT +
+        # ACQUIRE-SNAPSHOT / POST-EXEC-DELAY blocks.
         f = result1(out, "smokeresult_maxfields")
         self.assertEqual((f["rc"], f["created"]), ("0", "1"))
-        self.assertEqual(int(f["size"]), 676)  # still fits the 1024-byte buf
+        self.assertEqual(int(f["size"]), 1241)  # fits the 2048-byte buf
         hexline = [ln for ln in out.splitlines() if ln.startswith("SMOKEHEX ")]
         self.assertEqual(len(hexline), 1)
         got = bytes.fromhex(hexline[0].split(" ", 1)[1]).decode("ascii")
@@ -779,6 +798,18 @@ class SmokeResultTests(unittest.TestCase):
             "MOUNT_ATTEMPTED=" + maxv, "MOUNT_BEFORE=" + maxv,
             "MOUNT_RC=" + minv, "MOUNT_LETTER=" + maxv,
             "MOUNT_AFTER=" + maxv, "MOUNT_AFTER_CS=" + maxv,
+            "FIRST_FAIL_DETAIL=" + maxv, "FIRST_LIGHT_MODE=" + maxv,
+            "LIGHT_MODE1_ROUNDS=" + maxv, "LIGHT_MODE2_ROUNDS=" + maxv,
+            "ACQ_FAIL_STEP=" + maxv, "SEL_FAIL_STEP=" + maxv,
+            "ACQ_GET_DRV_RC=" + minv, "ACQ_DRV_PTR=" + maxv,
+            "ACQ_MUTEX_ID=" + minv, "ACQ_FS_TYPE=" + maxv,
+            "ACQ_PF=" + maxv, "ACQ_NAME_LEN=" + maxv,
+            "ACQ_STATE_WORD=" + maxv, "ACQ_CTX_PTR=" + maxv,
+            "ACQ_LOCK_POISONED=" + maxv, "POST_EXEC_DELAY_MS=" + maxv,
+            "POST_EXEC_DELAY_RC=" + minv,
+            "ACQ_LETTER=" + maxv, "SELECTED_LETTER=" + maxv,
+            "SELECTED_PF=" + maxv, "SCAN_BIT_COUNT=" + maxv,
+            "SCAN_MASK=" + maxv,
         ))
         self.assertEqual(got, expected)
         self.assertGreater(len(got), 512)  # genuinely needs the enlarged buffer
@@ -811,19 +842,26 @@ class ExecTriggerHostTests(unittest.TestCase):
                                       "exec_hit", "exec_hit_count",
                                       "exec_wait_ms")),
             (60, 64, 68, 72, 76, 80, 84))
-        self.assertEqual(int(b["size"]), 112)
+        self.assertEqual(int(b["size"]), 200)
         c = result1(self.out, "mount_detail_layout")
         self.assertEqual(
             tuple(int(c[k]) for k in ("size", "mount_attempted", "mount_before",
                                       "mount_rc", "mount_letter", "mount_after",
                                       "mount_after_cs")),
-            (112, 88, 92, 96, 100, 104, 108))
+            (200, 88, 92, 96, 100, 104, 108))
         d = result1(self.out, "init_diag_mount_layout")
         self.assertEqual(
             tuple(int(d[k]) for k in ("size", "mount_attempted", "mount_before",
                                       "mount_rc", "mount_letter", "mount_after",
                                       "mount_after_cs")),
-            (72, 48, 52, 56, 60, 64, 68))
+            (160, 48, 52, 56, 60, 64, 68))
+        e = result1(self.out, "first_fail_layout")
+        self.assertEqual(
+            tuple(int(e[k]) for k in ("smoke_size", "smoke_first_fail",
+                                      "smoke_first_mode", "smoke_m1",
+                                      "smoke_m2", "init_size", "init_first_fail",
+                                      "init_first_mode", "init_m1", "init_m2")),
+            (200, 112, 116, 120, 124, 160, 72, 76, 80, 84))
 
     def test_pure_classifier_stock_match_wait_refuse_unwritable(self):
         r = result1(self.out, "exec_classify")
@@ -967,6 +1005,9 @@ class EnsureTmpfsTests(unittest.TestCase):
 
 
 class WaitInitTests(unittest.TestCase):
+    """LEGACY host-only readiness polling (wait_init).  Compiled only in the
+    host simulator; the ARMED device path uses OneShotInitTests instead."""
+
     def test_readiness_waits_for_libs_and_retries_init_without_side_effects(self):
         out = run_scenario(True, "waitinit")
         a = result1(out, "waitinit_recover")
@@ -1015,9 +1056,16 @@ class WaitInitTests(unittest.TestCase):
                           e["stage"], e["flags"], e["mounts"], e["fopen_w"],
                           e["initmod"], e["detail"], e["start_cs"],
                           e["ready_cs"], e["init_ms"], e["light"],
-                          e["early_attempts"], e["early_ok"], e["early_cs"]),
+                          e["early_attempts"], e["early_ok"], e["early_cs"],
+                          e["mount_attempted"], e["mount_before"],
+                          e["mount_rc"], e["mount_letter"], e["mount_after"],
+                          e["mount_after_cs"], e["mount_calls"],
+                          e["first_fail_detail"], e["first_light_mode"],
+                          e["mode1_rounds"], e["mode2_rounds"]),
                          ("1", "1", "1", "2", "0", "3", "0", "0", "0", "11",
-                          "500000", "500500", "5000", "1", "0", "0", "0"))
+                          "500000", "500500", "5000", "1", "0", "0", "0",
+                          "0", "0", "0", "0", "0", "0", "0",
+                          "11", "2", "0", "1"))
         # Experimental bypass: get_mount_drives stays 0 (no A bit), but
         # direct get_drv("A:\\") succeeds; full mmc/fs03/PF E/set_ctx checks
         # run through port_acquire and the mutex is released (locks_held=0).
@@ -1034,7 +1082,8 @@ class WaitInitTests(unittest.TestCase):
 
 
 class WaitInitMountTests(unittest.TestCase):
-    """Active one-shot Fsys_Mount experiment in the detail-10 light wait.
+    """LEGACY host-only active Fsys_Mount experiment in the detail-10 light
+    wait.  Superseded on the device path by the one-shot init (no mount).
 
     Host fake Fsys_Mount records its arguments and only makes the A bit appear
     when a scenario asks for a successful mount; the real wait_init code path
@@ -1055,7 +1104,7 @@ class WaitInitMountTests(unittest.TestCase):
                                  "mount_after", "mount_after_cs", "mount_calls",
                                  "mount_path", "mount_flags", "mount_bootinfo",
                                  "initmod", "fopen_w", "dlopen", "bad", "locks")),
-            ("1", "1", "2", "2", "1", "0", "0", "10", "0", "1", "0", "0",
+            ("1", "1", "2", "2", "0", "0", "0", "10", "0", "1", "0", "0",
              "65", "1", "200000", "1", "/dev/mmcb", "41000100", "0", "0",
              "0", "0", "0", "0"))
 
@@ -1072,6 +1121,20 @@ class WaitInitMountTests(unittest.TestCase):
             "ARMED_RC=0\n"
             "MOUNT_ATTEMPTED=1\nMOUNT_BEFORE=0\nMOUNT_RC=0\n"
             "MOUNT_LETTER=65\nMOUNT_AFTER=1\nMOUNT_AFTER_CS=200000\n")
+
+    def test_first_fail_detail_first_light_mode_and_mode_round_diagnostics(self):
+        def vals(tag):
+            d = result1(self.out, tag)
+            return (d["first_fail_detail"], d["first_light_mode"],
+                    d["mode1_rounds"], d["mode2_rounds"])
+
+        # mount succeeds at the initial detail-10 full-init failure: no light
+        # mode is ever entered (mode counters stay 0).
+        self.assertEqual(vals("mount_success_diag"), ("10", "0", "0", "0"))
+        self.assertEqual(vals("mount_error_diag"), ("10", "1", "2", "0"))
+        self.assertEqual(vals("mount_fallback_diag"), ("10", "1", "1", "0"))
+        self.assertEqual(vals("mount_not_needed_diag"), ("0", "0", "0", "0"))
+        self.assertEqual(vals("mount_no_effect_diag"), ("10", "1", "2", "0"))
 
     def test_mount_error_with_mask0_is_bounded_exactly_one_call_and_no_success(self):
         r = result1(self.out, "mount_error")
@@ -1103,6 +1166,32 @@ class WaitInitMountTests(unittest.TestCase):
             ("1", "1", "1", "2", "1", "1", "1", "240000", "10", "0",
              "1", "0", "-5", "0", "0", "240000", "1", "0", "0", "0", "0", "0"))
 
+    def test_mode2_detail10_transition_calls_mount_immediately_once(self):
+        # Review reachability: first full init fails detail11 while A is in the
+        # mask, so the helper's fresh-mask gate skips the mount and leaves the
+        # one-shot unused.  light_mode2's select_drive retry then fails
+        # detail10 right after the mask loses A; the mount must be called
+        # immediately at that transition (not left to the next round), its
+        # success wakes A, and the next round's full init succeeds.  Exactly
+        # one mount call (no double call, no detail11 mask-A mount).
+        r = result1(self.out, "mount_mode2_detail10")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "early_attempts", "early_ok",
+                                 "early_cs", "detail", "stage",
+                                 "mount_attempted", "mount_before", "mount_rc",
+                                 "mount_letter", "mount_after", "mount_after_cs",
+                                 "mount_calls", "mount_path", "mount_flags",
+                                 "initmod", "fopen_w", "dlopen", "sys_mount",
+                                 "bad", "locks")),
+            ("1", "1", "2", "3", "1", "0", "0", "0", "10", "0",
+             "1", "0", "0", "65", "1", "270000", "1", "/dev/mmcb",
+             "41000100", "0", "0", "0", "0", "0", "0"))
+        d = result1(self.out, "mount_mode2_detail10_diag")
+        self.assertEqual((d["first_fail_detail"], d["first_light_mode"],
+                          d["mode1_rounds"], d["mode2_rounds"]),
+                         ("11", "2", "0", "1"))
+
     def test_no_mount_call_when_a_bit_already_present(self):
         r = result1(self.out, "mount_not_needed")
         self.assertEqual(
@@ -1125,13 +1214,478 @@ class WaitInitMountTests(unittest.TestCase):
              "230000", "1", "0", "0", "0", "0", "0", "0"))
         c = counts(self.out)  # last hs_setup() in the scenario is this case
         self.assertEqual(c["fsys_mount"], 1)
-        self.assertEqual((c["get_drv"], c["get_mounts"]), (1, 6))
+        self.assertEqual((c["get_drv"], c["get_mounts"]), (1, 7))
         for k in ("get_mutex", "unlock", "set_ctx", "fopen_r", "fopen_w",
                   "fread", "fwrite", "pf_fsync", "pf_fclose",
                   "sys_init_module", "dlopen", "sys_write", "sys_write_stage",
                   "sys_write_abi", "sys_fsync", "sys_unlink", "fsfirst",
                   "fsnext"):
             self.assertEqual(c[k], 0, k)
+
+
+class OneShotInitTests(unittest.TestCase):
+    """Minimal ARMED device init: a7r3p_a7r3a_try_init_once().
+
+    Real port.c + fake Fsys.  Exactly ONE a7r3p_a7r3a_init attempt: no retry,
+    no light mode, no early get_drv, no Fsys_Mount and no sleep.  On failure
+    the glue stops (rc 18); on success it continues ensure/make_port/boot.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fail_out = run_scenario(True, "oneshot")
+
+    def test_diag_layout_offsets_old_fields_unchanged_new_fields_appended(self):
+        r = result1(self.fail_out, "oneshot_layout")
+        self.assertEqual(
+            tuple(r[k] for k in ("init_size", "off_attempts", "off_rounds",
+                                 "off_light", "off_stage", "off_flags",
+                                 "off_start", "off_ready", "off_ms",
+                                 "off_detail", "off_first_detail",
+                                 "off_first_mode", "off_mount",
+                                 "smoke_size", "smoke_mount")),
+            ("160", "0", "4", "32", "8", "12", "16", "20", "24", "28",
+             "72", "76", "48", "200", "88"))
+        # appended acquire-snapshot + delay fields (init_diag 88 -> 140,
+        # smoke_detail 128 -> 180; existing offsets above unchanged).
+        # 2026-12-23c appends the scan fields: init_diag 140 -> 160,
+        # smoke_detail 180 -> 200.
+        self.assertEqual(
+            tuple(r[k] for k in ("off_sel_step", "off_acq_fail",
+                                 "off_acq_get_drv_rc", "off_acq_drv_ptr",
+                                 "off_acq_mutex_id", "off_acq_fs_type",
+                                 "off_acq_pf", "off_acq_name_len",
+                                 "off_acq_state_word", "off_acq_ctx_ptr",
+                                 "off_acq_lock_poisoned", "off_delay_ms",
+                                 "off_delay_rc")),
+            ("88", "92", "96", "100", "104", "108", "112", "116", "120",
+             "124", "128", "132", "136"))
+        self.assertEqual(
+            tuple(r[k] for k in ("smoke_sel", "smoke_acq", "smoke_mutex",
+                                 "smoke_state", "smoke_ctx", "smoke_delay_ms")),
+            ("128", "132", "144", "160", "164", "172"))
+        self.assertEqual(
+            tuple(r[k] for k in ("off_acq_letter", "off_selected_letter",
+                                 "off_selected_pf", "off_scan_bit_count",
+                                 "off_scan_mask")),
+            ("140", "144", "148", "152", "156"))
+        self.assertEqual(
+            tuple(r[k] for k in ("smoke_selected_letter", "smoke_selected_pf",
+                                 "smoke_scan_bit_count", "smoke_scan_mask")),
+            ("184", "188", "192", "196"))
+
+    def test_fail_mask_zero_does_exactly_one_init_then_stops(self):
+        # F1: get_mount_drives() mask == 0.  The fake early get_drv ignores
+        # the mask and the fake Fsys_Mount would succeed, so the legacy
+        # wait_init would retry / probe / mount.  The one-shot must do none
+        # of that: exactly one a7r3p_a7r3a_init (get_mounts == 1), zero
+        # get_drv, zero fsys_mount, zero sleeps, zero SD opens/writes, zero
+        # init_module/dlopen.
+        r = result1(self.fail_out, "oneshot_fail_mask_zero")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "flags", "stage", "detail",
+                                 "first_fail_detail", "first_light_mode",
+                                 "start_cs", "ready_cs", "init_ms",
+                                 "early_attempts", "early_ok", "early_cs",
+                                 "mount_attempted", "mount_before",
+                                 "mount_rc", "mount_letter", "mount_after",
+                                 "mount_after_cs", "get_mounts", "get_drv",
+                                 "get_mutex", "unlock", "set_ctx",
+                                 "fsys_mount", "sys_mount", "sleeps",
+                                 "fopen_r", "fopen_w", "initmod", "dlopen",
+                                 "bad", "locks")),
+            ("0", "0", "1", "0", "0", "3", "4", "10", "10", "0",
+             "200000", "0", "0", "0", "0", "0",
+             "0", "0", "0", "0", "0", "0", "1", "0",
+             "0", "0", "0", "0", "0", "0", "0", "0", "0", "0",
+             "0", "0"))
+        self.assertEqual((r["rc"], r["selected"], r["attempts"]),
+                         ("0", "0", "1"))
+        # exact failure step: select_drive stopped at the mask==0 gate,
+        # acquire was never entered (snapshot reset); scan fields all zero.
+        self.assertEqual(
+            tuple(r[k] for k in ("acq_sel_step", "acq_fail_step",
+                                 "acq_get_drv_rc", "acq_drv_ptr",
+                                 "acq_mutex_id", "acq_fs_type", "acq_pf",
+                                 "acq_name_len", "acq_state_word",
+                                 "acq_ctx_ptr", "acq_lock_poisoned",
+                                 "acq_letter", "selected_letter",
+                                 "selected_pf", "scan_bit_count",
+                                 "scan_mask")),
+            ("5", "0", "0", "0", "-1", "0", "0", "0", "0", "0", "0",
+             "0", "0", "0", "0", "0"))
+
+    def test_fail_detail11_does_not_retry_select_drive_or_sleep(self):
+        # F2: A bit present but get_drv fails (detail 11).  Exactly one get_drv
+        # and one get_mount_drives from the single init; no lock taken, no
+        # select_drive retry, no light mode, no mount, no sleep.
+        r = result1(self.fail_out, "oneshot_fail_detail11")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "flags", "stage", "detail",
+                                 "first_fail_detail", "first_light_mode",
+                                 "start_cs", "ready_cs", "init_ms",
+                                 "early_attempts", "early_ok", "early_cs",
+                                 "mount_attempted", "get_mounts", "get_drv",
+                                 "get_mutex", "unlock", "set_ctx",
+                                 "fsys_mount", "sys_mount", "sleeps",
+                                 "fopen_w", "initmod", "dlopen", "bad", "locks")),
+            ("0", "0", "1", "0", "0", "3", "4", "11", "11", "0",
+             "210000", "0", "0", "0", "0", "0", "0", "1", "1", "0", "0",
+             "0", "0", "0", "0", "0", "0", "0", "0", "0"))
+        self.assertEqual((r["rc"], r["selected"], r["attempts"]),
+                         ("0", "0", "1"))
+        # exact failure step: get_drv failed (rc -1, NULL drv) -> step 1;
+        # no mutex id obtained (-1), nothing else observed, not poisoned.
+        self.assertEqual(
+            tuple(r[k] for k in ("acq_sel_step", "acq_fail_step",
+                                 "acq_get_drv_rc", "acq_drv_ptr",
+                                 "acq_mutex_id", "acq_fs_type", "acq_pf",
+                                 "acq_name_len", "acq_state_word",
+                                 "acq_ctx_ptr", "acq_lock_poisoned")),
+            ("6", "1", "-1", "0", "-1", "0", "0", "0", "0", "0", "0"))
+
+    def test_fail_strict_fs_type_check_stops_after_one_attempt(self):
+        # F3: get_drv succeeds but the TNTFS fs_type fails the strict gate: one
+        # mutex acquire + one unlock, detail 11, no set_ctx, then stop.  The
+        # armed fake Fsys_Mount is never called.
+        r = result1(self.fail_out, "oneshot_fail_fs_type")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "flags", "stage", "detail",
+                                 "start_cs", "ready_cs", "get_mounts",
+                                 "get_drv", "get_mutex", "unlock", "set_ctx",
+                                 "fsys_mount", "sys_mount", "sleeps",
+                                 "fopen_r", "fopen_w", "initmod", "dlopen",
+                                 "bad", "locks")),
+            ("0", "0", "1", "0", "0", "3", "4", "11", "220000", "0",
+             "1", "1", "1", "1", "0", "0", "0", "0",
+             "0", "0", "0", "0", "0", "0"))
+        for fld in ("rounds", "light", "early_attempts", "early_ok",
+                    "mount_attempted", "first_light_mode"):
+            self.assertEqual(r[fld], "0", fld)
+        # exact failure step: get_drv + get_mutex OK, drive_allowed rejected
+        # the TNTFS fs_type -> acquire step 7; the mutex was released once
+        # (unlock=1), set_ctx was never called, PF was not reached.
+        self.assertEqual(
+            tuple(r[k] for k in ("acq_sel_step", "acq_fail_step",
+                                 "acq_get_drv_rc", "acq_mutex_id",
+                                 "acq_fs_type", "acq_pf", "acq_name_len",
+                                 "acq_state_word", "acq_ctx_ptr",
+                                 "acq_lock_poisoned")),
+            ("6", "7", "0", "500", "16", "0", "12", "0", "0", "0"))
+        self.assertGreater(int(r["acq_drv_ptr"]), 0)
+
+    def test_fail_state_busy_reports_step10_and_raw_state_word(self):
+        r = result1(self.fail_out, "oneshot_fail_state_busy")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "detail", "acq_sel_step",
+                                 "acq_fail_step", "acq_get_drv_rc",
+                                 "acq_mutex_id", "acq_fs_type", "acq_pf",
+                                 "acq_name_len", "acq_state_word",
+                                 "acq_ctx_ptr", "acq_lock_poisoned",
+                                 "get_mounts", "get_drv", "get_mutex",
+                                 "unlock", "set_ctx", "fsys_mount",
+                                 "sys_mount", "sleeps", "initmod", "dlopen",
+                                 "bad", "locks")),
+            ("0", "0", "1", "0", "0", "11", "6", "10", "0", "500", "3",
+             "0", "12", "320", "0", "0", "1", "1", "1", "1", "0", "0",
+             "0", "0", "0", "0", "0", "0"))
+        self.assertGreater(int(r["acq_drv_ptr"]), 0)
+
+    def test_fail_ctx_invalid_reports_step12(self):
+        r = result1(self.fail_out, "oneshot_fail_ctx_invalid")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "detail", "acq_sel_step",
+                                 "acq_fail_step", "acq_get_drv_rc",
+                                 "acq_mutex_id", "acq_fs_type", "acq_pf",
+                                 "acq_name_len", "acq_state_word",
+                                 "acq_ctx_ptr", "acq_lock_poisoned",
+                                 "get_mounts", "get_drv", "get_mutex",
+                                 "unlock", "set_ctx", "fsys_mount",
+                                 "sys_mount", "sleeps", "initmod", "dlopen",
+                                 "bad", "locks")),
+            ("0", "0", "1", "0", "0", "11", "6", "12", "0", "500", "3",
+             "0", "12", "0", "0", "0", "1", "1", "1", "1", "0", "0",
+             "0", "0", "0", "0", "0", "0"))
+        self.assertGreater(int(r["acq_drv_ptr"]), 0)
+
+    def test_invalid_pf_falls_back_to_drive_letter_and_succeeds(self):
+        # F6: raw PF char '?' is not A..Z -> R3 fallback to the candidate
+        # drive letter 'A' (65).  The old E-only gate is gone: selection
+        # succeeds with effective PF 'A'; selected/acq letter+PF are recorded.
+        r = result1(self.fail_out, "oneshot_pf_fallback_success")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "detail", "acq_sel_step",
+                                 "acq_fail_step", "acq_get_drv_rc",
+                                 "acq_mutex_id", "acq_fs_type", "acq_pf",
+                                 "acq_name_len", "acq_state_word",
+                                 "acq_lock_poisoned", "acq_letter",
+                                 "selected_letter", "selected_pf",
+                                 "scan_bit_count", "scan_mask",
+                                 "get_mounts", "get_drv", "get_mutex",
+                                 "unlock", "set_ctx", "fsys_mount",
+                                 "sys_mount", "sleeps", "initmod", "dlopen",
+                                 "bad", "locks")),
+            ("1", "1", "1", "0", "0", "0", "0", "0", "0", "500", "3",
+             "65", "12", "0", "0", "65", "65", "65", "1", "1",
+             "1", "1", "1", "1", "1", "0", "0", "0", "0", "0", "0", "0"))
+        self.assertGreater(int(r["acq_drv_ptr"]), 0)
+        self.assertGreater(int(r["acq_ctx_ptr"]), 0)
+
+    def test_fail_get_mutex_reports_step4_and_lock_poisoned(self):
+        # get_mutex returns -2 -> no id to unlock: lock_poisoned=1 -> detail 12
+        # (existing semantics); snapshot records mutex_id=-2 and step 4.
+        r = result1(self.fail_out, "oneshot_fail_get_mutex")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "detail", "acq_sel_step",
+                                 "acq_fail_step", "acq_get_drv_rc",
+                                 "acq_mutex_id", "acq_fs_type", "acq_pf",
+                                 "acq_name_len", "acq_state_word",
+                                 "acq_ctx_ptr", "acq_lock_poisoned",
+                                 "get_mounts", "get_drv", "get_mutex",
+                                 "unlock", "set_ctx", "fsys_mount",
+                                 "sys_mount", "sleeps", "initmod", "dlopen",
+                                 "bad")),
+            ("0", "0", "1", "0", "0", "12", "6", "4", "0", "-2", "0",
+             "0", "12", "0", "0", "1", "1", "1", "1", "0", "0", "0",
+             "0", "0", "0", "0", "0"))
+        self.assertGreater(int(r["acq_drv_ptr"]), 0)
+
+    def test_success_then_ensure_tmpfs_make_port_and_policy_boot_ok(self):
+        # S: one init selects A (attempts == 1, detail 0, ready_cs set); then
+        # the glue order ensure_tmp_bt -> make_port -> boot runs unchanged and
+        # completes the full policy path (STATE OK, FL4 init_module, dlopen).
+        td = _new_tmp("oneshot_")
+        self.addCleanup(shutil.rmtree, str(td), True)
+        sd = td / "sd"
+        sd.mkdir()
+        layout.write_slot(sd, "A", 1, loader_tests.fake_plugin(b"plugin-a"),
+                          loader_tests.fake_fl4(b"fl4-a"))
+        pack = td / "in.pack"
+        pack.write_bytes(_pack({p.name: p.read_bytes() for p in sd.iterdir()}))
+        out_pack = td / "out.pack"
+        out = run_scenario(True, "oneshot", str(pack), str(out_pack), "ok")
+        r = result1(out, "oneshot_success")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "flags", "stage", "detail",
+                                 "first_fail_detail", "first_light_mode",
+                                 "start_cs", "ready_cs", "init_ms",
+                                 "early_attempts", "early_ok", "early_cs",
+                                 "mount_attempted", "mount_before",
+                                 "mount_rc", "mount_letter", "mount_after",
+                                 "mount_after_cs", "get_mounts", "get_drv",
+                                 "get_mutex", "unlock", "set_ctx",
+                                 "fsys_mount", "sys_mount", "sleeps",
+                                 "fopen_r", "fopen_w", "initmod", "dlopen",
+                                 "bad", "locks")),
+            ("1", "1", "1", "0", "0", "3", "0", "0", "0", "0",
+             "123456", "123456", "0", "0", "0", "0",
+             "0", "0", "0", "0", "0", "0", "1", "1",
+             "1", "1", "1", "0", "0", "0", "0", "0", "0", "0",
+             "0", "0"))
+        e = result1(out, "oneshot_ensure")
+        self.assertEqual((e["rc"], e["step"], e["ensure_rc"]), ("1", "2", "0"))
+        m = result1(out, "oneshot_make_port")
+        self.assertEqual(m["rc"], "1")
+        b = result1(out, "oneshot_boot")
+        self.assertEqual((b["boot_rc"], b["boot_name"]), ("0", "OK"))
+        files = _unpack(out_pack.read_bytes())
+        st = layout.decode_state(files["STATE.BIN"])
+        self.assertEqual((st["state"], st["slot"], st["seq"]), ("OK", "A", 1))
+        c = counts(out)
+        # the one-shot init phase (oneshot_success above) has sleeps=0 and
+        # sys_mount=0; the later boot grace may sleep, but no mount is ever
+        # called and fsys_mount stays 0 for the whole run.
+        self.assertEqual(c["fsys_mount"], 0)
+        self.assertEqual(r["sys_mount"], "0")
+        self.assertEqual(r["sleeps"], "0")
+        self.assertEqual((c["sys_init_module"], c["dlopen"], c["dlopen_null"]),
+                         (1, 1, 0))
+        self.assertEqual((c["fopen_w"], c["dlopen"]), (2, 1))
+        u = untagged(out)
+        self.assertEqual((u["bad"], u["locks_held"]), ("0", "0"))
+
+    def test_scan_fields_for_oneshot_cases(self):
+        # acq_letter, selected_letter, selected_pf, scan_bit_count, scan_mask
+        cases = {
+            "oneshot_fail_mask_zero": ("0", "0", "0", "0", "0"),
+            "oneshot_fail_detail11": ("65", "0", "0", "1", "1"),
+            "oneshot_fail_fs_type": ("65", "0", "0", "1", "1"),
+            "oneshot_fail_state_busy": ("65", "0", "0", "1", "1"),
+            "oneshot_fail_ctx_invalid": ("65", "0", "0", "1", "1"),
+            "oneshot_pf_fallback_success": ("65", "65", "65", "1", "1"),
+            "oneshot_fail_get_mutex": ("65", "0", "0", "1", "1"),
+        }
+        for tag, exp in cases.items():
+            r = result1(self.fail_out, tag)
+            self.assertEqual(
+                tuple(r[k] for k in ("acq_letter", "selected_letter",
+                                     "selected_pf", "scan_bit_count",
+                                     "scan_mask")),
+                exp, tag)
+
+
+class DriveScanTests(unittest.TestCase):
+    """2026-12-23c: scan every get_mount_drives() bit (R3-style).
+
+    Real-device diagnosis: after playback A: was /dev/nflasha23 (fs 0) while
+    the SD /dev/mmcb was at another letter.  select_drive must reject+unlock
+    nflash, continue, select the validated /dev/mmc* FAT drive (actual
+    letter/PF), and only ever do file I/O on that drive.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_scenario(True, "drive_scan")
+
+    def test_mixed_a_nflash_b_mmc_selects_b_with_pf_f(self):
+        # A = /dev/nflasha23 fs0, B = /dev/mmcb fs3 with PF 'F' (not E).
+        r = result1(self.out, "scan_success_mixed")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "flags", "stage", "detail",
+                                 "start_cs", "ready_cs", "init_ms",
+                                 "get_mounts", "get_drv", "get_mutex",
+                                 "unlock", "set_ctx", "fsys_mount", "sys_mount",
+                                 "sleeps", "fopen_r", "fopen_w", "initmod",
+                                 "dlopen", "bad", "locks", "acq_sel_step",
+                                 "acq_fail_step", "acq_get_drv_rc",
+                                 "acq_mutex_id", "acq_fs_type", "acq_pf",
+                                 "acq_name_len", "acq_state_word",
+                                 "acq_lock_poisoned", "acq_letter",
+                                 "selected_letter", "selected_pf",
+                                 "scan_bit_count", "scan_mask", "fsfirst",
+                                 "fsnext")),
+            ("1", "1", "1", "0", "0", "3", "0", "0", "100000", "100000",
+             "0", "1", "2", "2", "2", "1", "0", "0", "0", "0", "0", "0",
+             "0", "0", "0", "0", "0", "0", "501", "3", "70", "9", "0",
+             "0", "66", "66", "70", "2", "3", "0", "0"))
+        self.assertGreater(int(r["acq_drv_ptr"]), 0)
+        self.assertGreater(int(r["acq_ctx_ptr"]), 0)
+
+    def test_nflash_only_fails_safely_with_zero_file_io(self):
+        # A = /dev/nflasha23 fs0, mask=1: rejected at drive_allowed (acq step
+        # 7), mutex unlocked, no file/dir operation, no init_module/dlopen.
+        r = result1(self.out, "scan_fail_nflash_only")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "flags", "stage", "detail",
+                                 "start_cs", "ready_cs", "init_ms",
+                                 "get_mounts", "get_drv", "get_mutex",
+                                 "unlock", "set_ctx", "fsys_mount", "sys_mount",
+                                 "sleeps", "fopen_r", "fopen_w", "initmod",
+                                 "dlopen", "bad", "locks", "acq_sel_step",
+                                 "acq_fail_step", "acq_get_drv_rc",
+                                 "acq_mutex_id", "acq_fs_type", "acq_pf",
+                                 "acq_name_len", "acq_state_word",
+                                 "acq_ctx_ptr", "acq_lock_poisoned",
+                                 "acq_letter", "selected_letter",
+                                 "selected_pf", "scan_bit_count", "scan_mask",
+                                 "fsfirst", "fsnext")),
+            ("0", "0", "1", "0", "0", "3", "4", "11", "110000", "0", "0",
+             "1", "1", "1", "1", "0", "0", "0", "0", "0", "0", "0", "0",
+             "0", "0", "6", "7", "0", "500", "0", "0", "14", "0", "0",
+             "0", "65", "0", "0", "1", "1", "0", "0"))
+        self.assertGreater(int(r["acq_drv_ptr"]), 0)
+
+    def test_b_mmc_with_invalid_raw_pf_falls_back_to_letter_b(self):
+        # B = /dev/mmcb fs3, raw PF '?' -> effective PF = letter 'B' (66).
+        r = result1(self.out, "scan_pf_fallback_success")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "flags", "stage", "detail",
+                                 "start_cs", "ready_cs", "init_ms",
+                                 "get_mounts", "get_drv", "get_mutex",
+                                 "unlock", "set_ctx", "fsys_mount", "sys_mount",
+                                 "sleeps", "fopen_r", "fopen_w", "initmod",
+                                 "dlopen", "bad", "locks", "acq_sel_step",
+                                 "acq_fail_step", "acq_get_drv_rc",
+                                 "acq_mutex_id", "acq_fs_type", "acq_pf",
+                                 "acq_name_len", "acq_state_word",
+                                 "acq_lock_poisoned", "acq_letter",
+                                 "selected_letter", "selected_pf",
+                                 "scan_bit_count", "scan_mask")),
+            ("1", "1", "1", "0", "0", "3", "0", "0", "120000", "120000",
+             "0", "1", "2", "2", "2", "1", "0", "0", "0", "0", "0", "0",
+             "0", "0", "0", "0", "0", "0", "501", "3", "66", "9", "0",
+             "0", "66", "66", "66", "2", "3"))
+        self.assertGreater(int(r["acq_drv_ptr"]), 0)
+        self.assertGreater(int(r["acq_ctx_ptr"]), 0)
+
+    def test_full_boot_from_b_mmc_with_pf_f_completes_policy_path(self):
+        td = _new_tmp("scan_")
+        self.addCleanup(shutil.rmtree, str(td), True)
+        sd = td / "sd"
+        sd.mkdir()
+        layout.write_slot(sd, "A", 1, loader_tests.fake_plugin(b"plugin-a"),
+                          loader_tests.fake_fl4(b"fl4-a"))
+        pack = td / "in.pack"
+        pack.write_bytes(_pack({p.name: p.read_bytes() for p in sd.iterdir()}))
+        out_pack = td / "out.pack"
+        out = run_scenario(True, "drive_scan", str(pack), str(out_pack), "ok")
+        m = result1(out, "scan_success_mixed")
+        self.assertEqual((m["rc"], m["selected"], m["selected_letter"],
+                          m["selected_pf"], m["scan_bit_count"], m["bad"]),
+                         ("1", "1", "66", "70", "2", "0"))
+        b = result1(out, "scan_boot_mixed")
+        self.assertEqual((b["ensure"], b["make_port"], b["boot_rc"],
+                          b["boot_name"], b["bad"], b["locks"]),
+                         ("1", "1", "0", "OK", "0", "0"))
+        # File I/O happened only through the fake SD drive B with its
+        # effective PF 'F' (any other prefix would have set bad / failed boot).
+        self.assertEqual((b["initmod"], b["dlopen"]),
+                         ("1", "1"))
+        self.assertGreater(int(b["fopen_w"]), 0)
+        self.assertGreater(int(b["fopen_r"]), 0)
+        self.assertGreater(int(b["fsfirst"]), 0)
+        files = _unpack(out_pack.read_bytes())
+        st = layout.decode_state(files["STATE.BIN"])
+        self.assertEqual((st["state"], st["slot"], st["seq"]), ("OK", "A", 1))
+
+
+class PostExecDelayTests(unittest.TestCase):
+    """Post-EXEC grace delay: pure nanosleep, zero Fsys/maps calls."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_scenario(True, "postexecdelay")
+
+    def test_delay_1500ms_is_pure_nanosleep_with_zero_fsys(self):
+        r = result1(self.out, "postexec_delay")
+        self.assertEqual((r["rc"], r["sleep_calls"], r["requested_ms"]),
+                         ("0", "1", "1500"))
+        for k in ("get_mounts", "get_drv", "get_mutex", "unlock", "set_ctx",
+                  "fsys_mount", "sys_mount", "sys_open", "fopen_w", "initmod",
+                  "dlopen"):
+            self.assertEqual(r[k], "0", k)
+        self.assertEqual((r["bad"], r["locks"]), ("0", "0"))
+
+    def test_delay_eintr_uses_kernel_remainder_and_still_no_fsys(self):
+        r = result1(self.out, "postexec_delay_eintr")
+        self.assertEqual((r["rc"], r["sleep_calls"], r["requested_ms"]),
+                         ("0", "2", "2250"))  # 1500, then kernel remainder 750
+        for k in ("get_mounts", "get_drv", "fsys_mount", "sys_mount"):
+            self.assertEqual(r[k], "0", k)
+        self.assertEqual((r["bad"], r["locks"]), ("0", "0"))
+
+    def test_delay_failure_is_reported_and_zero_means_no_sleep(self):
+        f = result1(self.out, "postexec_delay_fail")
+        self.assertEqual((f["rc"], f["sleep_calls"], f["requested_ms"]),
+                         ("-1", "1", "1500"))
+        self.assertEqual((f["get_mounts"], f["get_drv"], f["fsys_mount"],
+                          f["sys_mount"], f["bad"]), ("0", "0", "0", "0", "0"))
+        z = result1(self.out, "postexec_delay_zero")
+        self.assertEqual((z["rc"], z["sleep_calls"], z["requested_ms"]),
+                         ("0", "0", "0"))
+        self.assertEqual((z["get_mounts"], z["get_drv"], z["fsys_mount"],
+                          z["sys_mount"], z["bad"]), ("0", "0", "0", "0", "0"))
 
 
 class GraceTests(unittest.TestCase):
@@ -1464,13 +2018,23 @@ class SourceAuditTests(unittest.TestCase):
     def test_preload_glue_uses_existing_worker_contract_and_default_is_armed_off(self):
         g = _code((PORT / "a7r3a_port_preload.c").read_text(encoding="utf-8"))
         self.assertIn("int a7r3p_device_attempt(void)", g)
-        self.assertIn("a7r3p_a7r3a_wait_init(&a7r3p_g_port_dev", g)
+        # MINIMAL ONE-SHOT device path: the glue calls try_init_once and has no
+        # reference whatsoever to the legacy wait_init / active-mount path.
+        self.assertIn("a7r3p_a7r3a_try_init_once(&a7r3p_g_port_dev", g)
+        for legacy in ("wait_init", "active_mount", "A7R3P_PRELOAD_INIT_",
+                       "fsys_mount", "A7R3P_FSYS_MOUNT_DEV_PATH",
+                       "a7r3p_a7r3a_early_probe_a"):
+            self.assertNotIn(legacy, g, legacy)
+        # no polling loop of any kind remains in the glue
+        self.assertEqual(g.count("for ("), 0)
+        self.assertEqual(g.count("while ("), 0)
         self.assertNotIn("a7r3p_a7r3a_init(&a7r3p_g_port_dev)", g)
         self.assertNotIn("a7r3p_g_inited", g)
         self.assertIn("a7r3p_g_init_ready", g)
         self.assertIn("a7r3p_g_init_diag", g)
         self.assertIn("a7r3p_boot(&a7r3p_g_boot, &port)", g)
-        self.assertIn("A7R3P_RES_NOOP_DRIVE_DENIED", g)
+        self.assertIn("A7R3P_RES_ONESHOT_INIT_FAIL", g)
+        self.assertNotIn("A7R3P_RES_NOOP_DRIVE_DENIED", g)
         # integrated candidate is compiled with the worker, but the top-level
         # arming gate defaults 0: no SD/Fsys/FL4/dlopen action until armed.
         self.assertRegex(g, r"#ifndef\s+A7R3P_PRELOAD_ARMED")
@@ -1478,7 +2042,7 @@ class SourceAuditTests(unittest.TestCase):
         self.assertIn("if (A7R3P_PRELOAD_ARMED != 1)", g)
         self.assertIn("return -38;", g)
         self.assertLess(g.index("if (A7R3P_PRELOAD_ARMED != 1)"),
-                        g.index("a7r3p_a7r3a_wait_init(&a7r3p_g_port_dev"))
+                        g.index("a7r3p_a7r3a_try_init_once(&a7r3p_g_port_dev"))
         # ARMED path writes the RAM marker only after boot/init has returned;
         # the unarmed early return -38 never reaches that helper.
         self.assertIn("a7r3p_armed_smoke_finish(rc)", g)
@@ -1496,21 +2060,29 @@ class SourceAuditTests(unittest.TestCase):
         self.assertIn("a7r3p_g_port_dev.fl4_aux", g)
         self.assertIn("a7r3p_g_port_dev.ensure_step", g)
         self.assertIn("a7r3p_g_port_dev.ensure_rc", g)
-        # wait_init runs before ensure; ensure runs only after init success and
-        # before boot (hence before any STATE.TRYING write / load_fl4); failure
-        # returns the unique rc there and never reaches boot.
-        i_wait = g.index("a7r3p_a7r3a_wait_init(&a7r3p_g_port_dev")
+        # EXEC wait -> ONE try_init_once -> on failure finish(18) and return
+        # (before ensure/boot); on success ensure -> make_port -> boot.  The
+        # failure return is placed BEFORE ensure so a failed init can never
+        # reach any Fsys/SD/boot action beyond that single init attempt.
+        i_try = g.index("a7r3p_a7r3a_try_init_once(&a7r3p_g_port_dev")
+        i_fail18 = g.index(
+            "return a7r3p_armed_smoke_finish(A7R3P_RES_ONESHOT_INIT_FAIL)")
         i_ens = g.index("a7r3p_a7r3a_ensure_tmp_bt(&a7r3p_g_port_dev)")
         i_ens_fail = g.index("A7R3P_RES_FAIL_ENSURE_TMPFS")
         i_boot = g.index("a7r3p_boot(&a7r3p_g_boot, &port)")
-        self.assertLess(i_wait, i_ens)
+        i_exec = g.index("a7r3p_a7r3a_wait_exec_trigger(&a7r3p_g_port_dev")
+        self.assertLess(i_exec, i_try)
+        self.assertLess(i_try, i_fail18)
+        self.assertLess(i_fail18, i_ens)
         self.assertLess(i_ens, i_ens_fail)
         self.assertLess(i_ens_fail, i_boot)
         self.assertLess(i_boot, g.index("return a7r3p_armed_smoke_finish(rc)"))
-        self.assertIn("A7R3P_PRELOAD_INIT_TIMEOUT_MS", g)
-        self.assertIn("A7R3P_PRELOAD_INIT_POLL_MS", g)
-        self.assertIn("a7r3p_a7r3a_wait_init", _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8")))
+        # exactly one try_init_once call; exactly one init failure return
+        self.assertEqual(g.count("a7r3p_a7r3a_try_init_once("), 1)
+        self.assertEqual(g.count("try_init_once"), 1)
         c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        self.assertIn("a7r3p_a7r3a_try_init_once", c)
+        self.assertIn("a7r3p_a7r3a_wait_init", c)  # legacy source kept for host tests
         self.assertIn("a7r3p_a7r3a_ensure_tmp_bt", c)
         self.assertIn("A7R3P_A7R3A_SYS_MOUNT", c)
         self.assertIn("A7R3P_A7R3A_SYS_LSTAT64", c)
@@ -1520,7 +2092,6 @@ class SourceAuditTests(unittest.TestCase):
         self.assertIn("a7r3p_a7r3a_fl4_args_empty", c)
         self.assertIn("A7R3P_GRACE_STABLE_MS", c)
         self.assertIn("A7R3P_GRACE_POLL_MS", c)
-        self.assertIn("a7r3p_a7r3a_wait_init", c)
         self.assertLess(g.index("if (A7R3P_PRELOAD_ARMED != 1)"),
                         g.index("return a7r3p_armed_smoke_finish("))
         # the existing preload source is untouched by this work
@@ -1571,25 +2142,42 @@ class ExecTriggerSourceAuditTests(unittest.TestCase):
             for v in r3:
                 self.assertNotIn(v, c, "%s uses R3 constant %s" % (p.name, v))
 
-    def test_armed_gate_then_exec_trigger_then_existing_wait_init_ensure_boot_order(self):
+    def test_armed_gate_then_exec_trigger_then_oneshot_init_ensure_boot_order(self):
         g = _code((PORT / "a7r3a_port_preload.c").read_text(encoding="utf-8"))
         self.assertRegex(g, r"#ifndef\s+A7R3P_PRELOAD_ARMED\s*\n#\s*define\s+A7R3P_PRELOAD_ARMED\s+0")
         i_gate = g.index("if (A7R3P_PRELOAD_ARMED != 1)")
         i_ret = g.index("return -38;", i_gate)
         i_exec = g.index("a7r3p_a7r3a_wait_exec_trigger(&a7r3p_g_port_dev")
-        i_wait = g.index("a7r3p_a7r3a_wait_init(&a7r3p_g_port_dev")
+        i_try = g.index("a7r3p_a7r3a_try_init_once(&a7r3p_g_port_dev")
+        i_fail18 = g.index(
+            "return a7r3p_armed_smoke_finish(A7R3P_RES_ONESHOT_INIT_FAIL)")
         i_ens = g.index("a7r3p_a7r3a_ensure_tmp_bt(&a7r3p_g_port_dev)")
         i_boot = g.index("a7r3p_boot(&a7r3p_g_boot, &port)")
         self.assertLess(i_gate, i_ret)
         self.assertLess(i_ret, i_exec)
-        self.assertLess(i_exec, i_wait)
-        self.assertLess(i_wait, i_ens)
+        self.assertLess(i_exec, i_try)
+        self.assertLess(i_try, i_fail18)
+        self.assertLess(i_fail18, i_ens)
         self.assertLess(i_ens, i_boot)
         # no Fsys/SD/boot call textually precedes the EXEC-trigger wait
         pre = g[i_ret:i_exec]
-        for bad in ("a7r3p_a7r3a_wait_init(", "a7r3p_a7r3a_ensure_tmp_bt(",
-                    "a7r3p_boot(", "a7r3p_a7r3a_init(", "dlopen"):
+        for bad in ("a7r3p_a7r3a_wait_init(", "a7r3p_a7r3a_try_init_once(",
+                    "a7r3p_a7r3a_active_mount_once(",
+                    "a7r3p_a7r3a_ensure_tmp_bt(", "a7r3p_boot(",
+                    "a7r3p_a7r3a_init(", "dlopen", "fsys_mount"):
             self.assertNotIn(bad, pre, bad)
+        # the legacy polling wait / active Fsys_Mount are nowhere in the glue
+        for bad in ("a7r3p_a7r3a_wait_init", "wait_init",
+                    "a7r3p_a7r3a_active_mount_once", "active_mount",
+                    "fsys_mount", "A7R3P_FSYS_MOUNT_DEV_PATH",
+                    "A7R3P_FSYS_MOUNT_FLAGS"):
+            self.assertNotIn(bad, g, bad)
+        # the one-shot attempt is the only init-family call: exactly one call,
+        # bounded by the atomic attempt guard above it.
+        self.assertEqual(g.count("a7r3p_a7r3a_try_init_once("), 1)
+        self.assertLess(i_ret, g.index("__atomic_exchange_n(&a7r3p_g_attempt_once"))
+        self.assertLess(g.index("__atomic_exchange_n(&a7r3p_g_attempt_once"),
+                        i_exec)
         # no early return -38 may appear before the ARMED gate check
         # (first occurrence of return -38 is the gate itself)
         self.assertEqual(g.count("return -38;"), 1)
@@ -1600,9 +2188,8 @@ class ExecTriggerSourceAuditTests(unittest.TestCase):
         self.assertIn("A7R3P_EXEC_TIMEOUT_MS", g)
         self.assertIn("static struct a7r3p_a7r3a_exec_diag a7r3p_g_exec_diag", g)
         # ARMED single-shot guard after the gate: repeated calls cannot re-run
-        # wait_init/boot (the EXEC hook itself only sets a flag).
+        # the one-shot init/boot (the EXEC hook itself only sets a flag).
         self.assertIn("a7r3p_g_attempt_once", g)
-        self.assertLess(i_ret, g.index("__atomic_exchange_n(&a7r3p_g_attempt_once"))
         self.assertIn("A7R3P_RES_NOOP_ALREADY_ATTEMPTED", g)
         for fld in ("state", "rounds", "patch_cs", "hit_cs", "hit",
                     "hit_count", "wait_ms"):
@@ -1680,7 +2267,8 @@ class ExecTriggerSourceAuditTests(unittest.TestCase):
 
     def test_marker_writer_buffer_enlarged_bounded_and_exec_block_appended(self):
         c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
-        self.assertIn("char buf[1024];", c)
+        self.assertIn("char buf[2048];", c)
+        self.assertNotIn("char buf[1024];", c)
         self.assertNotIn("char buf[512];", c)
         self.assertIn("a7r3p_buf_int", c)
         # no unbounded format_int(buf + n, ...) append remains
@@ -1737,53 +2325,102 @@ class ActiveMountSourceAuditTests(unittest.TestCase):
         init_body = _c_function_body(c, "int a7r3p_a7r3a_init(")
         self.assertIn(line, init_body)
 
-    def test_mount_is_one_shot_only_in_detail10_light_wait_a_only(self):
+    def test_mount_helper_is_the_only_fsys_mount_call_site_and_is_one_shot(self):
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        helper = _c_function_body(
+            c, "static int a7r3p_a7r3a_active_mount_once(")
+        self.assertEqual(c.count("dev->fsys.fsys_mount("), 1)
+        self.assertEqual(helper.count("dev->fsys.fsys_mount("), 1)
+        wait = _c_function_body(c, "int a7r3p_a7r3a_wait_init(")
+        self.assertEqual(wait.count("dev->fsys.fsys_mount("), 0)
+        for tok in ("*mount_attempted != 0u", "dev->lock_poisoned",
+                    "dev->selected != 0", "dev->fsys.get_mount_drives",
+                    "dev->fsys.fsys_mount", "A7R3P_FSYS_MOUNT_DEV_PATH",
+                    "A7R3P_FSYS_MOUNT_FLAGS", "&out_letter", "(void *)0",
+                    "*mount_attempted = 1u", "diag->mount_before",
+                    "diag->mount_rc", "diag->mount_letter",
+                    "diag->mount_after_cs", "diag->mount_after"):
+            self.assertIn(tok, helper, tok)
+        # review gate: a FRESH mask is read; A present => return 0 before
+        # *mount_attempted/diag fields/the Fsys_Mount call are touched.
+        i_mask = helper.index("mask = dev->fsys.get_mount_drives();")
+        i_gate = helper.index("if ((mask &")
+        i_one = helper.index("*mount_attempted = 1u;")
+        self.assertLess(i_mask, i_gate)
+        self.assertLess(i_gate, i_one)
+        gate = helper[i_gate:i_one]
+        self.assertIn("A7R3P_A7R3A_SD_DRIVE_INDEX", gate)
+        self.assertIn("!= 0u", gate)
+        self.assertIn("return 0;", gate)
+
+    def test_mount_attempt_placed_at_first_full_init_failure_and_before_early_probe(self):
         c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
         wait = _c_function_body(c, "int a7r3p_a7r3a_wait_init(")
-        self.assertEqual(c.count("dev->fsys.fsys_mount("), 1)
-        self.assertEqual(wait.count("dev->fsys.fsys_mount("), 1)
         i_l1 = wait.index("if (light_mode == 1u)")
-        i_call = wait.index("dev->fsys.fsys_mount(")
         i_l2 = wait.index("} else if (light_mode == 2u)")
-        self.assertLess(i_l1, i_call)
-        self.assertLess(i_call, i_l2)
-        # ORDERING FIX: the active mount call must precede the early get_drv
-        # probe (that probe can block until USB/ready and would otherwise make
-        # the mount path unreachable in practice).
-        i_early = wait.index("a7r3p_a7r3a_early_probe_a(dev)")
-        i_guard = wait.index("if (!mount_woke &&")
-        self.assertLess(i_call, i_early)
+        i_skip = wait.index("if (!skip_full_init)")
+        light1 = wait[i_l1:i_l2]
+        light2 = wait[i_l2:i_skip]
+        self.assertEqual(wait.count("a7r3p_a7r3a_active_mount_once("), 3)
+        # (1) light_mode==1 fallback keeps the old ordering fix: helper call
+        # before the early get_drv probe, gated by !mount_woke.
+        i_call = light1.index("a7r3p_a7r3a_active_mount_once(")
+        i_guard = light1.index("if (!mount_woke &&")
+        i_early = light1.index("a7r3p_a7r3a_early_probe_a(dev)")
         self.assertLess(i_call, i_guard)
         self.assertLess(i_guard, i_early)
-        self.assertIn("mount_woke = 1;", wait)
-        # mount_woke is set only when the after-mask has the A bit
-        self.assertRegex(
-            wait[i_call:i_guard],
-            r"if \(\(mask &\s*\(1u << A7R3P_A7R3A_SD_DRIVE_INDEX\)\) != 0u\)\s*"
-            r"mount_woke = 1;")
-        seg = wait[i_l1:i_call]
-        self.assertIn("!mount_attempted", seg)
-        self.assertIn("A7R3P_A7R3A_SD_DRIVE_INDEX", seg)
-        self.assertIn("dev->fsys.fsys_mount", seg)
-        self.assertIn("A7R3P_FSYS_MOUNT_DEV_PATH", wait)
-        self.assertIn("A7R3P_FSYS_MOUNT_FLAGS", wait)
-        self.assertIn("&out_letter", wait)
-        self.assertIn("(void *)0", wait)
+        self.assertIn("mount_woke = 1;", light1)
+        self.assertIn("!mount_attempted", light1)
+        self.assertIn("A7R3P_A7R3A_SD_DRIVE_INDEX", light1)
+        self.assertIn("a7r3p_a7r3a_active_mount_once(", light1)
+        # (2) review reachability: inside the light_mode==2 select_drive-only
+        # retry, a detail10 return calls the helper IMMEDIATELY at that
+        # transition (before light_mode=1 / the next round).
+        self.assertEqual(light2.count("a7r3p_a7r3a_active_mount_once("), 1)
+        i_m2_call = light2.index("a7r3p_a7r3a_active_mount_once(")
+        m2_before = light2[max(0, i_m2_call - 500):i_m2_call]
+        self.assertIn("A7R3P_INIT_DETAIL_GET_MOUNTS_EMPTY", m2_before)
+        self.assertIn("mount_called", light2[i_m2_call:])
+        self.assertLess(i_m2_call, light2.index("light_mode = 1u;"))
+        self.assertIn("diag->mount_after", light2[i_m2_call:])
+        # (3) after a FAILED FULL a7r3p_a7r3a_init(), right in the failure
+        # handler (detail 10 OR detail 11), the helper is called BEFORE light
+        # mode selection and before entering the retry loops.
+        i_handler_call = wait.index("a7r3p_a7r3a_active_mount_once(", i_skip)
+        before = wait[max(0, i_handler_call - 1400):i_handler_call]
+        self.assertIn("A7R3P_INIT_DETAIL_GET_MOUNTS_EMPTY", before)
+        self.assertIn("detail == 11u", before)
+        self.assertIn("!dev->lock_poisoned", before)
+        self.assertIn("!mount_attempted", before)
+        self.assertIn("dev->fsys.fsys_mount", before)
+        after = wait[i_handler_call:]
+        i_next_mode = min(after.index("light_mode = 0u;"),
+                          after.index("light_mode = 1u;"),
+                          after.index("light_mode = 2u;"))
+        self.assertGreater(i_next_mode, 0)
+        self.assertIn("first_init_fail_detail = detail;", before)
+        # detail 10: mount success (after mask has A) can set light_mode=0;
+        # detail 11 keeps light_mode=2 (existing select_drive-only retries).
+        self.assertIn("diag->mount_after", after[:i_next_mode])
+        # light-mode iteration diagnostics
+        self.assertIn("diag->first_light_mode = light_mode", wait)
+        self.assertIn("diag->light_mode1_rounds++", wait)
+        self.assertIn("diag->light_mode2_rounds++", wait)
         # no other device path or drive loop is introduced anywhere
         for lit in ("/dev/sda", "/dev/mmcblk", "/dev/block", "nflash"):
             self.assertNotIn(lit, c)
-        # the mount call is not in the hooks, the EXEC wait, or init itself
+        # the mount helper/call is not in the hooks, the EXEC wait, or init
         for sig in ("A7R3P_THUMB_HOOK_ATTR int a7r3p_a7r3a_pre_dis_hook(",
                     "A7R3P_THUMB_HOOK_ATTR int a7r3p_a7r3a_pre_exec_hook(",
                     "int a7r3p_a7r3a_wait_exec_trigger(",
                     "int a7r3p_a7r3a_init("):
-            self.assertNotIn("fsys_mount(", _c_function_body(c, sig))
+            body = _c_function_body(c, sig)
+            self.assertNotIn("fsys_mount(", body)
+            self.assertNotIn("active_mount_once(", body)
         for bad in ("A7R3P_FSYS_OFF_FORMAT", "Fsys_Format", "Fsys_Remount",
                     "Fsys_Unmount", "fsys_format", "fsys_remount",
                     "fsys_unmount"):
             self.assertNotIn(bad, c)
-        # the detail-10 condition is the existing full-init failure path
-        self.assertIn("light_mode = 1u;", wait)
         self.assertIn("A7R3P_INIT_DETAIL_GET_MOUNTS_EMPTY", c)
 
     def test_mount_diag_fields_appended_and_marker_block_and_glue_copy(self):
@@ -1793,28 +2430,303 @@ class ActiveMountSourceAuditTests(unittest.TestCase):
         self.assertLess(init_diag.index("early_get_drv_ok_cs"),
                         init_diag.index("mount_attempted"))
         for f in ("mount_attempted", "mount_before", "mount_rc",
-                  "mount_letter", "mount_after", "mount_after_cs"):
+                  "mount_letter", "mount_after", "mount_after_cs",
+                  "first_init_fail_detail", "first_light_mode",
+                  "light_mode1_rounds", "light_mode2_rounds"):
             self.assertIn(f, init_diag)
         smoke = re.search(r"struct a7r3p_a7r3a_smoke_detail \{(.*?)\};",
                           h, re.S).group(1)
         self.assertLess(smoke.index("exec_wait_ms"), smoke.index("mount_attempted"))
         for f in ("mount_attempted", "mount_before", "mount_rc",
-                  "mount_letter", "mount_after", "mount_after_cs"):
+                  "mount_letter", "mount_after", "mount_after_cs",
+                  "first_init_fail_detail", "first_light_mode",
+                  "light_mode1_rounds", "light_mode2_rounds"):
             self.assertIn(f, smoke)
+        self.assertLess(smoke.index("mount_after_cs"),
+                        smoke.index("first_init_fail_detail"))
         c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
         for lit in ('"MOUNT_ATTEMPTED="', '"MOUNT_BEFORE="', '"MOUNT_RC="',
                     '"MOUNT_LETTER="', '"MOUNT_AFTER="',
-                    '"MOUNT_AFTER_CS="'):
+                    '"MOUNT_AFTER_CS="', '"FIRST_FAIL_DETAIL="',
+                    '"FIRST_LIGHT_MODE="', '"LIGHT_MODE1_ROUNDS="',
+                    '"LIGHT_MODE2_ROUNDS="'):
             self.assertIn(lit, c, lit)
         body = _c_function_body(c, "int a7r3p_a7r3a_write_smoke_result_info(")
         self.assertLess(body.index("exec_wait_ms_literal"),
                         body.index("mount_attempted_literal"))
         self.assertLess(body.index("mount_attempted_literal"),
                         body.index("mount_after_cs_literal"))
+        self.assertLess(body.index("mount_after_cs_literal"),
+                        body.index("first_fail_detail_literal"))
+        self.assertLess(body.index("first_fail_detail_literal"),
+                        body.index("light_mode2_rounds_literal"))
         g = _code((PORT / "a7r3a_port_preload.c").read_text(encoding="utf-8"))
         for f in ("mount_attempted", "mount_before", "mount_rc",
-                  "mount_letter", "mount_after", "mount_after_cs"):
+                  "mount_letter", "mount_after", "mount_after_cs",
+                  "first_init_fail_detail", "first_light_mode",
+                  "light_mode1_rounds", "light_mode2_rounds"):
             self.assertIn("d.%s = a7r3p_g_init_diag.%s;" % (f, f), g, f)
+
+
+class OneShotSourceAuditTests(unittest.TestCase):
+    """Static evidence for the minimal one-shot EXEC-triggered device path."""
+
+    def test_result_code_18_and_oneshot_declaration_present(self):
+        h = _code((PORT / "a7r3a_port.h").read_text(encoding="utf-8"))
+        self.assertRegex(h, r"#\s*define\s+A7R3P_RES_ONESHOT_INIT_FAIL\s+18\b")
+        for code in ("A7R3P_RES_FAIL_ENSURE_TMPFS 16",
+                     "A7R3P_RES_NO_EXEC_TRIGGER 17",
+                     "A7R3P_RES_ONESHOT_INIT_FAIL 18"):
+            self.assertIn(code, h)
+        self.assertIn(
+            "int a7r3p_a7r3a_try_init_once(struct a7r3p_a7r3a_dev *dev,", h)
+        self.assertIn("struct a7r3p_a7r3a_init_diag *diag);", h)
+        # the legacy wait path is explicitly documented as host-test-only
+        hraw = (PORT / "a7r3a_port.h").read_text(encoding="utf-8")
+        self.assertIn("LEGACY / OFFLINE HOST TESTS ONLY", hraw)
+
+    def test_try_init_once_body_is_one_init_call_and_no_legacy_or_mount_path(self):
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        body = _c_function_body(c, "int a7r3p_a7r3a_try_init_once(")
+        # EXACTLY one a7r3p_a7r3a_init() call, no other init-family call
+        self.assertEqual(body.count("a7r3p_a7r3a_init("), 1)
+        self.assertEqual(body.count("a7r3p_a7r3a_init(dev)"), 1)
+        self.assertRegex(body, r"if\s*\(\s*a7r3p_a7r3a_init\(dev\)\s*\)")
+        # no retry loop, no legacy polling/light/early/mount path, no I/O.
+        for bad in ("wait_init", "active_mount", "early_probe", "fsys_mount",
+                    "get_mount_drives", "fsys.get_drv", "dev->fsys",
+                    "select_drive", "map_load",
+                    "maps_load", "a7r3p_a7r3a_grace_wait", "nanosleep", "sleep",
+                    "ensure_tmp_bt", "a7r3p_boot", "init_module", "dlopen",
+                    "for (", "while (", "goto", "a7r3p_sys", "->fsys",
+                    "A7R3P_FSYS_"):
+            self.assertNotIn(bad, body, bad)
+        # only two failure returns (NULL-arg guard + the single failed init)
+        # and exactly one success return
+        self.assertEqual(body.count("return 0;"), 2)
+        self.assertEqual(body.count("return 1;"), 1)
+        # diagnostics required for the one-shot
+        for tok in ("diag->attempts = 1u",
+                    "diag->at_boot_cs = start_cs",
+                    "diag->init_ready_cs = now_cs",
+                    "diag->init_elapsed_ms = (now_cs - start_cs) * 10u",
+                    "diag->last_init_fail_detail = a7r3p_init_fail_detail",
+                    "diag->last_fail_stage = A7R3P_INIT_FAIL_INIT",
+                    "diag->last_maps_flags",
+                    "diag->poll_rounds = 0;",
+                    "diag->light_checks = 0;",
+                    "diag->early_get_drv_attempts = 0;",
+                    "diag->mount_attempted = 0;"):
+            self.assertIn(tok, body, tok)
+        # the failure path (after the single init call) records and returns;
+        # the only call it may make is the diagnostic uptime read.
+        i_fail = body.index("diag->last_init_fail_detail = a7r3p_init_fail_detail")
+        fail_part = body[body.index("return 1;", 0, i_fail):]
+        self.assertIn("a7r3p_a7r3a_uptime_cs()", fail_part)
+        for bad in ("a7r3p_a7r3a_init(", "a7r3p_a7r3a_select_drive",
+                    "a7r3p_a7r3a_grace_wait", "ensure_tmp_bt", "a7r3p_boot",
+                    "fsys_mount", "init_module", "dlopen"):
+            self.assertNotIn(bad, fail_part, bad)
+
+    def test_legacy_wait_init_and_active_mount_are_compiled_only_for_host_tests(self):
+        raw = (PORT / "a7r3a_port.c").read_text(encoding="utf-8")
+        begin = ("#ifdef A7R3P_PORT_HOST_TEST\n"
+                 "/* Active one-shot Fsys_Mount experiment helper")
+        end = ("#endif /* A7R3P_PORT_HOST_TEST: legacy wait_init/active_mount "
+               "(offline only) */")
+        self.assertIn(begin, raw)
+        self.assertIn(end, raw)
+        i_gate = raw.index(begin)
+        i_end = raw.index(end)
+        i_active = raw.index("static int a7r3p_a7r3a_active_mount_once(")
+        i_wait = raw.index("int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev")
+        i_try = raw.index("int a7r3p_a7r3a_try_init_once(struct a7r3p_a7r3a_dev *dev")
+        self.assertLess(i_gate, i_active)
+        self.assertLess(i_gate, i_wait)
+        self.assertLess(i_wait, i_end)
+        self.assertLess(i_end, i_try)
+        # the one-shot function sits after the legacy #endif, not inside it
+        self.assertNotIn("#if", raw[i_end:i_try])
+        # the legacy early get_drv probe is also host-test-only
+        self.assertRegex(raw,
+                         r"#if defined\(A7R3P_PORT_HOST_TEST\) && A7R3P_EARLY_GET_DRV_PROBE")
+        # fsys_mount is still resolved (address only) by init, but the only
+        # call site remains inside the host-test-only legacy helper.
+        self.assertEqual(raw.count("dev->fsys.fsys_mount("), 1)
+        i_call = raw.index("dev->fsys.fsys_mount(")
+        self.assertLess(i_gate, i_call)
+        self.assertLess(i_call, i_end)
+        self.assertEqual(raw[:i_gate].count("dev->fsys.fsys_mount("), 0)
+        self.assertEqual(raw[i_end:].count("dev->fsys.fsys_mount("), 0)
+
+    def test_post_exec_grace_delay_is_before_single_init_and_makes_no_fsys_calls(self):
+        g = _code((PORT / "a7r3a_port_preload.c").read_text(encoding="utf-8"))
+        self.assertRegex(
+            g,
+            r"#ifndef\s+A7R3P_PRELOAD_POST_EXEC_GRACE_MS\s*\n"
+            r"#\s*define\s+A7R3P_PRELOAD_POST_EXEC_GRACE_MS\s+1500u\s*\n#endif")
+        i_exec = g.index("a7r3p_a7r3a_wait_exec_trigger(&a7r3p_g_port_dev")
+        i_delay = g.index("a7r3p_a7r3a_post_exec_delay(")
+        i_try = g.index("a7r3p_a7r3a_try_init_once(&a7r3p_g_port_dev")
+        self.assertLess(i_exec, i_delay)
+        self.assertLess(i_delay, i_try)
+        self.assertEqual(g.count("a7r3p_a7r3a_post_exec_delay("), 1)
+        # Nothing Fsys/SD/boot-related between the EXEC wait and the one-shot
+        # init other than the pure sleep helper call.
+        seg = g[i_exec:i_try]
+        for bad in ("a7r3p_a7r3a_init(", "fsys", "get_mount_drives",
+                    "get_drv", "get_mutex", "unlock_dev", "set_ctx",
+                    "ensure_tmp_bt", "a7r3p_boot", "dlopen",
+                    "init_module", "wait_init", "active_mount"):
+            self.assertNotIn(bad, seg, bad)
+        self.assertIn("a7r3p_g_post_exec_delay_ms = A7R3P_PRELOAD_POST_EXEC_GRACE_MS",
+                      g)
+        self.assertIn("a7r3p_g_post_exec_delay_rc = (int32_t)a7r3p_a7r3a_post_exec_delay(",
+                      g)
+        # the pure delay helper itself: one a7r3p_sleep_ms_exact call only
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        body = _c_function_body(c, "int a7r3p_a7r3a_post_exec_delay(")
+        self.assertEqual(body.count("a7r3p_sleep_ms_exact(ms)"), 1)
+        for bad in ("fsys", "maps", "dev", "a7r3p_sys", "open", "read",
+                    "write", "mount", "init_module", "dlopen"):
+            self.assertNotIn(bad, body, bad)
+        # the grace info is written into init_diag after try_init_once cleared it
+        self.assertLess(i_try, g.index("a7r3p_g_init_diag.post_exec_delay_ms ="))
+        self.assertIn("a7r3p_g_init_diag.post_exec_delay_rc =", g)
+
+    def test_acquire_snapshot_reports_exact_step_and_raw_values_without_extra_calls(self):
+        h = _code((PORT / "a7r3a_port.h").read_text(encoding="utf-8"))
+        for name, val in (
+                ("A7R3P_ACQ_FAIL_NONE", "0u"),
+                ("A7R3P_ACQ_FAIL_GET_DRV", "1u"),
+                ("A7R3P_ACQ_FAIL_DRV_READABLE", "2u"),
+                ("A7R3P_ACQ_FAIL_NAME_READ", "3u"),
+                ("A7R3P_ACQ_FAIL_GET_MUTEX", "4u"),
+                ("A7R3P_ACQ_FAIL_NAMELEN", "5u"),
+                ("A7R3P_ACQ_FAIL_FS_TYPE_READ", "6u"),
+                ("A7R3P_ACQ_FAIL_DRIVE_ALLOWED", "7u"),
+                ("A7R3P_ACQ_FAIL_STATE_PTR_READ", "8u"),
+                ("A7R3P_ACQ_FAIL_STATE_PTR", "9u"),
+                ("A7R3P_ACQ_FAIL_STATE_BUSY", "10u"),
+                ("A7R3P_ACQ_FAIL_CTX_PTR_READ", "11u"),
+                ("A7R3P_ACQ_FAIL_CTX_PTR", "12u"),
+                ("A7R3P_ACQ_FAIL_PF_READ", "13u"),
+                ("A7R3P_ACQ_FAIL_PF_MISMATCH", "14u"),
+                ("A7R3P_ACQ_FAIL_RELEASE", "15u"),
+                ("A7R3P_ACQ_FAIL_PRECOND", "16u"),
+                ("A7R3P_ACQ_FAIL_MAPS", "17u"),
+                ("A7R3P_SEL_FAIL_NONE", "0u"),
+                ("A7R3P_SEL_FAIL_POISONED", "1u"),
+                ("A7R3P_SEL_FAIL_FAT", "2u"),
+                ("A7R3P_SEL_FAIL_OPS", "3u"),
+                ("A7R3P_SEL_FAIL_MAPS", "4u"),
+                ("A7R3P_SEL_FAIL_NO_A", "5u"),
+                ("A7R3P_SEL_FAIL_ACQUIRE", "6u"),
+                ("A7R3P_SEL_FAIL_RELEASE", "7u")):
+            self.assertRegex(h, r"#\s*define\s+%s\s+%s\b" % (name, val))
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        acq = _c_function_body(c, "static int a7r3p_port_acquire(")
+        sel = _c_function_body(c, "int a7r3p_a7r3a_select_drive(")
+        for name in ("GET_DRV", "DRV_READABLE", "NAME_READ", "GET_MUTEX",
+                     "NAMELEN", "FS_TYPE_READ", "DRIVE_ALLOWED",
+                     "STATE_PTR_READ", "STATE_PTR", "STATE_BUSY",
+                     "CTX_PTR_READ", "CTX_PTR", "PF_READ",
+                     "PRECOND", "MAPS"):
+            self.assertIn("dev->acquire_fail_step = A7R3P_ACQ_FAIL_" + name,
+                          acq, name)
+        # PF mismatch is no longer a failure (R3 fallback to drive letter).
+        self.assertNotIn("A7R3P_ACQ_FAIL_PF_MISMATCH", acq)
+        self.assertIn("if (pf < 'A' || pf > 'Z')", acq)
+        self.assertIn("pf = letter;", acq)
+        for name in ("POISONED", "FAT", "OPS", "MAPS", "NO_A", "ACQUIRE",
+                     "RELEASE"):
+            self.assertIn("dev->select_fail_step = A7R3P_SEL_FAIL_" + name,
+                          sel, name)
+        for fld in ("acquire_get_drv_rc", "acquire_drv_ptr",
+                    "acquire_mutex_id", "acquire_fs_type", "acquire_pf",
+                    "acquire_name_len", "acquire_state_word",
+                    "acquire_ctx_ptr", "acquire_letter"):
+            self.assertIn("dev->" + fld, acq, fld)
+        for fld in ("scan_bit_count", "scan_mask"):
+            self.assertIn("dev->" + fld, sel, fld)
+        # no extra Fsys/memory-probe call added: the exact same single calls
+        # per acquire remain (release/early probe bodies excluded).
+        self.assertEqual(acq.count("dev->fsys.get_drv("), 1)
+        self.assertEqual(acq.count("dev->fsys.get_mutex("), 1)
+        self.assertEqual(acq.count("dev->fsys.set_ctx("), 1)
+        self.assertEqual(acq.count("dev->fsys.get_mount_drives("), 0)
+        self.assertEqual(acq.count("dev->fsys.unlock_dev("), 0)
+        self.assertEqual(sel.count("dev->fsys.get_mount_drives("), 1)
+        self.assertEqual(sel.count("a7r3p_port_acquire("), 1)
+        # try_init_once copies the snapshot on both branches via the helper
+        body = _c_function_body(c, "int a7r3p_a7r3a_try_init_once(")
+        self.assertEqual(body.count("a7r3p_a7r3a_copy_acquire_diag(dev, diag)"), 2)
+        helper = _c_function_body(c, "static void a7r3p_a7r3a_copy_acquire_diag(")
+        for fld in ("select_fail_step", "acquire_fail_step",
+                    "acquire_get_drv_rc", "acquire_drv_ptr",
+                    "acquire_mutex_id", "acquire_fs_type", "acquire_pf",
+                    "acquire_name_len", "acquire_state_word",
+                    "acquire_ctx_ptr"):
+            self.assertIn("diag->" + fld + " = dev->" + fld, helper, fld)
+        self.assertIn("diag->acquire_lock_poisoned = dev->lock_poisoned ? 1u : 0u;",
+                      helper)
+        for fld in ("acquire_letter", "scan_bit_count", "scan_mask"):
+            self.assertIn("diag->%s = dev->%s;" % (fld, fld), helper, fld)
+        self.assertIn("diag->selected_letter = (uint32_t)(uint8_t)dev->drive_letter;",
+                      helper)
+        self.assertIn("diag->selected_pf = (uint32_t)(uint8_t)dev->pf_letter;",
+                      helper)
+        # the acquire snapshot is reset at the start of select_drive/acquire
+        self.assertIn("a7r3p_acquire_snapshot_reset(dev);", sel)
+        self.assertIn("a7r3p_acquire_snapshot_reset(dev);", acq)
+        # glue copies every new diag field into smoke_detail and the marker
+        g = _code((PORT / "a7r3a_port_preload.c").read_text(encoding="utf-8"))
+        for fld in ("select_fail_step", "acquire_fail_step",
+                    "acquire_get_drv_rc", "acquire_drv_ptr",
+                    "acquire_mutex_id", "acquire_fs_type", "acquire_pf",
+                    "acquire_name_len", "acquire_state_word",
+                    "acquire_ctx_ptr", "acquire_lock_poisoned",
+                    "post_exec_delay_ms", "post_exec_delay_rc",
+                    "acquire_letter", "selected_letter", "selected_pf",
+                    "scan_bit_count", "scan_mask"):
+            self.assertIn("d.%s = a7r3p_g_init_diag.%s;" % (fld, fld), g, fld)
+        for lit in ('"ACQ_FAIL_STEP="', '"SEL_FAIL_STEP="', '"ACQ_GET_DRV_RC="',
+                    '"ACQ_DRV_PTR="', '"ACQ_MUTEX_ID="', '"ACQ_FS_TYPE="',
+                    '"ACQ_PF="', '"ACQ_NAME_LEN="', '"ACQ_STATE_WORD="',
+                    '"ACQ_CTX_PTR="', '"ACQ_LOCK_POISONED="',
+                    '"POST_EXEC_DELAY_MS="', '"POST_EXEC_DELAY_RC="',
+                    '"ACQ_LETTER="', '"SELECTED_LETTER="', '"SELECTED_PF="',
+                    '"SCAN_BIT_COUNT="', '"SCAN_MASK="'):
+            self.assertIn(lit, c, lit)
+
+    def test_select_drive_scans_every_mask_bit_and_continues_past_rejects(self):
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        sel = _c_function_body(c, "int a7r3p_a7r3a_select_drive(")
+        self.assertIn("for (idx = 0u; idx <= 25u; idx++)", sel)
+        self.assertIn("if ((mask & (1u << idx)) == 0u)", sel)
+        self.assertIn("letter = (char)('A' + idx);", sel)
+        self.assertIn("dev->scan_bit_count++;", sel)
+        # failed acquire: continue scanning unless the port got poisoned
+        self.assertIn("if (dev->lock_poisoned) {", sel)
+        self.assertIn("continue;", sel)
+        # actual selected letter/PF assigned from the scan (no hardcoded A/E)
+        self.assertIn("dev->drive_index = (int)idx;", sel)
+        self.assertIn("dev->drive_letter = letter;", sel)
+        self.assertIn("dev->pf_letter = pf;", sel)
+        self.assertNotIn("A7R3P_A7R3A_SD_DRIVE_LETTER", sel)
+        self.assertNotIn("A7R3P_A7R3A_SD_DRIVE_INDEX", sel)
+        self.assertNotIn("A7R3P_A7R3A_SD_PF_LETTER", sel)
+        # select_drive does no file I/O at all (only acquire Fsys validation)
+        for bad in ("fopen(", "fread(", "fwrite(", "fsfirst(", "fsnext(",
+                    "fsync("):
+            self.assertNotIn(bad, sel, bad)
+        self.assertIn("dev->scan_mask = mask;", sel)
+        # dir_has no longer requires drive A / PF E; it validates the chosen
+        # drive via drive_is_allowed + A..Z PF range.
+        dir_body = _c_function_body(c, "static int a7r3p_dir_has(")
+        self.assertIn("a7r3p_a7r3a_drive_is_allowed(dev)", dir_body)
+        self.assertNotIn("A7R3P_A7R3A_SD_DRIVE_LETTER", dir_body)
+        self.assertNotIn("A7R3P_A7R3A_SD_PF_LETTER", dir_body)
 
 
 # --------------------------------------------------------------------------
@@ -2010,7 +2922,11 @@ class ArmArtifactTests(unittest.TestCase):
                     "Default candidate is linked with the preload worker but A7R3P_PRELOAD_ARMED=0 "
                     "(device_attempt returns -38, no I/O). Separate armed_smoke artifact is built "
                     "with A7R3P_PRELOAD_ARMED=1 for a future user-approved single RAM smoke only; "
-                    "it is NOT approved or run.",
+                    "it is NOT approved or run. THIS BUILD = MINIMAL ONE-SHOT device path: after the "
+                    "EXEC hit the glue calls a7r3p_a7r3a_try_init_once() exactly once; init failure "
+                    "stops immediately with in-RAM A7R3P_RES_ONESHOT_INIT_FAIL=18 (no retry/light "
+                    "modes/early get_drv/Fsys_Mount/ensure/boot). The legacy wait_init/active-mount "
+                    "code is host-test-only (A7R3P_PORT_HOST_TEST) and absent from the ARM DSOs.",
             "generated_by": "tests/test_persist_port.py",
             "candidate_loader": {
                 "default_armed": 0,
@@ -2024,6 +2940,86 @@ class ArmArtifactTests(unittest.TestCase):
                 "fat_fs_type": 3,
                 "sd_drive_letter": "A",
                 "sd_pf_letter": "E",
+                # MINIMAL ONE-SHOT device path (this build's device path):
+                # after EXEC the glue calls a7r3p_a7r3a_try_init_once() once;
+                # failure -> rc 18, no retry/light/early/mount/ensure/boot.
+                "oneshot": {
+                    "enabled": True,
+                    "function": "a7r3p_a7r3a_try_init_once",
+                    "init_calls_per_exec_hit": 1,
+                    "retry": False,
+                    "light_modes": False,
+                    "early_get_drv": False,
+                    "fsys_mount": False,
+                    "on_init_fail_rc": 18,
+                    "writes_marker_without_tmpfs": False,
+                    "legacy_wait_init_compiled_in_arm": False,
+                    "legacy_active_mount_compiled_in_arm": False,
+                    "post_exec_grace_ms": 1500,
+                    "post_exec_grace_no_fsys": True,
+                    "post_exec_grace_before_single_init": True,
+                    "acquire_failure_snapshot": True,
+                    "acquire_fail_step_codes": (
+                        "0 none; 1 get_drv rc/nonnull; 2 drv readable; 3 name read; "
+                        "4 get_mutex<0; 5 namelen; 6 fs_type read; 7 drive_allowed; "
+                        "8 state_ptr read; 9 state_ptr null/unreadable; 10 state busy; "
+                        "11 ctx ptr read; 12 ctx null/unreadable; 13 pf read; "
+                        "14 reserved legacy (R3 PF fallback no longer raises it); "
+                        "15 release fail; 16 preconditions; "
+                        "17 acquire maps_load fail"),
+                    "drive_letter_scan": {
+                        "enabled": True,
+                        "iterates": "all set bits of get_mount_drives() mask, ascending 0..25 (A..Z)",
+                        "candidate_validation": "a7r3p_port_acquire(letter): get_drv/get_mutex/name/fs_type/state/ctx reads only",
+                        "selected": "first candidate passing drive_allowed: /dev/mmc* + fs_type==3 (+ state/ctx/mutex checks)",
+                        "rejected_candidates": "unlocked and scan continues; a get_mutex<0/poison stops the scan (detail12)",
+                        "all_rejected": "detail11, select_fail_step=6, snapshot = last failed candidate",
+                        "pf_rule": "R3: pf=drv+0x0a if 'A'..'Z' else candidate drive letter; no fixed 'E' requirement",
+                        "no_file_io_on_candidates": True,
+                        "new_diag_fields": "acquire_letter, selected_letter, selected_pf, scan_bit_count, scan_mask",
+                    },
+                    "in_ram_fail_rc_symbol": "a7r3p_g_smoke_last_rc",
+                    "diag_symbol": "a7r3p_g_init_diag",
+                    "diag_layout": (
+                        "attempts@0 poll_rounds@4 last_fail_stage@8 "
+                        "last_maps_flags@12 at_boot_cs@16 init_ready_cs@20 "
+                        "init_elapsed_ms@24 last_init_fail_detail@28 "
+                        "light_checks@32 early_get_drv_attempts@36 "
+                        "early_get_drv_ok@40 early_get_drv_ok_cs@44 "
+                        "mount_attempted@48 mount_before@52 mount_rc@56 "
+                        "mount_letter@60 mount_after@64 mount_after_cs@68 "
+                        "first_init_fail_detail@72 first_light_mode@76 "
+                        "light_mode1_rounds@80 light_mode2_rounds@84 "
+                        "select_fail_step@88 acquire_fail_step@92 "
+                        "acquire_get_drv_rc@96 acquire_drv_ptr@100 "
+                        "acquire_mutex_id@104 acquire_fs_type@108 acquire_pf@112 "
+                        "acquire_name_len@116 acquire_state_word@120 "
+                        "acquire_ctx_ptr@124 acquire_lock_poisoned@128 "
+                        "post_exec_delay_ms@132 post_exec_delay_rc@136 "
+                        "acquire_letter@140 selected_letter@144 selected_pf@148 "
+                        "scan_bit_count@152 scan_mask@156 (size 160)"),
+                    "smoke_detail_layout": (
+                        "old fields 0..127 unchanged; select_fail_step@128 "
+                        "acquire_fail_step@132 acquire_get_drv_rc@136 "
+                        "acquire_drv_ptr@140 acquire_mutex_id@144 "
+                        "acquire_fs_type@148 acquire_pf@152 acquire_name_len@156 "
+                        "acquire_state_word@160 acquire_ctx_ptr@164 "
+                        "acquire_lock_poisoned@168 post_exec_delay_ms@172 "
+                        "post_exec_delay_rc@176 acquire_letter@180 "
+                        "selected_letter@184 selected_pf@188 "
+                        "scan_bit_count@192 scan_mask@196 (size 200)"),
+                    "marker_buffer_bytes": 2048,
+                    "marker_max_bytes": 1241,
+                },
+                # These two values are retained only for the legacy host-test
+                # wait_init (compiled only with A7R3P_PORT_HOST_TEST).  The
+                # one-shot device path uses neither: no polling, no timeout.
+                "legacy_init_poll": {
+                    "scope": "host-test-only (A7R3P_PORT_HOST_TEST); compiled out of the ARM DSO",
+                    "init_poll_ms": 200,
+                    "init_timeout_ms": 360000,
+                    "early_get_drv_probe": 1,
+                },
                 "armed_smoke": {
                     "armed": 1,
                     "expected_no_valid_rc": 5,
@@ -2066,6 +3062,7 @@ class ArmArtifactTests(unittest.TestCase):
                 # NOT device tested as of this build; a normal mount may
                 # legitimately write FAT metadata.
                 "active_mount": {
+                    "scope": "LEGACY host-test-only; compiled out of the ARM device DSO; not reachable from the one-shot device glue",
                     "device_tested": False,
                     "api": "Fsys_Mount",
                     "fsys_offset": "0x00017121",
@@ -2112,6 +3109,13 @@ class ArmArtifactTests(unittest.TestCase):
             "a7r3p_a7r3a_pre_dis_hook", "a7r3p_a7r3a_pre_exec_hook",
             "a7r3p_a7r3a_vu2_classify", "a7r3p_a7r3a_vu2_patch_words",
             "a7r3p_a7r3a_wait_exec_trigger",
+            # minimal one-shot device init (this build's device path)
+            "a7r3p_a7r3a_try_init_once", "a7r3p_a7r3a_init",
+            # drive-letter scan (2026-12-23c)
+            "a7r3p_a7r3a_select_drive", "a7r3p_port_acquire",
+            # post-EXEC no-Fsys grace delay
+            "a7r3p_a7r3a_post_exec_delay",
+            "a7r3p_g_post_exec_delay_ms", "a7r3p_g_post_exec_delay_rc",
         )
         report["armed_symbols"] = {
             n: {"value": armed_syms[n]["value"], "size": armed_syms[n]["size"],
@@ -2122,7 +3126,33 @@ class ArmArtifactTests(unittest.TestCase):
             "in-process address = load base (first mapping of the loaded "
             "object) + value. Thumb hook symbols have bit0=1. "
             "a7r3p_g_exec_diag layout: state@0 rounds@4 patch_cs@8 hit_cs@12 "
-            "hit@16 hit_count@20 wait_ms@24 last_rc@28 (size 32)."
+            "hit@16 hit_count@20 wait_ms@24 last_rc@28 (size 32). "
+            "a7r3p_g_init_diag layout: attempts@0 poll_rounds@4 "
+            "last_fail_stage@8 last_maps_flags@12 at_boot_cs@16 "
+            "init_ready_cs@20 init_elapsed_ms@24 last_init_fail_detail@28 "
+            "light_checks@32 early_get_drv_attempts@36 early_get_drv_ok@40 "
+            "early_get_drv_ok_cs@44 mount_attempted@48 mount_before@52 "
+            "mount_rc@56 mount_letter@60 mount_after@64 mount_after_cs@68 "
+            "first_init_fail_detail@72 first_light_mode@76 "
+            "light_mode1_rounds@80 light_mode2_rounds@84 "
+            "select_fail_step@88 acquire_fail_step@92 acquire_get_drv_rc@96 "
+            "acquire_drv_ptr@100 acquire_mutex_id@104 acquire_fs_type@108 "
+            "acquire_pf@112 acquire_name_len@116 acquire_state_word@120 "
+            "acquire_ctx_ptr@124 acquire_lock_poisoned@128 "
+            "post_exec_delay_ms@132 post_exec_delay_rc@136 "
+            "acquire_letter@140 selected_letter@144 selected_pf@148 "
+            "scan_bit_count@152 scan_mask@156 (size 160). "
+            "Smoke detail mirrors them at @128..@196 after the old fields "
+            "(size 200); marker buffer 2048, all-fields max 1241 bytes. "
+            "Drive-letter scan (2026-12-23c): select_drive walks every set bit "
+            "0..25 ascending and picks the first validated /dev/mmc* fs3 drive; "
+            "PF uses the R3 rule (raw drv+0x0a if A..Z else drive letter); "
+            "rejected candidates are unlocked and never get file I/O. "
+            "Post-EXEC grace: 1500 ms pure nanosleep before the single init; "
+            "acquire_fail_step is the exact failing check in acquire "
+            "(codes in candidate_loader.oneshot.acquire_fail_step_codes). "
+            "The two DSOs do NOT contain a7r3p_a7r3a_wait_init or the legacy "
+            "active-mount helper (host-test-only, compiled out)."
         )
         (BUILD / "port-artifacts.json").write_text(
             json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -2177,15 +3207,16 @@ class ArmArtifactTests(unittest.TestCase):
                     b"/tmp_bt/addon_off", b"/tmp_bt/addon_quit",
                     b"SDK_INSTALL_COMPLETE", b"SDK_LUT_ABI=0x3", b"SDK_FAULT",
                     b"A7R3EXT", b"PERSIST", b"STATE.BIN", b"a7r3_fl4",
-                    b"libInfraFsys.so", b"libdl-2.11.2.so", b"/dev/mmcb"):
+                    b"libInfraFsys.so", b"libdl-2.11.2.so"):
             self.assertIn(tok, d, tok)
         for tok in (b"nflash", b"/dev/nflash", b"/dev/mem", b"/etc",
                     b"/dev/block", b"mmcblk", b"/tmp/", b"insmod", b"rmmod",
-                    b"dlclose", b"/dev/mmcblk", b"/dev/sda"):
+                    b"dlclose", b"/dev/mmcblk", b"/dev/sda", b"/dev/mmcb"):
             self.assertNotIn(tok, d, "unexpected token in ARM DSO: %r" % tok)
-        # The only /dev/mmc* string is the explicit A-only Fsys_Mount path.
-        self.assertEqual(d.count(b"/dev/mmcb"), 1)
-        self.assertEqual(d.count(b"/dev/mmc"), d.count(b"/dev/mmcb"))
+        # MINIMAL ONE-SHOT DEVICE PATH: the legacy active Fsys_Mount helper is
+        # host-test-only and compiled out of the ARM DSOs, so not even its
+        # explicit "/dev/mmcb" string is present any more.
+        self.assertEqual(d.count(b"/dev/mmc"), 0)
         # only raw syscalls + the weak pthread_create; no libc/dlopen import etc.
         undef = loader_tests._elf_dyn_undefined(d)
         self.assertEqual(undef, ["pthread_create"])
@@ -2265,6 +3296,49 @@ class ArmArtifactTests(unittest.TestCase):
                           "MOUNT_LETTER", "MOUNT_AFTER", "MOUNT_AFTER_CS"])
         self.assertIn("detail10", am["trigger_condition"])
         self.assertIn("fail-closed", am["on_error_or_no_a_after"])
+        self.assertIn("LEGACY", am["scope"])
+        self.assertIn("compiled out", am["scope"])
+        # one-shot device path metadata
+        os_ = cand["oneshot"]
+        self.assertEqual(
+            (os_["enabled"], os_["function"], os_["init_calls_per_exec_hit"],
+             os_["retry"], os_["light_modes"], os_["early_get_drv"],
+             os_["fsys_mount"], os_["on_init_fail_rc"],
+             os_["writes_marker_without_tmpfs"],
+             os_["legacy_wait_init_compiled_in_arm"],
+             os_["legacy_active_mount_compiled_in_arm"]),
+            (True, "a7r3p_a7r3a_try_init_once", 1, False, False, False,
+             False, 18, False, False, False))
+        self.assertIn("attempts@0", os_["diag_layout"])
+        self.assertIn("size 160", os_["diag_layout"])
+        self.assertIn("select_fail_step@88", os_["diag_layout"])
+        self.assertIn("acquire_fail_step@92", os_["diag_layout"])
+        self.assertIn("acquire_state_word@120", os_["diag_layout"])
+        self.assertIn("post_exec_delay_ms@132", os_["diag_layout"])
+        self.assertIn("selected_pf@148", os_["diag_layout"])
+        self.assertIn("scan_mask@156", os_["diag_layout"])
+        self.assertIn("size 200", os_["smoke_detail_layout"])
+        self.assertIn("selected_letter@184", os_["smoke_detail_layout"])
+        self.assertEqual((os_["post_exec_grace_ms"],
+                          os_["post_exec_grace_no_fsys"],
+                          os_["post_exec_grace_before_single_init"],
+                          os_["acquire_failure_snapshot"],
+                          os_["marker_buffer_bytes"], os_["marker_max_bytes"]),
+                         (1500, True, True, True, 2048, 1241))
+        self.assertIn("state busy", os_["acquire_fail_step_codes"])
+        self.assertIn("R3 PF fallback", os_["acquire_fail_step_codes"])
+        ds = os_["drive_letter_scan"]
+        self.assertEqual((ds["enabled"], ds["no_file_io_on_candidates"]),
+                         (True, True))
+        self.assertIn("all set bits", ds["iterates"])
+        self.assertIn("R3", ds["pf_rule"])
+        self.assertIn("ascending", ds["iterates"])
+        self.assertIn("unlocked", ds["rejected_candidates"])
+        self.assertIn("acquire_letter", ds["new_diag_fields"])
+        lg = cand["legacy_init_poll"]
+        self.assertEqual((lg["init_poll_ms"], lg["init_timeout_ms"],
+                          lg["early_get_drv_probe"]), (200, 360000, 1))
+        self.assertIn("host-test-only", lg["scope"])
 
     def test_armed_dso_contains_exec_trigger_path_marker_strings(self):
         d = self.armed_data
@@ -2273,11 +3347,37 @@ class ArmArtifactTests(unittest.TestCase):
                     b"EXEC_HIT_COUNT=", b"EXEC_WAIT_MS=",
                     b"MOUNT_ATTEMPTED=", b"MOUNT_BEFORE=", b"MOUNT_RC=",
                     b"MOUNT_LETTER=", b"MOUNT_AFTER=", b"MOUNT_AFTER_CS=",
-                    b"/dev/mmcb"):
+                    b"FIRST_FAIL_DETAIL=", b"FIRST_LIGHT_MODE=",
+                    b"LIGHT_MODE1_ROUNDS=", b"LIGHT_MODE2_ROUNDS=",
+                    b"ACQ_LETTER=", b"SELECTED_LETTER=", b"SELECTED_PF=",
+                    b"SCAN_BIT_COUNT=", b"SCAN_MASK="):
             self.assertIn(tok, d, tok)
+        # the legacy active-mount request string is compiled out (host-only)
+        self.assertNotIn(b"/dev/mmcb", d)
         # the ARMED DSO still has the only allowed undefined symbol
         self.assertEqual(loader_tests._elf_dyn_undefined(d), ["pthread_create"])
         self.assertEqual(loader_tests._elf_dt_needed(d), [])
+
+    def test_armed_dsos_exclude_legacy_wait_init_and_active_mount_entirely(self):
+        # Both ARM DSOs and the port object are built WITHOUT
+        # A7R3P_PORT_HOST_TEST, so the legacy polling wait and the active
+        # Fsys_Mount helper are not compiled into them at all: no symbols, no
+        # "/dev/mmcb" string.  The one-shot function IS present.
+        for label, d in (("default", self.data), ("armed", self.armed_data)):
+            syms = _symtab_info(d)
+            self.assertIn("a7r3p_a7r3a_try_init_once", syms, label)
+            self.assertIn("a7r3p_a7r3a_init", syms, label)
+            for gone in ("a7r3p_a7r3a_wait_init",
+                         "a7r3p_a7r3a_active_mount_once",
+                         "a7r3p_a7r3a_early_probe_a"):
+                self.assertNotIn(gone, syms, label + ": " + gone)
+            self.assertNotIn(b"/dev/mmcb", d, label)
+            self.assertNotIn(b"a7r3p_a7r3a_wait_init", d, label)
+        osyms = _symtab_info(self.obj.read_bytes())
+        self.assertIn("a7r3p_a7r3a_try_init_once", osyms)
+        for gone in ("a7r3p_a7r3a_wait_init", "a7r3p_a7r3a_active_mount_once"):
+            self.assertNotIn(gone, osyms, gone)
+        self.assertNotIn(b"/dev/mmcb", self.obj.read_bytes())
 
     def test_armed_hooks_are_thumb_and_exec_diag_symbols_are_reported(self):
         syms = _symtab_info(self.armed_data)
@@ -2305,11 +3405,14 @@ class ArmArtifactTests(unittest.TestCase):
         for name in ("a7r3p_g_exec_diag", "a7r3p_g_exec_hit_flag",
                      "a7r3p_g_exec_hit_count", "a7r3p_g_init_diag",
                      "a7r3p_g_port_dev", "a7r3p_a7r3a_pre_dis_hook",
-                     "a7r3p_a7r3a_pre_exec_hook"):
+                     "a7r3p_a7r3a_pre_exec_hook",
+                     "a7r3p_a7r3a_try_init_once"):
             self.assertEqual(asy[name]["value"], syms[name]["value"], name)
             self.assertGreater(asy[name]["value"], 0)
+        self.assertNotIn("a7r3p_a7r3a_wait_init", asy)
         self.assertEqual(asy["a7r3p_g_exec_diag"]["size"], 32)
         self.assertIn("a7r3p_g_exec_diag layout", rep["armed_symbols_note"])
+        self.assertIn("a7r3p_g_init_diag layout", rep["armed_symbols_note"])
 
 
 class ArmedSmokeRunnerTests(unittest.TestCase):
@@ -2331,11 +3434,13 @@ class ArmedSmokeRunnerTests(unittest.TestCase):
         # Review follow-up: EXPECTED_RC=5 / NOOP_NO_VALID_SLOT is valid ONLY for
         # an empty fixture.  The current camera SD has SLOT_A/STATE OK: after
         # EXEC the same ARMED DSO would run the full STATE/FL4/dlopen path and
-        # the 240 s runner timeout would not stop the worker (<=360 s wait_init).
+        # the 240 s runner timeout would not stop the worker.  The device path
+        # is now the minimal one-shot init (no polling wait_init).
         text = self.RUNNER.read_text(encoding="utf-8")
         for tok in ("EMPTY-FIXTURE-ONLY", "NEVER use this runner for deployment",
                     "NEVER run it with a valid SD", "current camera SD",
-                    "240 s", "360 s"):
+                    "240 s", "MINIMAL ONE-SHOT", "exactly one",
+                    "Fsys_Mount", "in-RAM rc 18"):
             self.assertIn(tok, text, tok)
         p = self._run("--check-only")
         self.assertIn("EMPTY-FIXTURE no-STATE SD", p.stdout)

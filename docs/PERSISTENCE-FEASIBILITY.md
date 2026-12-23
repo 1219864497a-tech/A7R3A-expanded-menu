@@ -941,3 +941,35 @@ R3 `origin/feat/persistent-entry-flash`（`4e6c9ee`）的设计是“最小持�
   EXEC_HIT_CS~、MOUNT_ATTEMPTED=1、MOUNT_RC=0、MOUNT_LETTER=65、MOUNT_AFTER bit0=1，
   然后原加载流程。若rc错误/after仍0，保持开机报告，接USB只读marker的MOUNT_*与INIT_READY_CS。
   若调用挂起，worker线程可能阻塞但UI应仍可用；不要反复尝试。挂载是新实验，未设备验证成功。
+
+### 22.13 最终成功：R3式动态盘符扫描 + 最小一次性 EXEC 加载（2026-12-23 晚）
+
+- 后续按用户要求先回滚删除 `/etc/ld.so.preload` 与 `/etc/A7R3PRE.SO` 并冷启动；用户确认
+  **无 preload 时正常无 USB 回放 SD 照片**，证明相机原生挂载正常，之前“相机无USB不挂载”
+  的推断错误，实际是我们只查 A 盘/Fsys 轮询干扰。
+- 用户回放多张照片后再按 EXEC，一次性 init 仍 `detail11`。加诊断后：get_drv_rc0、
+  drv_ptr=0x04af5f50、mutex_id4、fs_type0、name_len14、PF0。直接读该对象名得到
+  **`/dev/nflasha23`**。结论：**A: 盘符不是固定 SD；播放后 A: 指向机身闪存，SD 在另一个
+  已挂载盘符**。故硬编码 `get_drv("A:\\")` 且只接受PF E是根本错误。
+- 最终采用与 R3 相同的动态盘符扫描：`get_mount_drives()` mask bits0..25 → 每个set bit
+  调 get_drv/get_mutex，只读取名称/fs_type/state/ctx；非 `/dev/mmc*`/非FAT03 的对象
+  unlock后跳过，**绝不 fopen/读取/写入 nflash**；首个通过严格校验的 mmc 盘为 selected。
+  PF按R3规则取 drv+0x0a 若A-Z否则用盘符；后续PERSIST路径用实际 selected letter/PF。
+  仍是最小 one-shot：EXEC前仅vtable挂hook；命中后 nanosleep 1.5s（不碰Fsys），再只调用
+  一次 `a7r3p_a7r3a_try_init_once`；失败rc18立即停止，无 wait_init/active_mount/early_probe。
+- 最终 ARMED pin **d6ed04913e9d0ef962e6e473e8a036aaa596eefb3da11aac86d3c3b1c9ff24d1**
+  (223,436B, md5 f496f6272c87cd4eb4499449824aab4d)；backup
+  `build/persist-loader/pin-d6ed0491-drivescan-20261223/`；679 tests OK，独立review通过。
+- **用户无USB实按最终成功，亲眼确认扩展菜单出现。** marker证据：
+  `ARMED_RC=0/FL4_STEP=8/FL4_AUX=1/TMPFS_STEP=6`；
+  `EXEC_HIT=1/EXEC_HIT_COUNT=1/EXEC_HIT_CS=1971(19.71s)/EXEC_PATCH_CS=519(5.19s)`；
+  `POST_EXEC_DELAY_MS=1500`；`INIT_START_CS=2122/INIT_READY_CS=2130/INIT_MS=80` (80ms)；
+  `ATTEMPTS=1/ROUNDS=0/LIGHT_CHECKS=0/EARLY=0/MOUNT=0/ACQ_FAIL_STEP=0/SEL_FAIL_STEP=0`；
+  `SCAN_MASK=3/SCAN_BIT_COUNT=2`，**`SELECTED_LETTER=66('B')/SELECTED_PF=68('D')`**；
+  `ACQ_GET_DRV_RC=0/ACQ_FS_TYPE=3/ACQ_STATE_WORD=65536/ACQ_NAME_LEN=9`；
+  `TOTAL_MS=25030` (约25s，含EXEC后1.5s等待)。随后 `SDK_INSTALL_COMPLETE`、
+  `SDK_LUT_READY=0x10000`、FL4 loaded、addon maps7。**因此真正“无USB、EXEC触发、
+  25秒内完成、持久加载”实机目标达成；根因是动态盘符，不是需要主动 mount。**
+- 日志：`build/device_persist_drivescan_successverify.log`；R3最新已fetch至b0d9c6f等。
+  仍需注意：本次是一回成功样本，不能承诺固定耗时/长期稳定性；nflash等非mmc候选仅查询/
+  加解锁/读设备名/fs_type后拒绝，从未文件访问。旧active_mount实验属历史，不应再用。

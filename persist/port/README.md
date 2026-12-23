@@ -95,14 +95,51 @@
     `EXEC_HIT_CS=7717`、随后 USB 连接后 `ARMED_RC=0`），但 EXEC 后 `init` 仍等到 USB
     诊断连接（197.66 s）才就绪——**EXEC 本身不会唤醒 SD**。离线 RE
     `build/sd-mount-re/FINDINGS.md` 找到正常顶层 `Fsys_Mount`（libInfraFsys.so Thumb
-    `fsys_base+0x00017121`）。现在仅在 EXEC 之后、`get_mount_drives` 缺 A 且完整 init
-    已失败 detail10 的 light wait 中，**先于 early get_drv probe** 主动做一次显式 A-only 调用
+    `fsys_base+0x00017121`）。现在在 EXEC 之后，**每次完整 init 失败 detail10 或 detail11**
+    时立即（在选择 light_mode 1/2 之前）尝试显式 A-only 调用；light_mode2 的 select_drive
+    返回 detail10 时也在该转换处立即尝试；light_mode1 的 mask-noA 兜底仍保留且**先于
+    early get_drv probe**。helper 每次自己读 fresh mask：A 已在则直接 skip（不记录/不调用/
+    不消耗 one-shot）。
     `mount("/dev/mmcb", 0x41000100u, &out_letter, NULL)`（worker 线程、无外层 Fsys 锁，
-    永不从 hook）；mount 成功/醒来后跳过 early probe，失败/仍无 A 时才继续原 early fallback。
+    永不从 hook）；mount 成功醒来后跳过 light 等待/early probe，失败/仍无 A 时才继续原
+    light/early fallback。
     不重试、不 format/unmount、不摸其它盘。**正常 Fsys_Mount 是真实
     FAT mount，可能写 FAT metadata**。诊断 marker 追加
     `MOUNT_ATTEMPTED=`/`MOUNT_BEFORE=`/`MOUNT_RC=`/`MOUNT_LETTER=`/`MOUNT_AFTER=`/
-    `MOUNT_AFTER_CS=`；新 pin/测试/风险见 §6.13。**未经设备验证。**
+    `MOUNT_AFTER_CS=`，以及 `FIRST_FAIL_DETAIL=`/`FIRST_LIGHT_MODE=`/
+    `LIGHT_MODE1_ROUNDS=`/`LIGHT_MODE2_ROUNDS=`；新 pin/测试/风险见 §6.13。
+    **最新修订未经设备验证。**
+12. **MINIMAL one-shot（2026-12-23 本轮，§6.14；仅离线 / 未设备验证）**：取消设备路径
+   上的 `wait_init` 轮询。boot 仍只装 EXEC hook（不碰 Fsys）；EXEC hit 后只调用
+   **恰好一次** `a7r3p_a7r3a_try_init_once()`（内部恰好一次
+   `a7r3p_a7r3a_init()`）。成功才继续原有 `ensure_tmp_bt → make_port → boot`；失败
+    立即停，in-RAM `a7r3p_g_smoke_last_rc=A7R3P_RES_ONESHOT_INIT_FAIL(18)`，
+    `a7r3p_g_init_diag` 填 attempts=1/start/ready_ms/detail/stage/flags；不重试、
+    不 light、不 early get_drv、不 Fsys_Mount、不 ensure/boot；只有 `/tmp_bt` 已是
+    tmpfs 才会写 marker。**旧 wait_init / active_mount_once / early probe 现在仅在
+    host 测试 (A7R3P_PORT_HOST_TEST) 中编译，ARM DSO 完全不含其符号/代码/`/dev/mmcb`。**
+    新 pin 见 §2/§6.14；旧 §6.13 仅作 legacy 记录。
+13. **EXEC 后无 Fsys 宽限 + acquire 精确失败快照（2026-12-23 第二轮，§6.15；仅离线 /
+    未设备验证）**：pin `36f9…` 设备结果 detail11/90 ms 且之后 USB 读 A 盘字段全有效。
+    本构建在 EXEC hit 之后、单次 `try_init_once` 之前加 **一次纯 nanosleep 1500 ms**
+    （`A7R3P_PRELOAD_POST_EXEC_GRACE_MS`；无 maps/Fsys/SD/lock 调用，仍恰好一次 init），
+    并在 `dev` / `init_diag` / `smoke_detail` 末尾 + marker 追加 acquire 精确失败步
+    （`ACQ_FAIL_STEP` 1..14 等）、原始观测值（get_drv rc/drv ptr、mutex_id、fs_type、pf、
+    name_len、state_word、ctx_ptr、lock_poisoned）和 select 失败步。新 pin/符号/测试见 §6.15。
+    注意：`host/install_preload_a7r3a.py` 与 `host/replace_preload_armed_a7r3a.py` 由 root
+    维护（当前分别 pin `36f9…` 旧构建 / 更旧的 `edf2…`）；本构建安装由 root 处理。
+14. **Drive-letter 扫描（R3-style）+ R3 PF 规则（2026-12-23 第三轮，§6.16；仅离线 /
+    未设备验证）**：设备诊断 `acquire_fail_step=7 (DRIVE_ALLOWED), get_drv_rc=0, mutex_id=4,
+    fs_type=0, pf=0, name_len=14`，读失败对象名字为 **`/dev/nflasha23`** —— 播放照片后
+    `get_drv("A:\\")` 返回内置 nflash，SD 在别的盘符。`select_drive` 改为**升序扫描
+    `get_mount_drives()` 全部 set bits 0..25**，对每个候选调用 `port_acquire(letter)` 做
+    完整校验；非 `/dev/mmc*` / 非 FAT3 候选被拒后**正确 unlock 并继续**；第一个通过的
+    `/dev/mmc*`+fs3 盘被选中，`drive_letter/pf_letter/dev_name` 来自实际对象。PF 采用 R3
+    规则：`drv+0x0a` 为 `'A'..'Z'` 就用它，否则回退为候选盘符（不再固定要求 `'E'`）。
+    `dir_has` 不再硬编码 A/E；所有文件/path/pattern 用选中的盘符与有效 PF。**任何候选
+    都不做 fopen/read/write/fsfirst；文件 I/O 只发生在选中的 mmc 盘上。** 追加
+    `acquire_letter/selected_letter/selected_pf/scan_bit_count/scan_mask` 诊断（init_diag
+    160 B、smoke_detail 200 B、marker max 1241 B）；新 pin/符号/测试见 §6.16。
 
 ---
 
@@ -124,9 +161,9 @@
 
 | 产物 | 大小 | SHA-256 |
 |---|---:|---|
-| `a7r3_persist_preload_worker_port.so`（默认 **unarmed**，含 EXEC/mount 代码但永不执行） | 181,576 B | `4c7bc263dce0d56bb080c32466707aec29bfee9819f0a7d445bd3c5d54e48cbc` |
-| `a7r3_persist_preload_worker_port_armed_smoke.so`（**ARMED + EXEC-trigger gate + one-shot Fsys_Mount experiment, mount before early get_drv**） | 186,912 B | `bb02e67d6dc3f54ec0dd5794aa4cd51e66b46a90f76f963fc9c7b86140f24af7` |
-| `a7r3a_port.o`（ARM relocatable） | 155,544 B | `75108257cc5ff964a41bf68ac5dbf93d1e0cd615512a9bc5e29cec926da88889` |
+| `a7r3_persist_preload_worker_port.so`（默认 **unarmed**；含 one-shot/诊断/扫描代码但 `device_attempt` 永远先返回 -38） | 214,280 B | `d699d73313452e0f37939d44a7263e4839b13b78469506c1ef54573523ebabdf` |
+| `a7r3_persist_preload_worker_port_armed_smoke.so`（**ARMED + EXEC gate + 1500 ms no-Fsys grace + MINIMAL one-shot init + 全 mask 位 drive-letter 扫描（§6.16）**；失败即停 rc18） | 223,436 B | `d6ed04913e9d0ef962e6e473e8a036aaa596eefb3da11aac86d3c3b1c9ff24d1` |
+| `a7r3a_port.o`（ARM relocatable） | 193,672 B | `5479242fc3881c14d672fcea22bf22464c599c3ce005c06726377d76427d1998` |
 
 `build/persist-loader/port-artifacts.json` 是机器可读的 size/SHA-256 清单（测试
 会重建并更新它；哈希随源码/Zig 版本变化，以该文件为准）。
@@ -1068,7 +1105,7 @@ EXEC_WAIT_MS=<poll 开始到 hit 的 ms>
     (Thumb)、`a7r3p_g_exec_diag` 32 B 且在 `port-artifacts.json` 中、未定义符号仍只有
     weak `pthread_create`。
 - port 模块 67 tests OK。全仓 **643 tests OK**（624 baseline + 19 新增；§6.12 阶段结果；
-  §6.13 加入 mount/排序修正后为 port 76 / 全仓 652）。
+  §6.13 加入 mount/排序/detail11/fresh-gate 修正后为 port 79 / 全仓 655）。
 - `python -B persist/port/run_armed_smoke.py --check-only` rc0（新 pin；仅离线）。
 - **runner 仅 empty-fixture harness，绝不可用于当前 SD / 部署**：`EXPECTED_RC=5`
   (`NOOP_NO_VALID_SLOT`) 只在 SD 没有 `STATE.BIN` 且没有 `SLOT_*` manifests 的
@@ -1116,6 +1153,12 @@ EXEC_WAIT_MS=<poll 开始到 hit 的 ms>
 
 ## 6.13 EXEC 后主动 SD mount 实验（Fsys_Mount；仅离线，**未设备验证**）
 
+> **LEGACY / SUPERSEDED by §6.14（2026-12-23）**：本节的 `wait_init` 轮询与
+> active `Fsys_Mount` 已**不再编入 ARM 设备 DSO**，也不再被 `device_attempt` 引用；
+> 只作为 `A7R3P_PORT_HOST_TEST` 下的离线回归测试保留（`wait_init`/`wait_init_mount`）。
+> 新的设备路径是 §6.14 的最小 one-shot：EXEC 后只做一次 `init`，失败即停 rc18，
+> 不重试、不 light、不 early、不 mount。以下为历史记录。
+
 **状态：仅源码 + 主机 fake 执行 + ARM 只编译。没有连接相机 / 写 SD / `/etc`。**
 设备侧已发生的结果（root 完成，不是本轮）：EXEC hook 工作（`EXEC_HIT=1`、
 `EXEC_HIT_COUNT=1`、`EXEC_HIT_CS=7717`；随后 USB 连接后 `ARMED_RC=0`），但 EXEC 后 init
@@ -1128,6 +1171,37 @@ EXEC_WAIT_MS=<poll 开始到 hit 的 ms>
 使后面的 mount 代码在实践上不可达。现在把 mount attempt **移到 early get_drv probe
 之前**；若 mount+recheck 得到 A（`mount_woke`）则该 light 轮不跑 early probe，并让同轮
 原 full init 继续。若 mount 失败/仍无 A，early get_drv fallback 照旧在其后执行。
+
+**detail11 修正（2026-12-23 第二次设备反馈）**：排序修正后的 pin `bb02…` 设备结果：
+`EXEC_HIT=1`(CS2575)、`INIT_START=2575`、`INIT_READY=10774`（81.99 s）、
+`LIGHT_CHECKS=298`、`INIT_ATTEMPTS=2`、`EARLY_ATTEMPTS=0/OK=0`，host 解码
+`mount_attempted=0`（全部 mount 字段 0），但 dump 证实 `dev->fsys` 的
+`fsys_base+0x17121` 已解析非零。原因：EXEC 后第一次 full init 先以 **detail 11**
+（A mask 有 bit 但 acquire/get_drv 失败）失败，`wait_init` 进入 `light_mode=2` 只重试
+`select_drive` 很多轮；之后 `select_drive` 返回 detail10 才切到 mode1，而那时 mask
+已有 A，light_mode1 里的 `(mask&A)==0` mount 条件已不成立 → mount 仍未调用；最后
+第二次 full init 成功。现在：**每次 full init 失败且 detail∈{10,11}、!lock_poisoned、
+本 wait_init 内未试过时，在该失败处理处立即调用一次 mount helper（先于选择/进入
+light_mode 1/2）**。detail10 且 mount 之后 mask 有 A → 直接 `light_mode=0`（下一轮
+full init，不进入 light 等待）；detail11 保持原 `light_mode=2`（下一步 `select_drive`
+重试照旧）；mount 失败/仍无 A → 原 light_mode1/2/early fallback 继续。light_mode1
+内部 mask-noA 的 mount 调用保留为兜底（helper 共享同一 `mount_attempted` one-shot）。
+
+**评审修正（fresh-mask gate + mode2 detail10 立即尝试）**：
+- `a7r3p_a7r3a_active_mount_once` 现在**自己在入口读取 fresh `get_mount_drives()`**；
+  若 bit A 已在 mask 中，立即 `return 0`，**不设置 `mount_attempted`、不写任何 diag
+  字段、不调用 Fsys_Mount**。所有 caller 都继承该 gate：detail11 的 maskA case 不会
+  做重复/busy mount，也不会消耗 one-shot；one-shot 留给之后真正的 mask-noA 时刻。
+- `light_mode == 2u` 的 select_drive-only 重试一旦返回 **detail10**（mask 刚变成无 A），
+  在**该失败转换处立即调用 helper**（select_drive 已返回、无锁），不再只设
+  `light_mode=1` 等下一轮（下一轮 USB/wake 可能已把 mask 变回 A 而跳过 mount）。
+  helper 成功且 after mask 有 A → `light_mode=0`（下一轮 full init）；否则照旧
+  `light_mode=1`。full-init failure handler detail10/11 与 light_mode1 的 helper 调用
+  保留，全部共享同一个 `mount_attempted` one-shot。
+- 时间相关性核对：`bb02` boot 的 round24 文件 mtime 21:08:14 / uptime115.07 → boot≈
+  21:06:18.9、EXEC hit≈21:06:44.7、INIT_READY≈21:08:06.7；root 的 readonly 连接约
+  21:08:06 → **很可能是 USB 唤醒 SD**，不是 standalone 自证。因此本实验仍在等真正的
+  无 USB 设备验证。
 
 离线 RE 证据：`build/sd-mount-re/FINDINGS.md` / `verification.txt`。
 `Fsys_Mount` 是 libInfraFsys.so 导出真实顶层 mount API，Thumb 偏移 **`0x00017121`**
@@ -1146,30 +1220,48 @@ EXEC_WAIT_MS=<poll 开始到 hit 的 ms>
   `a7r3p_a7r3a_init()` 在 bzero 后通过现有
   `A7R3P_FSYS_FN(fsys_mount, a7r3p_fsys_mount_fn, A7R3P_FSYS_OFF_MOUNT)`（`a7r3p_fn_addr`）
   解析 base+0x17121；解析失败走现有 detail 4 fail-closed（不猜地址）。
-- 触发条件（严格）：只在 `a7r3p_a7r3a_wait_init()` 的 `light_mode == 1u` 分支内（此前
-  某次完整 `a7r3p_a7r3a_init()`/`select_drive` 已以 detail 10 = get_mount_drives 无 A
-  失败过）；`get_mount_drives()` 当前 mask 仍无 A；本 wait_init 内尚未尝试
-  （`mount_attempted` 本地 one-shot）；`dev->fsys.fsys_mount` 非 NULL。初次 full init
-  成功 / A 已在 / 其它 detail 等路径不会调用；early get_drv 成功仍可能发生在 mount
-  失败后的 fallback（那时 `mount_attempted=1` 已记录）。
-- 调用点（顺序修正后）：detail-10 light 分支一开始（`light_checks++` 之后）先读一次
-  `get_mount_drives()`；若 mask 无 A 且本 wait_init 内未试过且 `fsys_mount` 非 NULL，
-  立即做 mount 调用（**在 early get_drv probe 之前**，不再等到它之后）。
-  **无外层 Fsys 锁**（这里只读了 mask；early probe 尚未运行）。参数固定：
+- 触发条件（严格，latest）：`a7r3p_a7r3a_wait_init()` 内，本 wait_init 尚未尝试
+  （`mount_attempted` one-shot），`!dev->lock_poisoned`、`dev->selected==0`、
+  `dev->fsys.fsys_mount` / `get_mount_drives` 非 NULL；**并且 helper 自己读取的
+  fresh mask 必须无 A**（有 A → return 0，无记录/无调用/不消耗 one-shot）：
+  * **每次 full `a7r3p_a7r3a_init()` 失败**且 detail 为 10 或 11：在该失败处理处立即
+    试一次（先于选择 light_mode 1/2）；detail11 时 mask 通常有 A → helper skip；
+  * `light_mode == 2u` 的 select_drive-only 重试返回 **detail10** 时：在该失败转换处
+    立即调用（先于设 light_mode=1/进入下一轮）；
+  * 或 `light_mode == 1u`（detail10 light wait）且刚读取的 mask 无 A：调用（兜底；
+    正常情况下第一次 full init 失败时已试过，`mount_attempted` 已为 1）。
+  初次 full init 成功 / A 已在 / 其它 detail / lock_poisoned / selected 等都不会调用；
+  early get_drv 成功仍可能发生在 mount 失败后的 fallback。
+- 调用点（latest）：唯一的 `dev->fsys.fsys_mount(` 在静态 helper
+  `a7r3p_a7r3a_active_mount_once(dev, diag, &mount_attempted)` 内（一次调用、一次
+  记录）；helper 在 (a) full-init failure detail10/11 的失败处理处、(b) light_mode2
+  的 select_drive detail10 失败转换处、以及 (c) light_mode1 的 mask-noA/兜底处被调用。
+  无外层 Fsys 锁（失败处理/select_drive 已返回且未持锁；light_mode1 只读了 mask、
+  early probe 尚未运行）。参数固定：
   `dev->fsys.fsys_mount("/dev/mmcb", 0x41000100u, &out_letter, NULL)`。高 byte `'A'`
   强制首选 A（缺省会由 Fsys 自动选第一个空字母，可能 B）——所以写死 `0x41000100u`；
   0x100 是 production GREC/recovery 选项。
 - 在同一位置记录：调用前 `mount_before`（刚读到的 mask）、`mount_rc`、`out_letter`
   （`MOUNT_LETTER` 为 ASCII code，'A'=65，未写=0）、`mount_after_cs`
   （`/proc/uptime` 百分秒）、然后立即 `get_mount_drives()` 得 `mount_after`。
-- 如果 after mask 有 A：`mount_woke=1`，**跳过该 light 轮的 early get_drv probe**；
-  `light_mode=0`，同一轮落回原有 `if (!skip_full_init)` 的完整 `a7r3p_a7r3a_init()` →
-  原 `select_drive` 全套校验（/dev/mmc*、fs_type=3、PF 'E'、set_ctx、mutex/unlock）→
-  后续 ensure_tmp_bt/boot 完全不变（只有全部既有验证通过才会走）。
+- 如果 after mask 有 A：
+  * 在 full-init failure 处理处（detail10）：`light_mode=0` → 下一轮直接重试完整
+    `a7r3p_a7r3a_init()`（不进入 light 等待，`first_light_mode` 保持 0）；
+  * 在 light_mode2 的 detail10 转换处：`light_mode=0` → 下一轮直接重试完整
+    `a7r3p_a7r3a_init()`；
+  * 在 light_mode1 兜底处：`mount_woke=1`，**跳过该 light 轮的 early get_drv probe**，
+    `light_mode=0`，同一轮落回原有 `if (!skip_full_init)` 的完整 `a7r3p_a7r3a_init()`。
+  两种情形都仍走原 `select_drive` 全套校验（/dev/mmc*、fs_type=3、PF 'E'、set_ctx、
+  mutex/unlock）→ 后续 ensure_tmp_bt/boot 完全不变（只有全部既有验证通过才会走）。
+  detail11 失败处理处即使 after 有 A 也仍保持原 `light_mode=2`。
 - 如果 rc 非 0（Fsys 错误）或 after mask 仍无 A：**保持原 fail-closed 行为**（继续
   detail10 light wait 直到 max_rounds/timeout，返回 0；不 ensure/不 boot；不把 mount
   rc 当成功）；并且该 light 轮仍会在 mount 之后继续原有 early get_drv fallback
   （若轮到每 4 次的条件），fallback 若成功照旧走 early 路径、若失败继续等。
+  detail11 的失败处理处若 mount 没帮上（或因为 mask 有 A 被 helper skip），原
+  `light_mode=2` 的 select_drive-only 重试照旧继续；如果重试后来返回 detail10，会先
+  在转换处用 helper 试一次（fresh mask 无 A 时），没帮上再切到 light_mode1（此时
+  `mount_attempted=1`，不会再次 mount）。
   **不重试 mount，不尝试其它盘/路径，不 format / unmount / remount**。
 - 普通 `Fsys_Mount` 可能合法写 FAT metadata（dirty bit / FSINFO / GREC recovery 等）；
   无可靠只读 flag。mount 会阻塞 worker 线程（UI 不受影响；若挂死则本轮 worker 不再
@@ -1183,32 +1275,42 @@ EXEC_WAIT_MS=<poll 开始到 hit 的 ms>
 - `struct a7r3p_a7r3a_smoke_detail` 末尾追加：`mount_attempted@88`、`mount_before@92`、
   `mount_rc@96`、`mount_letter@100`、`mount_after@104`、`mount_after_cs@108`；
   size 88→**112**。
+- 再次追加（detail11/first-failure 诊断）：init_diag `first_init_fail_detail@72`、
+  `first_light_mode@76`、`light_mode1_rounds@80`、`light_mode2_rounds@84`；size
+  0x48→**0x58（88）**。smoke_detail 同名字段 `@112/@116/@120/@124`；size 112→**128**。
+  `first_init_fail_detail` = 本次 wait_init 第一次 failed full `a7r3p_a7r3a_init()` 的
+  detail（0 = 没有失败）；`first_light_mode` = 实际进入的第一个非零 light mode
+  （1 或 2；0 = 从未进入 light 等待）；两个 rounds 是各 light 分支被进入的轮数
+  （mode2 的 select_drive-only 重试也算 mode2_rounds）。
 - marker（在 EXEC block 之后；仅当任一 mount 字段非 0 时）：
   `MOUNT_ATTEMPTED=`、`MOUNT_BEFORE=`、`MOUNT_RC=`、`MOUNT_LETTER=`、`MOUNT_AFTER=`、
   `MOUNT_AFTER_CS=`。`MOUNT_LETTER` 为 ASCII code（65 = 'A'）；`MOUNT_RC` 为 signed
   Fsys 返回（0x8000xxxx 显示为负），0=成功。
-- glue `a7r3p_armed_smoke_finish()` 把 init_diag 的 6 个 mount 字段复制到 detail。
-- marker buffer **仍 1024**：所有字段最大宽度时为 **676 B**（旧 512 仍装不下；有界
+- 再追加（仅当任一非 0）：`FIRST_FAIL_DETAIL=`、`FIRST_LIGHT_MODE=`、
+  `LIGHT_MODE1_ROUNDS=`、`LIGHT_MODE2_ROUNDS=`。
+- glue `a7r3p_armed_smoke_finish()` 把 init_diag 的 6 个 mount 字段和 4 个 new
+  first-failure/light-mode 字段复制到 detail（共 10 字段）。
+- marker buffer **仍 1024**：所有字段最大宽度时为 **793 B**（旧 512 仍装不下；有界
   append 不变，装不下照旧 return -1 不写 tmpfs）。未增加 mount 第二路径/第二 tmpfs 写者。
 
 ### C) 新 pin / artifacts / 符号（覆盖 §6.12 D 的旧 pin）
 
-- ARMED smoke DSO：**186,912 B**，sha256
-  `bb02e67d6dc3f54ec0dd5794aa4cd51e66b46a90f76f963fc9c7b86140f24af7`
-- unarmed DSO：181,576 B，sha256 `4c7bc263dce0d56bb080c32466707aec29bfee9819f0a7d445bd3c5d54e48cbc`
-- `a7r3a_port.o`：155,544 B，sha256 `75108257cc5ff964a41bf68ac5dbf93d1e0cd615512a9bc5e29cec926da88889`
-- `port-artifacts.json` sha256 `fdbebca1542af05721ee5d6d94d4768755bdd1364318dc7b9786fe757c96f5ed`；
+- ARMED smoke DSO：**195,952 B**，sha256
+  `edf2a718a532c64085c28bfabb5a84feec5fcbcf2d2f216f509c73b5e50a9653`
+- unarmed DSO：190,204 B，sha256 `739f64f09465e281af27f9e71421e6f0678e2c177de6ee6b469ef5181ca99cc8`
+- `a7r3a_port.o`：165,492 B，sha256 `dce0aca3ff0c47386052efc3f7c3fbafa628ed72a0c13fb40e9d27171d62c3f8`
+- `port-artifacts.json` sha256 `c5acc06078cc9b701e040ff21cd1c30f764e26671e74ca3ddee92580d6f95043`；
   新增 `candidate_loader.active_mount`（device_tested=false、api、offset、path、flags、
   max_calls=1、may_write_fat_metadata=true、marker fields 等）。
 - `run_armed_smoke.py` 的 PIN_SIZE/PIN_SHA256 更新为本 ARMED；`--check-only` rc0；仍
   EMPTY-FIXTURE-ONLY（见 §6.12 E），不得用于当前 SD。
 - 新 ARMED 符号偏移（base+；因添加代码/layout 而重排）：
-  * `a7r3p_g_exec_diag` +0x40b9c（0x20）；`exec_hit_count` +0x40c1c；`exec_hit_flag`
-    +0x40c20；`init_diag` +0x40bc8（0x48）；`smoke_total_ms` +0x40bbc；
-    `smoke_last_rc` +0x40bc0；`init_ready` +0x40bc4；`boot` +0x40c10；
-  * `port_dev` +0x3aad8（0x60c4）；`entry_cs` +0x3aad4；`attempt_once` +0x3aad0；
-  * hooks `pre_dis_hook` +0x149fd、`pre_exec_hook` +0x14a05（仍奇数/Thumb）；
-    `vu2_classify` +0x14a34；`vu2_patch_words` +0x14aa4；`wait_exec_trigger` +0x14b80
+  * `a7r3p_g_exec_diag` +0x41394（0x20）；`exec_hit_count` +0x41424；`exec_hit_flag`
+    +0x41428；`init_diag` +0x413c0（0x58）；`smoke_total_ms` +0x413b4；
+    `smoke_last_rc` +0x413b8；`init_ready` +0x413bc；`boot` +0x41418；
+  * `port_dev` +0x3b2d0（0x60c4）；`entry_cs` +0x3b2cc；`attempt_once` +0x3b2c8；
+  * hooks `pre_dis_hook` +0x14d01、`pre_exec_hook` +0x14d09（仍奇数/Thumb）；
+    `vu2_classify` +0x14d38；`vu2_patch_words` +0x14da8；`wait_exec_trigger` +0x14e84
     （size 0x5e8）。
   * 两个 DSO 仍只有唯一 undefined **weak** `pthread_create`、无 `DT_NEEDED`。
 
@@ -1216,46 +1318,75 @@ EXEC_WAIT_MS=<poll 开始到 hit 的 ms>
 
 - `tests/test_persist_port.py` 新增 hostsim 场景 `waitinit_mount`（真实
   `a7r3p_a7r3a_wait_init()` + fake Fsys 表）：
-  * `mount_success`（排序回归）：fake `get_drv` 设置 `ignore_mask=1`，**early probe 若被
-    调用就会成功**；仍必须 **mount 先跑并赢**：A 缺失 → full init 失败 detail10 → light
-    轮先 mount（**恰好 1 次**，path `/dev/mmcb`、flags `41000100`、boot_info NULL、有效
-    out-letter 指针）→ fake 置 mask=1 → after=1 → `mount_woke` 跳过 early probe → 同轮
-    full init 成功：`rc=1 selected=1 attempts=2 rounds=2 light=1 early_attempts=0
-    early_ok=0 detail=10 mount_attempted=1 mount_before=0 mount_rc=0 mount_letter=65
-    mount_after=1 mount_after_cs=200000 mount_calls=1`；`initmod=0 fopen_w=0 dlopen=0
-    bad=0 locks=0`。**early_attempts=0 证明 early probe 未被调用**。
+  * `mount_success`（failure-handler 回归）：fake `get_drv` 设置 `ignore_mask=1`（early
+    probe 若被调用就会成功）；A 缺失 → full init 失败 detail10 → **失败处理处立即 mount
+    （恰好 1 次**，path `/dev/mmcb`、flags `41000100`、boot_info NULL、有效 out-letter
+    指针）→ fake 置 mask=1 → after=1 → `light_mode=0` → 下一轮 full init 成功：
+    `rc=1 selected=1 attempts=2 rounds=2 light=0 early_attempts=0 early_ok=0 detail=10
+    mount_attempted=1 mount_before=0 mount_rc=0 mount_letter=65 mount_after=1
+    mount_after_cs=200000 mount_calls=1`；`initmod=0 fopen_w=0 dlopen=0 bad=0 locks=0`。
+    **early_attempts=0 证明 early probe 未被调用；light=0 证明未进入 light 等待**。
+    对应 `mount_success_diag`: `first_fail_detail=10 first_light_mode=0 mode1_rounds=0
+    mode2_rounds=0`。
   * marker 字节精确（107 B）：`ARMED_RC=0\nMOUNT_ATTEMPTED=1\nMOUNT_BEFORE=0\n
     MOUNT_RC=0\nMOUNT_LETTER=65\nMOUNT_AFTER=1\nMOUNT_AFTER_CS=200000\n`。
   * `mount_error`：mount 返回 -5 且 mask 保持 0 → `rc=0 selected=0 attempts=1
     rounds=3 light=2 mount_attempted=1 mount_before=0 mount_rc=-5 mount_letter=0
     mount_after=0 mount_after_cs=210000 mount_calls=1`（多个 light 轮中仍只一次调用），
-    `initmod=0 fopen_w=0 dlopen=0 sys_mount=0 bad=0 locks=0`。
+    `initmod=0 fopen_w=0 dlopen=0 sys_mount=0 bad=0 locks=0`；diag
+    `first_fail_detail=10 first_light_mode=1 mode1_rounds=2 mode2_rounds=0`。
   * `mount_error_early_fallback`（排序回归）：mount 失败（rc=-5，mask 仍 0）但 early
     probe 若被调用就会成功（`ignore_mask=1`）→ mount 仍先调用一次，**之后** early
     fallback 继续运行并成功：`rc=1 selected=1 attempts=1 rounds=2 light=1
     early_attempts=1 early_ok=1 early_cs=240000 detail=10 stage=0 mount_attempted=1
     mount_before=0 mount_rc=-5 mount_letter=0 mount_after=0 mount_after_cs=240000
-    mount_calls=1 initmod=0 fopen_w=0 dlopen=0 bad=0 locks=0`。
+    mount_calls=1 initmod=0 fopen_w=0 dlopen=0 bad=0 locks=0`；diag
+    `first_fail_detail=10 first_light_mode=1 mode1_rounds=1 mode2_rounds=0`。
   * `mount_not_needed`：A 已 mask=1 → `rc=1 selected=1 attempts=1 rounds=1
-    mount_calls=0 mount_attempted=0`（不调用 mount）。
+    mount_calls=0 mount_attempted=0`（不调用 mount）；diag 全 0。
   * `mount_no_effect`：rc=0 但 after mask 仍 0 → `rc=0 selected=0 attempts=1 rounds=3
     light=2 mount_rc=0 mount_letter=65 mount_after=0 mount_calls=1`，无成功/无重试，
-    `initmod/fopen_w/dlopen/sys_mount=0`。
-  * `exec_detail_layout` size 112；`mount_detail_layout` 88..108；
-    `init_diag_mount_layout` 48..68 / size 72。
-- `smokeresult` maxfields marker **676 B** 字节精确（旧 512 不够；buffer 仍 1024）。
+    `initmod/fopen_w/dlopen/sys_mount=0`；diag
+    `first_fail_detail=10 first_light_mode=1 mode1_rounds=2 mode2_rounds=0`。
+  * **detail11 回归**（`waitinit` 场景既有 `waitinit_selretry` 扩展）：初始 mask=1（A 在）
+    但 `g_drive_present[0]=0` → 第一次 full init 以 detail11 失败；helper 被调用但
+    fresh mask 有 A → **立即 return 0**：`mount_attempted=0 mount_before=0 mount_rc=0
+    mount_letter=0 mount_after=0 mount_after_cs=0 mount_calls=0`（无 mount、不写
+    diag、不消耗 one-shot）；`first_fail_detail=11 first_light_mode=2 mode1_rounds=0
+    mode2_rounds=1`；然后原 mode2 的 select_drive-only 重试（hook 使 drive present）成功：
+    `attempts=1 rounds=2 light=1 detail=11 early_attempts=0 early_ok=0 ready_cs=500500
+    init_ms=5000` 保持原值。证明 detail11 maskA 不会 mount，one-shot 留给以后。
+  * `mount_mode2_detail10`（review reachability 回归）：初始 mask=1/A 在但 drive 缺 →
+    round1 full init detail11 → helper skip（mount 仍 0）；hook 在 round1 末把 mask 改 0；
+    round2 的 light_mode2 select_drive 重试返回 detail10（mask 刚无 A）→ **在该转换处
+    立即 mount**（一次），fake mount rc0/letter 65 使 mask=1 → light_mode=0 → round3
+    full init 成功：`rc=1 selected=1 attempts=2 rounds=3 light=1 early_attempts=0
+    early_ok=0 early_cs=0 detail=10 stage=0 mount_attempted=1 mount_before=0 mount_rc=0
+    mount_letter=65 mount_after=1 mount_after_cs=270000 mount_calls=1
+    mount_path=/dev/mmcb mount_flags=41000100 initmod=0 fopen_w=0 dlopen=0 sys_mount=0
+    bad=0 locks=0`；diag `first_fail_detail=11 first_light_mode=2 mode1_rounds=0
+    mode2_rounds=1`。仅一次 mount（无 double call；mask A 的 detail11 没 mount）。
+  * `exec_detail_layout` size 128；`mount_detail_layout` (128,88..108)；
+    `init_diag_mount_layout` (88,48..68)；`first_fail_layout`: smoke_size=128 offsets
+    112/116/120/124，init_size=88 offsets 72/76/80/84。
+- `smokeresult` maxfields marker **793 B** 字节精确（旧 512 不够；buffer 仍 1024；新增
+  4 条 FIRST_FAIL_DETAIL=/FIRST_LIGHT_MODE=/LIGHT_MODE1_ROUNDS=/LIGHT_MODE2_ROUNDS=）。
 - 源码审计：`fsys_ops` 字段在 `prfile_fsnext` 之后；`A7R3P_FSYS_FN(fsys_mount, ...,
   A7R3P_FSYS_OFF_MOUNT)` 恰在 `a7r3p_a7r3a_init` 内一次；`dev->fsys.fsys_mount(` 全
-  port.c 恰一次且在 `light_mode==1u` 分支内（`mount_attempted` 守卫 + A 缺失条件）；
-  不在 hooks / wait_exec_trigger / init 的调用体里；**mount 调用必须先于
-  `a7r3p_a7r3a_early_probe_a(dev)`**（源码顺序断言），early probe 受 `!mount_woke`
-  守卫、`mount_woke=1` 只在 after mask 有 A 时设置；无其它路径字符串（`/dev/sda`、
+  port.c 恰一次且在静态 helper `a7r3p_a7r3a_active_mount_once` 内（wait_init 不直接
+  调用）；**helper 入口读取 fresh `get_mount_drives()`，mask 有 A 时在
+  `*mount_attempted = 1u` 之前 `return 0`**（顺序断言；不记录/不调用/不消耗 one-shot）；
+  helper 在 failure handler(detail10/11)、light_mode2 的 detail10 转换处、light_mode1
+  mask-noA 兜底共 **3 处**被调用；light_mode1 调用**先于 `a7r3p_a7r3a_early_probe_a(dev)`**
+  且 early probe 受 `!mount_woke` 守卫、`mount_woke=1` 只在 after mask 有 A 时设置；
+  不在 hooks / wait_exec_trigger / init 的调用体里；无其它路径字符串（`/dev/sda`、
   `/dev/mmcblk`、`/dev/block`、`nflash`）；无 Format/Remount/Unmount；header literal
-  精确 `/dev/mmcb`、`0x41000100u`；glue 复制 6 字段；marker literal 顺序在 EXEC 块之后。
+  精确 `/dev/mmcb`、`0x41000100u`；glue 复制 10 字段（6 mount + 4 first-failure/light-mode）；
+  marker literal 顺序在 EXEC 块之后。
 - ARM DSO string audit：新增 `/dev/mmcb`（仅 1 次，`/dev/mmc` 次数 == `/dev/mmcb`），
   无 `/dev/mmcblk` / `/dev/sda`；mount marker 字段存在；未定义符号仍只有 weak
   `pthread_create`。
-- port 模块 **76 tests OK**；全仓 **652 tests OK**（624 baseline + 28 新增；本轮最终运行）。
+- port 模块 **79 tests OK**；全仓 **655 tests OK**（624 baseline + 31 新增；本轮最终运行）。
 - `python -B persist/port/run_armed_smoke.py --check-only` rc0（新 pin）。
 
 ### E) 风险 / 未验证（experiment；未经设备验证）
@@ -1264,6 +1395,11 @@ EXEC_WAIT_MS=<poll 开始到 hit 的 ms>
   成功取决于 EXEC 时内核 SD/MMC 设备是否已探测/ready；静态路径正确 ≠ `/dev/mmcb`
   已 ready（FINDINGS 也如此说）。若 mount 早于 device ready → rc 错误 → 本轮不重试
   → 继续旧等待（可能还是等 USB）。需要在设备上看 `MOUNT_RC/MOUNT_AFTER/MOUNT_LETTER`。
+  设备已验证到：pin `bb02…`（mount 先于 early get_drv）仍因首次 full init 失败为
+  detail11、只进 light_mode2 而 `mount_attempted=0`；本次又把 mount 提前到 first
+  full-init failure detail10/11 之后。最新评审修订：helper 只有 fresh mask 无 A 才
+  mount（detail11 maskA skip，不消耗 one-shot），并在 light_mode2 的 detail10 转换处
+  立即尝试。**该最新修订版仍未设备验证。**
 - **mount 可能合法写 FAT metadata**（dirty bit / FSINFO / GREC recovery 等）。它不是
   read-only 操作；没有已证实的只读 flag；已获准继续实验，但必须如实记录此副作用。
   本实现不调用 Format/Unmount/Remount、不换路径/盘、不重试。
@@ -1279,8 +1415,570 @@ EXEC_WAIT_MS=<poll 开始到 hit 的 ms>
   安全门。unarmed 构建仍最先 `return -38`，永远到不了 wait_init，也无 mount 调用。
 - `MOUNT_LETTER` 是整数 ASCII code；`MOUNT_RC` 是 signed Fsys 返回（0x8000xxxx 为负）。
   `MOUNT_AFTER_CS` 是 `/proc/uptime` 百分秒。
-- `struct a7r3p_a7r3a_fsys_ops` +4 B → `port_dev` 0x60c4；`init_diag` 0x30→0x48；
-  `smoke_detail` 88→112 B；marker buffer 仍 1024（max 676）。
+- 在 detail11 时 mask 本来已有 A（A bit 在但 acquire/get_drv 失败）：本实现仍调用一次
+  Fsys_Mount；真实 API 可能返回 "already mounted"/busy 或其它错误，本实现把它当普通
+  rc 记录并**不重试**，然后照旧 light_mode2 重试 select_drive。该调用是否有帮助/是否
+  安全（对已挂载 A 再 mount 的语义）未设备验证。
+- `struct a7r3p_a7r3a_fsys_ops` +4 B → `port_dev` 0x60c4；`init_diag` 0x30→**0x58
+  （88）**；`smoke_detail` 88→**128 B**；marker buffer 仍 1024（max **793**）。
+
+## 6.14 MINIMAL 一次性 EXEC 触发 ARMED 预加载（one-shot init；仅离线，**未设备验证**）
+
+> **SUPERSEDED by §6.15（2026-12-23 第二轮）**：§6.14 的 pin `36f9…`（188,904 B）设备实测
+> EXEC 后单次 init detail11/90 ms（原生 playback 已挂载但失败）。§6.15 在其上增加
+> EXEC 后 1500 ms no-Fsys grace 和 acquire 精确失败快照；`init_diag` 88→140、
+> `smoke_detail` 128→180、marker buffer 1024→2048。下面的 hash/大小/布局数字为历史记录；
+> 最新 pin/符号见 §2 / §6.15。
+
+**状态：仅源码 + host fake 执行 + ARM 只编译。本轮没有连接相机 / USB / SD，没有写
+`/etc`，没有执行任何 ARM 产物。** 当前相机已被回滚为 clean no-preload（`/etc` 无
+`ld.so.preload`/`A7R3PRE.SO`）；`host/replace_preload_armed_a7r3a.py` 仍 pin 旧的
+`edf2…`（且要求既有 /etc 文件），**不要用它安装**——安装由 root 另行处理。
+`run_armed_smoke.py` 仍是 EMPTY-FIXTURE-ONLY，不得用于当前有效 SD。
+
+这是下一次（唯一一次）设备实验的最小候选。**boot 只安装 EXEC hook，不碰 Fsys**；
+用户按 EXEC 后只做**一次** `a7r3p_a7r3a_init()`；失败立即停止，成功才继续既有
+`ensure_tmp_bt → make_port → a7r3p_boot`。旧 `wait_init` 轮询 / light 模式 /
+early get_drv / 一次性 `Fsys_Mount` **不再编入 ARM DSO**，也不被设备 glue 引用。
+
+### A) 实现与精确行为
+
+- **boot 阶段（EXEC 之前）**：worker 等 `A7R3P_PRELOAD_WAIT_MS`（build 设 1000 ms）→
+  comm==`im.elf` → `a7r3p_device_attempt()`。其第一步仍是
+  `a7r3p_a7r3a_wait_exec_trigger()`：只读 `/proc/self/maps`、`/proc/uptime`、
+  nanosleep；在 `viewUnified2.so` 两个 CertificationLogo 槽精确等于 relocated stock
+  后写 RAM vtable 两句（DIS 返回 0 / EXEC 幂等计数+置 flag）；**不调用 Fsys/SD/
+  init_module/dlopen**。拒绝/超时仍 rc17。
+- **EXEC hit 后**：glue 不再调用 `wait_init`，而是调用
+  `a7r3p_a7r3a_try_init_once(&a7r3p_g_port_dev, &a7r3p_g_init_diag)`，该函数体内
+  **恰好一次** `a7r3p_a7r3a_init(dev)`（ARM 反汇编核对：函数内 `bl` 只到
+  `a7r3p_a7r3a_init` ×1 与 `a7r3p_read_text` ×3（3 次 uptime 读取），无其它调用、
+  无循环）。`a7r3p_a7r3a_init()` 本身未改：bzero dev → FAT 编译门 → maps →
+  解析 Fsys ops（含末尾 fsys_mount 指针，**只解析地址，设备代码里从不调用**）→
+  `select_drive` 完整严格校验（只 A：mask bitA、`/dev/mmc*`、fs_type==0x03、
+  PF=='E'、state busy、ctx、get_mutex/unlock 配对，unlock 失败 poison）。
+- **失败（init 返回 0）**：`try_init_once` 只记录诊断并返回 0；glue **立即**
+  `return a7r3p_armed_smoke_finish(A7R3P_RES_ONESHOT_INIT_FAIL)`。
+  `finish` 置 in-RAM `a7r3p_g_smoke_last_rc = 18`、`a7r3p_g_smoke_total_ms`，复制
+  `init_diag` 到 `smoke_detail`，再走既有 marker writer：writer 先要求 **LAST
+  `/tmp_bt` 挂载是 tmpfs**，只有满足才 unlink+O_EXCL 写
+  `/tmp_bt/a7r3_persist_smoke_result.txt`（`ARMED_RC=18\n` + 既有诊断字段，
+  `INIT_ATTEMPTS=1`、`INIT_START_CS=`、`INIT_MS=`、`FIRST_FAIL_DETAIL=` 等），
+  否则不写任何文件、只在 RAM 可读。**不进入 ensure_tmp_bt / make_port / boot**，
+  因此无 STATE 写、无 FL4 init_module、无 dlopen。无重试、无 light 模式、无
+  early get_drv、无 Fsys_Mount、无 sleep。
+- **成功（init 返回 1）**：glue 置 `a7r3p_g_init_ready=1`，然后走完全不变的
+  原有顺序：`ensure_tmp_bt`（只对既有 `/tmp_bt` 目录，必要时单次挂 tmpfs）→
+  `make_port` → `a7r3p_boot`（DISABLE/STATE/manifest/TRYING/FL4/dlopen/health/OK
+  等原有策略和全部安全检查不变）。in-RAM `smoke_last_rc` 仍为 boot 的返回码。
+- **守卫**：`device_attempt` 中 `A7R3P_PRELOAD_ARMED != 1` 仍最先 `return -38`
+  （unarmed 无任何动作）；随后 `__atomic_exchange_n(&attempt_once)` 保证只执行一次；
+  之后才 EXEC wait；EXEC hook 自身只计数+置 flag（多次按也只一个 flag）；worker
+  只有一个。`A7R3P_PRELOAD_INIT_POLL_MS/TIMEOUT_MS/MAX_ROUNDS` 已从 glue 删除。
+- **legacy 编译隔离**：`a7r3a_port.c` 中 `active_mount_once`（唯一
+  `dev->fsys.fsys_mount(` 调用点）与 `wait_init` 整块包在
+  `#ifdef A7R3P_PORT_HOST_TEST … #endif` 内；`a7r3p_a7r3a_early_probe_a` 包在
+  `#if defined(A7R3P_PORT_HOST_TEST) && A7R3P_EARLY_GET_DRV_PROBE` 内。ARM 的 DSO /
+  `.o` 编译不带 `A7R3P_PORT_HOST_TEST`，所以 **ARM 产物中不含
+  `a7r3p_a7r3a_wait_init` / `a7r3p_a7r3a_active_mount_once` /
+  `a7r3p_a7r3a_early_probe_a` 符号，也不含 `/dev/mmcb` 字符串**；旧的
+  `wait_init` / `waitinit_mount` 用例只由 host 编译执行。
+
+### B) 诊断（结构布局完全不变）
+
+- `struct a7r3p_a7r3a_init_diag` 仍 0x58（88 B），字段不变。one-shot 填充：
+  `attempts=1`；`at_boot_cs`=调用前 uptime 百分秒；成功时 `init_ready_cs`=成功后
+  uptime 百分秒，失败时 0；`init_elapsed_ms=(end-start)*10`（host fake 时钟不前进
+  时实测 0）；失败时 `last_init_fail_detail`/`first_init_fail_detail` =
+  `a7r3p_a7r3a_init()` 的 detail（成功 0）；`last_fail_stage`=4
+  (`A7R3P_INIT_FAIL_INIT`)（成功 0）；`last_maps_flags`=调用后 dev->maps 的
+  bit0=libInfraFsys已映射 | bit1=libdl已映射。**其余全为 0**：
+  `poll_rounds`、`light_checks`、`early_get_drv_attempts/ok/ok_cs`、
+  `mount_attempted/before/rc/letter/after/after_cs`、`first_light_mode`、
+  `light_mode1_rounds`、`light_mode2_rounds`。这直接证明没有轮询/light/early/mount。
+- detail 数值（沿用 init/select_drive 既有）：2=FAT 未确认、3=初始 maps 失败、
+  4=Fsys 指针地址解析失败、5=fsys_base==0、8=ops 缺失、9=select maps 失败、
+  10=mask 无 A bit、11=选盘校验失败（含 get_drv 失败/名字/fs_type/PF/state 等）、
+  12=lock_poisoned、13=unlock 失败。
+- 失败时 `a7r3p_g_smoke_last_rc=18`（`A7R3P_RES_ONESHOT_INIT_FAIL`）；
+  `a7r3p_g_smoke_total_ms` 为 entry→finish；`a7r3p_g_exec_diag` 仍记录 EXEC。
+  marker buffer 仍 1024；示例：`ARMED_RC=18\nINIT_ATTEMPTS=1\nINIT_START_CS=…\n
+  INIT_MS=…\n… FIRST_FAIL_DETAIL=10\n…`（仅 tmpfs 已挂时）。
+
+### C) 新 pin / artifacts / 符号（覆盖 §6.13 C 的旧 pin）
+
+- ARMED smoke DSO：**188,904 B**，sha256
+  `36f9162cfb0469617719f87d76523da973e0efe85f8c2c56ec78a4d989722536`
+- unarmed DSO：**183,176 B**，sha256
+  `3c30b07f8aec89a4e53a861a4c35412a178ede5713a7d0fd787341404af49a4f`
+- `a7r3a_port.o`：**159,324 B**，sha256
+  `a083b8c870b3a7cc9a94ca0d5c7b868bc370f0d5577039d4f323da63d388a27c`
+- `port-artifacts.json` sha256 `32e8a699cbdf77d6b91ae282a4ab00dab083eb66ccb90ca6daef894274cd1378`；
+  新增 `candidate_loader.oneshot`（function、init_calls_per_exec_hit=1、retry=false、
+  light_modes=false、early_get_drv=false、fsys_mount=false、on_init_fail_rc=18、
+  writes_marker_without_tmpfs=false、legacy_*_compiled_in_arm=false、diag_layout），
+  `legacy_init_poll`（host-test-only 说明），`active_mount.scope`=LEGACY host-only。
+- `run_armed_smoke.py` 的 `PIN_SIZE=188904` / `PIN_SHA256=36f9162c…` 已更新；其 DSO
+  gate 额外拒绝 `/dev/mmcb` 与 `a7r3p_a7r3a_wait_init` 字节（回归即失败）；docstring
+  改为 one-shot 说明（不再是 360 s wait_init）；`--check-only` rc0。
+- 新 ARMED 符号偏移（DSO-relative；host 上 in-process addr = load base + value）：
+  * `a7r3p_g_exec_diag` **+0x40bd0**（0x20）；`exec_hit_count` +0x40c60；
+    `exec_hit_flag` +0x40c64；
+  * `a7r3p_g_init_diag` **+0x40bfc**（0x58，layout 同 §6.13：attempts@0、
+    at_boot_cs@16、init_ready_cs@20、init_elapsed_ms@24、last_init_fail_detail@28、
+    early_get_drv_attempts@36…、mount_attempted@48…、first_init_fail_detail@72…）；
+  * `a7r3p_g_smoke_last_rc` +0x40bf4；`smoke_total_ms` +0x40bf0；`init_ready`
+    +0x40bf8；`boot` +0x40c54（0x8）；
+  * `a7r3p_g_port_dev` +0x3ab0c（0x60c4）；`entry_cs` +0x3ab08；`attempt_once`
+    +0x3ab04；
+  * **`a7r3p_a7r3a_try_init_once` +0x140c4（size 456，ARM 模式非 Thumb）**；
+    `a7r3p_a7r3a_init` +0x12b38（size 1324）；`a7r3p_device_attempt` +0x10c6c
+    （size 400；反汇编 `bl` 目标：uptime_cs、wait_exec_trigger、try_init_once、
+    ensure_tmp_bt、make_port、boot、armed_smoke_finish —— **无 wait_init /
+    active_mount / early_probe**）；
+  * hooks `pre_dis_hook` +0x1428d、`pre_exec_hook` +0x14295（奇数/Thumb）；
+    `vu2_classify` +0x142c4；`vu2_patch_words` +0x14334；`wait_exec_trigger`
+    +0x14410（size 1512，同前）。
+  * 两个 DSO 仍只有唯一 undefined weak `pthread_create`、无 `DT_NEEDED`；ARM 符号表
+    中 **没有** `a7r3p_a7r3a_wait_init` / `a7r3p_a7r3a_active_mount_once` /
+    `a7r3p_a7r3a_early_probe_a`，ARM 字节中无 `/dev/mmcb`。
+
+### D) 离线测试（host fake 执行真实 port.c）
+
+- `tests/test_persist_port.py` 新增 `OneShotInitTests`（hostsim 场景 `oneshot`，5 个）
+  + `OneShotSourceAuditTests`（3 个）+ ARM artifact 隔离测试（1 个）= **+9**；
+  port 模块 **88 tests OK**（原 79），全仓 **664 tests OK**（原 655）。
+- hostsim `oneshot` 失败用例（real `a7r3p_a7r3a_try_init_once()` + fake Fsys）：
+  * `oneshot_fail_no_a`：mask 只有 B、无 A；**故意**设 `get_drv_ignore_mask=1`
+    （旧 early probe 若被调用会成功）且 fake `fsys_mount` rc0/会成功。结果：`rc=0
+    selected=0 attempts=1 rounds=0 light=0 flags=3 stage=4 detail=10 start_cs=200000
+    ready_cs=0 init_ms=0 early_attempts=0 early_ok=0 mount_attempted=0`；计数
+    `get_mounts=1 get_drv=0 get_mutex=0 unlock=0 set_ctx=0 fsys_mount=0 sys_mount=0
+    sleeps=0 fopen_r=0 fopen_w=0 initmod=0 dlopen=0 bad=0 locks=0`。
+  * `oneshot_fail_detail11`：mask 有 A 但 drive 缺 → get_drv 失败：`rc=0 attempts=1
+    detail=11 get_mounts=1 get_drv=1 get_mutex=0 unlock=0 fsys_mount=0 sleeps=0…`
+    （只一次 get_drv，无 select_drive 重试/light/sleep）。
+  * `oneshot_fail_fs_type`：A 盘 fs_type=0x10(TNTFS) 严格校验失败：`detail=11
+    get_drv=1 get_mutex=1 unlock=1 set_ctx=0 fsys_mount=0 sleeps=0…` 一次尝试后停。
+  * diag 预填 0xAA 验证 `try_init_once` 会清空全块（失败后 legacy 计数器全 0）。
+- hostsim `oneshot` 成功用例（带 pack）：`try_init_once` → `ensure_tmp_bt` →
+  `make_port` → `a7r3p_boot`（与 glue 顺序一致）。`oneshot_success`：`rc=1 selected=1
+  attempts=1 rounds=0 light=0 flags=3 stage=0 detail=0 start_cs=123456 ready_cs=123456
+  init_ms=0 get_mounts=1 get_drv=1 get_mutex=1 unlock=1 set_ctx=1 fsys_mount=0
+  sys_mount=0 sleeps=0 fopen_r=0 fopen_w=0 initmod=0 dlopen=0 bad=0 locks=0`；
+  `oneshot_ensure rc=1 step=2`；`oneshot_make_port rc=1`；`oneshot_boot rc=0 OK`；
+  输出 pack 的 STATE=OK/A/seq1；整个成功流程 `fsys_mount=0 sys_mount=0
+  sys_init_module=1 dlopen=1 fopen_w=2`。
+- 源码审计：glue 中**完全不存在** `wait_init`/`active_mount`/`fsys_mount`/
+  `A7R3P_FSYS_MOUNT_DEV_PATH`/`A7R3P_PRELOAD_INIT_*` 引用，无 `for (` / `while (`
+  循环；`try_init_once` 恰一次调用；`return finish(A7R3P_RES_ONESHOT_INIT_FAIL)`
+  位于 try 之后、ensure 之前；旧 `ExecTriggerSourceAudit` 顺序测试已改为
+  gate→-38→attempt_once→EXEC wait→try_init_once→(fail 18)→ensure→boot。
+  `try_init_once` 函数体：恰 1 次 `a7r3p_a7r3a_init(dev)`、1 个 `return 1`、2 个
+  `return 0`（NULL 参数守卫 + 失败）；无循环/无 wait_init/active_mount/early/
+  fsys_mount/get_drv/select_drive/睡眠/ensure/boot/init_module/dlopen；失败部分只有
+  uptime 读取与记录。`A7R3P_RES_ONESHOT_INIT_FAIL 18` 在 header 且与 16/17 不冲突。
+- ARM 静态审计：`a7r3p_a7r3a_try_init_once`/`a7r3p_a7r3a_init` 在 armed+unarmed
+  symtab 与 `.o` 中；`a7r3p_a7r3a_wait_init`/`a7r3p_a7r3a_active_mount_once`/
+  `a7r3p_a7r3a_early_probe_a` 不在；`/dev/mmcb` 字节不在两个 DSO 和 `.o`；旧
+  `/dev/mmc` 字符串计数=0。上述记录在 `build/persist-loader/port-artifacts.json`。
+- 既有 legacy host 用例（`waitinit`、`waitinit_mount`）保持通过（host 编译有
+  `A7R3P_PORT_HOST_TEST`）；它们不再代表设备路径。
+- `python -B persist/port/run_armed_smoke.py --check-only` rc0（新 pin）。
+
+### E) 风险 / 未验证
+
+- **完全未经设备验证**：本轮离线重建的两个 ARM DSO 没有上传/执行。真实相机上
+  `a7r3p_a7r3a_init()` 的单次尝试若在 EXEC 时 Fsys/SD 尚未就绪（例如 detail 10/11
+  或 maps/detail 4/5），会直接以 18 停止 —— **没有重试**，这正是本轮的设计目标
+  （避免之前的轮询/Fsys_Mount 扰动 Fsys）。用户应在正常 UI/SD 已挂载后再按 EXEC；
+  即便此时，一次 init 也只是把原来的“第一次尝试”提前，不保证一定 ready。
+- 一次 init 自身仍可能做 Fsys 调用（`get_mount_drives`、`get_drv("A:\\")`、
+  一次 `get_mutex`/`unlock`、`set_ctx` 等）和 maps 读取；它不调用 `Fsys_Mount`、
+  不 mount、不 sleep、不轮询。若该次 init 在某个 Fsys 调用中挂死，worker 仍会停住
+  （无超时/取消，UI 不受影响）——与之前一次 init 的固有风险相同。
+- 失败时仅 RAM 保证 `smoke_last_rc=18` 与 `g_init_diag`；若 `/tmp_bt` 不是 tmpfs
+  （正常 UI 尚未挂载）则**不写 marker**（符合既有 writer 安全规则），需 root 通过
+  /proc/PID/mem 读 BSS（offsets 见 C）。
+- `a7r3p_a7r3a_init()` 仍解析 `dev->fsys.fsys_mount = base+0x17121` 地址并存入
+  ops；设备代码中没有任何调用该指针的路径（legacy helper 编译掉了）。这是纯地址
+  计算，不是 mount 调用。
+- 当前 `host/replace_preload_armed_a7r3a.py` 未更新（旧 `edf2…` pin、旧 OLD_MD5，
+  且要求已有 /etc preload/文件；当前相机 `/etc` 无这些文件）。root 负责安装；
+  本候选的文件哈希/符号见上。不要用 `run_armed_smoke.py` 跑有效 SD（EMPTY fixture
+  only 警告未变）。
+- `struct a7r3p_a7r3a_fsys_ops`/`init_diag`/`smoke_detail`/marker buffer 布局本轮
+  **未改**（init_diag 88 B、smoke_detail 128 B、buffer 1024）。
+
+## 6.15 EXEC 后 no-Fsys 宽限 + acquire 精确失败快照（2026-12-23 第二轮；仅离线，**未设备验证**）
+
+> **SUPERSEDED by §6.16（2026-12-23 第三轮）**：§6.15 的 pin `fe1e…` 设备上 grace 1500 ms
+> 正常，但仍 detail11；精确快照显示 `acquire_fail_step=7 (DRIVE_ALLOWED)`、`fs_type=0`、
+> `name_len=14`，失败对象名是 **`/dev/nflasha23`** —— 播放照片后 A 盘是 nflash，SD 在别的
+> 盘符。§6.16 用 R3-style 全 mask 位扫描 + R3 PF 规则修复并追加扫描诊断字段；下面的
+> hash/布局数字为历史记录。
+
+**状态：仅源码 + host fake 执行 + ARM 只编译；本轮没有连接相机 / USB / SD，没有写 `/etc`，
+没有执行任何 ARM 产物。**
+
+**设备反馈（root 提供，非本 agent 上机）**：§6.14 的 pin `36f9…` 在用户正常查看多张 SD
+照片（SD 已挂载、原生 playback 工作）后按 EXEC：
+`EXEC_HIT_CS=2710`、`waitms=25130`、`hit1 count1`；`try_init_once attempts=1`、
+`init_elapsed_ms=90`、`last_fail_detail=11`、`init_ready=0`、`light/early/mount all 0`、
+`smoke_last_rc=18`。之后 USB 只读读取 A 盘字段全部有效（name `/dev/mmcb`、fs_type 3、
+PF 'E'、ctx=0x4acb688 可读 RW anon、state word=0x00010000 且 `&0x140=0`、published A、
+`pMmcb==pA`、lock_poisoned 隐含 0）。即：原生 playback 已挂载，detail11 发生在唯一一次
+init 内。假设是 EXEC hook 所在的 UI 回调/其它锁在瞬间竞争；**不盲目重试 Fsys**。
+
+本构建只做两件事（离线）：(1) EXEC hit 后、单次 `try_init_once` 前加**一次纯 nanosleep
+宽限 1500 ms**；(2) 在 `a7r3p_a7r3a_select_drive` / `a7r3p_port_acquire` 记录**精确的失败
+步骤**和已观测 raw snapshot（纯赋值，不增加任何 Fsys 调用、不改原行为）。仍然恰好一次
+`a7r3p_a7r3a_init()` 尝试、无重试、无 light、无 early get_drv、无 Fsys_Mount、device glue
+不引用 wait_init/active_mount。
+
+### A) 实现
+
+- **宽限**：`a7r3a_port_preload.c` 新宏
+  `A7R3P_PRELOAD_POST_EXEC_GRACE_MS`（默认 **1500u**，`#ifndef` 可编译覆盖）。
+  `a7r3p_a7r3a_wait_exec_trigger()` 返回成功后（EXEC hit 已发生），glue 先把宏值/结果
+  记到 BSS `a7r3p_g_post_exec_delay_ms` / `a7r3p_g_post_exec_delay_rc`，然后调用
+  `a7r3p_a7r3a_post_exec_delay(1500)` **一次**，之后才调用 `try_init_once()` **一次**。
+  `a7r3p_a7r3a_post_exec_delay(uint32_t ms)` 是纯 no-Fsys helper：只调用
+  `a7r3p_sleep_ms_exact(ms)`（ARM 反汇编显示内联为 `svc #0`，r7=0xa2 nanosleep，无任何
+  `bl`/call；EINTR 用 kernel remainder 续睡；ms==0 直接返回）；不读 maps、不碰 Fsys/SD/
+  lock/dev 状态。返回 0 表示完整睡满，-1 表示 nanosleep 失败；失败是 best-effort：
+  记录 `post_exec_delay_rc=-1`，但那一次 init 仍只做一次（不重试/不额外等待）。
+  `init_diag.at_boot_cs` 现在应约等于 `exec_hit_cs + 1500ms`（`/proc/uptime` 百分秒）。
+  宽限期间不调用 `try_init_once`/init/ensure/boot/dlopen/init_module。
+- **补偿拷贝**：`try_init_once()` 入口会清空整个 `init_diag`（防 stale），因此 glue 在它
+  返回后立刻把 `post_exec_delay_ms/rc` 写入 `a7r3p_g_init_diag`（成功、失败两路），再由
+  `armed_smoke_finish()` 复制进 `smoke_detail` 与 marker。
+- **失败快照（无行为变化）**：
+  * `struct a7r3p_a7r3a_dev` 末尾追加 10 个字段（`select_fail_step`、`acquire_fail_step`、
+    `acquire_get_drv_rc`、`acquire_drv_ptr`、`acquire_mutex_id`、`acquire_fs_type`、
+    `acquire_pf`、`acquire_name_len`、`acquire_state_word`、`acquire_ctx_ptr`）；
+    `sizeof(dev)` 24772 → **24812 (0x60ec)**。
+  * 新增 static `a7r3p_acquire_snapshot_reset(dev)` 在每个 `select_drive` 和每个
+    `acquire` 入口清零快照（`acquire_mutex_id=-1`，其余 0）。新增 static
+    `a7r3p_a7r3a_copy_acquire_diag(dev, diag)` 在 `try_init_once()` 的**成功和失败两路**
+    各调用一次，把 dev 快照复制到 diag（`acquire_lock_poisoned = dev->lock_poisoned ? 1 : 0`；
+    `-O2` 下被内联）。
+  * `a7r3p_port_acquire()` 按原检查顺序记录观测值并在每个失败点写
+    `dev->acquire_fail_step = A7R3P_ACQ_FAIL_*`；所有原 goto/return/poison/unlock 行为
+    保持。额外开销只有 plain stores/loads，**没有新增 get_drv/get_mutex/unlock/set_ctx/
+    maps_load/任何 Fsys 调用**（源码审计断言每 acquire 仍恰好 1 次 get_drv、1 次
+    get_mutex、1 次 set_ctx，0 次 get_mount_drives/unlock_dev）。
+  * `a7r3p_a7r3a_select_drive()` 每个失败出口写 `dev->select_fail_step = A7R3P_SEL_FAIL_*`；
+    成功时保持 0。`release` 失败（原 detail13）同时写 acquire_step=15 / sel_step=7。
+  * 失败时“已观测到的值”保留；失败点之后尚未读的字段保持 reset 值（0；mutex_id -1）。
+    例如 state busy 时 pf/ctx 未读 → 0；ctx 失败时 pf 未读 → 0；pf mismatch 时 pf 已读 →
+    65 且 ctx ptr 非 0。成功时 step=0 且快照仍保留观测值（可核对成功时的 fs_type/PF/state）。
+- **步骤表（`A7R3P_ACQ_FAIL_*`，写入 `acquire_fail_step`）**：
+  `0` none；`1` get_drv rc!=0 或 drv==NULL；`2` drv 不满足 maps_readable(DRV_MIN_READABLE)；
+  `3` 读取 driver name 失败；`4` get_mutex<0（原语义：lock_poisoned=1 → select detail12）；
+  `5` name 长度被拒；`6` drv+0x920 fs_type 不可读；`7` drive_allowed(name,fs_type) 拒绝；
+  `8` state_ptr 字段不可读；`9` state_ptr NULL 或 state word 不可读；`10` state word &
+  0x140 != 0（busy）；`11` ctx 指针字段不可读；`12` ctx NULL 或不可读；`13` PF 字节不可读；
+  `14` PF != 'E'；`15` 验证成功后 release 失败（detail13）；`16` 参数/letter/ops 缺失前置
+  条件；`17` acquire 内部 maps_load 失败（原 detail11）。  
+  `A7R3P_SEL_FAIL_*`（`select_fail_step`）：`0` none；`1` 入口 lock_poisoned；`2` FAT 门；
+  `3` 必需 ops 缺失；`4` select maps_load 失败；`5` get_mount_drives 无 A bit；`6` acquire
+  失败；`7` acquire 成功后 release 失败。
+
+### B) 诊断布局（追加；旧字段偏移不变）
+
+- `struct a7r3p_a7r3a_init_diag`：88 → **140 B**。追加：
+  `select_fail_step@88`、`acquire_fail_step@92`、`acquire_get_drv_rc@96`、
+  `acquire_drv_ptr@100`、`acquire_mutex_id@104`、`acquire_fs_type@108`、
+  `acquire_pf@112`、`acquire_name_len@116`、`acquire_state_word@120`、
+  `acquire_ctx_ptr@124`、`acquire_lock_poisoned@128`、`post_exec_delay_ms@132`、
+  `post_exec_delay_rc@136`。
+- `struct a7r3p_a7r3a_smoke_detail`：128 → **180 B**。旧字段 0..127 完全不变；新字段同序
+  追加 `@128..@176`（`select@128 acq@132 get_drv_rc@136 drv_ptr@140 mutex@144 fs@148
+  pf@152 name_len@156 state@160 ctx@164 lock@168 delay_ms@172 delay_rc@176`）。
+- glue `a7r3p_armed_smoke_finish()` 复制全部 13 个新 diag 字段到 smoke_detail。
+- marker：在既有块之后仅当任一新字段非零时追加（新 literals）：
+  `ACQ_FAIL_STEP=`、`SEL_FAIL_STEP=`、`ACQ_GET_DRV_RC=`、`ACQ_DRV_PTR=`、`ACQ_MUTEX_ID=`、
+  `ACQ_FS_TYPE=`、`ACQ_PF=`、`ACQ_NAME_LEN=`、`ACQ_STATE_WORD=`、`ACQ_CTX_PTR=`、
+  `ACQ_LOCK_POISONED=`、`POST_EXEC_DELAY_MS=`、`POST_EXEC_DELAY_RC=`。  
+  marker buffer 1024 → **2048**；所有字段最大宽度实测 **1122 B**（hostsim `smokeresult_maxfields`
+  字节精确验证）。失败且 `/tmp_bt` 非 tmpfs 时仍不写文件，快照只在 RAM（`g_init_diag`）。
+  `ACQ_*` 为无符号十进制（drv/ctx ptr 若最高位为 1 会显示为负数，按 32-bit 原值解释）；
+  `ACQ_GET_DRV_RC`/`ACQ_MUTEX_ID`/`POST_EXEC_DELAY_RC` 为 signed。
+
+### C) 新 pin / artifacts / 符号（覆盖 §6.14 C）
+
+- ARMED smoke DSO：**215,360 B**，sha256
+  `fe1e6b369ba48ebf9a5a79feebd74bd85d9a64352608cbdcc462bd1eb4c5d121`
+- unarmed DSO：**206,040 B**，sha256
+  `7dc84ab43f9468cbcc5e96b8c62e83ea64a754c0d480b8fe90ba3b380cabe774`
+- `a7r3a_port.o`：**184,552 B**，sha256
+  `405564adfcfa872c5d00d8525df1831a864427bfde7e663d9ce0aaa06cf0ffa9`
+- `port-artifacts.json` sha256 `7848d22f68671426ccde65813bd9ad3a66dcb1a06a1b93a268571bfc77b868b2`；
+  `candidate_loader.oneshot` 追加 `post_exec_grace_ms=1500`、`post_exec_grace_no_fsys=true`、
+  `post_exec_grace_before_single_init=true`、`acquire_failure_snapshot=true`、
+  `acquire_fail_step_codes`、`smoke_detail_layout`、`marker_buffer_bytes=2048`、
+  `marker_max_bytes=1122`；`diag_layout` 更新到 140 B。armed_symbols 加
+  `a7r3p_a7r3a_post_exec_delay`、`a7r3p_g_post_exec_delay_ms/_rc`。
+- `run_armed_smoke.py`：`PIN_SIZE=215360`、`PIN_SHA256=fe1e6b36…`；期望 token 增加
+  `ACQ_FAIL_STEP=`/`SEL_FAIL_STEP=`/`POST_EXEC_DELAY_MS=`；保留对 `/dev/mmcb`、
+  `a7r3p_a7r3a_wait_init` 的拒绝；`--check-only` rc0。
+- 新 ARMED 符号（DSO-relative）：
+  * `a7r3p_g_exec_diag` **+0x42078**（32）；`a7r3p_g_init_diag` **+0x420ac**（140）；
+    `a7r3p_g_smoke_last_rc` +0x4209c；`smoke_total_ms` +0x42098；`init_ready` +0x420a8；
+    `g_post_exec_delay_ms` +0x420a0；`g_post_exec_delay_rc` +0x420a4；`g_boot` +0x42138；
+    `exec_hit_count` +0x42144；`exec_hit_flag` +0x42148；
+  * `a7r3p_g_port_dev` +0x3bf8c（**0x60ec = 24812 B**）；`entry_cs` +0x3bf88；
+    `attempt_once` +0x3bf84；
+  * `a7r3p_a7r3a_try_init_once` **+0x1431c（size 676）**；`a7r3p_a7r3a_init` +0x12d90
+    （1324）；`a7r3p_a7r3a_post_exec_delay` **+0x18eac（size 208）**；`device_attempt`
+    **+0x10d30（size 476）**；hooks +0x145c1/+0x145c9（奇数 Thumb）；`vu2_classify`
+    +0x145f8；`vu2_patch_words` +0x14668；`wait_exec_trigger` +0x14744（1512）。
+  * 反汇编核对：`a7r3p_device_attempt` 的 `bl` 依次为 `uptime_cs`、`wait_exec_trigger`、
+    **`a7r3p_a7r3a_post_exec_delay`**、`try_init_once`、`ensure_tmp_bt`、`make_port`、
+    `a7r3p_boot`、`uptime_cs`、`armed_smoke_finish`；`try_init_once` 仍只 `bl`
+    `a7r3p_read_text` ×3 + `a7r3p_a7r3a_init` ×1（copy helper 内联）；`post_exec_delay`
+    函数内 0 个 `bl`，只有内联 nanosleep `svc #0`。两个 DSO 的 symtab 仍无
+    `a7r3p_a7r3a_wait_init`/`active_mount_once`/`early_probe_a`，字节仍无 `/dev/mmcb`。
+
+### D) 离线测试
+
+- `tests/test_persist_port.py`：port 模块 **97 tests OK**（原 88，+9）；全仓 **673 tests OK**
+  （原 664，+9）。
+- 新增 `PostExecDelayTests`（hostsim `postexecdelay`）：
+  * `postexec_delay`：`rc=0 sleep_calls=1 requested_ms=1500`，`get_mounts/get_drv/get_mutex/
+    unlock/set_ctx/fsys_mount/sys_mount/sys_open/fopen_w/initmod/dlopen` 全 0，bad=0 locks=0。
+  * `postexec_delay_eintr`：`rc=0 sleep_calls=2 requested_ms=2250`（1500 + kernel remainder
+    750），Fsys/睡眠期间计数全 0。
+  * `postexec_delay_fail`：`rc=-1 sleep_calls=1 requested_ms=1500`，Fsys 全 0；
+    `postexec_delay_zero`：`rc=0 sleep_calls=0 requested_ms=0`。
+- `OneShotInitTests` 新增 4 个精确失败步用例（hostsim `oneshot`）：
+  * `oneshot_fail_state_busy`：`detail=11 sel_step=6 acq_step=10 get_drv_rc=0 drv_ptr>0
+    mutex_id=500 fs_type=3 pf=0 name_len=12 state_word=320 ctx_ptr=0 lock_poisoned=0`；
+    `get_mounts=get_drv=get_mutex=unlock=1 set_ctx=0 fsys_mount=0 sleeps=0`（detail11，非12）。
+  * `oneshot_fail_ctx_invalid`（ctx 指针=NULL）：`detail=11 sel=6 acq=12 mutex=500 fs=3
+    pf=0 name_len=12 state_word=0 ctx_ptr=0 lock=0`。
+  * `oneshot_fail_pf_mismatch`（PF='A'）：`detail=11 sel=6 acq=14 mutex=500 fs=3 pf=65
+    name_len=12 state_word=0 ctx_ptr>0 lock=0`。
+  * `oneshot_fail_get_mutex`（get_mutex=-2）：`detail=12 sel=6 acq=4 get_drv_rc=0 drv_ptr>0
+    mutex_id=-2 fs=0 pf=0 name_len=12 state=0 ctx=0 lock_poisoned=1`；unlock=0（无 id 可解锁，
+    fake locks=1），其余 Fsys/睡眠/模块计数与之前一致。
+  * 既有失败用例补断言：no-A → `sel=5 acq=0 mutex_id=-1`；get_drv 失败 → `sel=6 acq=1
+    get_drv_rc=-1 drv_ptr=0 mutex_id=-1`；TNTFS → `sel=6 acq=7 fs_type=16 mutex_id=500
+    name_len=12`（fail 在 PF/state/ctx 之前故为 0）。
+  * 成功用例快照：`sel=0 acq=0 get_drv_rc=0 drv_ptr>0 mutex_id=500 fs_type=3 pf=69
+    name_len=12 state_word=0 ctx_ptr>0 lock=0`（host fake A 盘）；其后 ensure/make_port/boot
+    OK、STATE OK、init_module=1、dlopen=1、fsys_mount 全程 0。
+  * 布局：`init_diag=140` offsets 88..136；`smoke_detail=180`（旧 0..127 不变，新 128..176）；
+    max marker **1122 B** 字节精确；buffer 2048 源审计。
+- 源码审计：glue 宏默认 1500，`wait_exec_trigger → post_exec_delay → try_init_once` 顺序
+  （delay 恰一次，两者之间无 Fsys/init/ensure/boot/dlopen 调用）；`post_exec_delay` 函数体
+  只调用 `a7r3p_sleep_ms_exact(ms)` 且无 fsys/maps/dev/open 等；acquire 每个 `A7R3P_ACQ_FAIL_*`
+  赋值/观测字段存在、每 acquire 的 Fsys 调用计数不增加；select 每 `A7R3P_SEL_FAIL_*` 存在；
+  `try_init_once` 两路调用 copy helper；glue 复制 13 个新 diag 字段；13 个 marker literal 存在。
+- `python -B persist/port/run_armed_smoke.py --check-only` rc0（新 pin）。
+
+### E) 风险 / 未验证
+
+- **完全没有设备验证**；本轮未连接相机/USB/SD、未写 `/etc`。这是下一次 targeted 实验候选；
+  root 负责更新/使用安装脚本（`host/install_preload_a7r3a.py` 当前仍是上一版 `36f9…` 的 pin，
+  `host/replace_preload_armed_a7r3a.py` 更旧；本 agent 未改 host 脚本）。
+- 宽限为 1500 ms 纯 nanosleep（一次 + EINTR remainder），**不保证** UI 锁/回调一定结束；
+  若 EXEC 时 detail11 不是瞬态竞争，仍会失败，但新的 `ACQ_FAIL_STEP` + raw snapshot 会指出
+  具体是哪一步（如 state busy=10、ctx=12、pf=14、get_drv=1 …）。
+- 宽限期间零 Fsys；但 EXEC hit 发生在 `wait_exec_trigger` 轮询循环里（该循环仍在每个
+  200 ms 轮次检查 atomic flag + 读 `/proc/self/maps`；它从不碰 Fsys）。hit 后立刻退出
+  该循环并睡眠 1500 ms，期间无 maps/Fsys 轮询。若 `nanosleep` 失败，只记录 rc=-1，仍只
+  做一次 init。
+- 快照字段只有 32-bit 地址（ARM 是 32-bit，故为完整指针值）；名称本身不存，只存
+  `name_len`；失败点之后尚未读的原始字段为 0/-1（不是额外读取）。`ACQ_*` 仅诊断，不改变
+  detail/poison/unlock 语义；没有增加 `Fsys_Mount` 或任何 mount/format/unmount。
+- 成功后 `acquire_fail_step=0` 且快照保留；`smoke_last_rc` 仍为 boot 返回码（如 0/5/10…），
+  失败时仍为 18。`/tmp_bt` 非 tmpfs 时仍无文件 marker（仅 RAM）。
+- `init_diag` 88→140、`smoke_detail` 128→180、`port_dev` 0x60c4→0x60ec、marker buffer
+  1024→2048（max 1122）；所有旧字段偏移未变。若 root 的 host 读取脚本硬编码旧大小，需按
+  新 offsets 更新（见 C / port-artifacts.json）。
+
+## 6.16 Drive-letter 全扫描（R3-style）+ R3 PF 规则（2026-12-23 第三轮；仅离线，**未设备验证**）
+
+**状态：仅源码 + host fake 执行 + ARM 只编译；本轮没有连接相机 / USB / SD，没有写 `/etc`，
+没有执行任何 ARM 产物。**
+
+**设备诊断（root 提供）**：§6.15 的 pin `fe1e…` 设备上 1500 ms grace 正常，但 one-shot
+仍 detail11。精确快照：`select_fail_step=6`、`acquire_fail_step=7 (DRIVE_ALLOWED)`、
+`get_drv_rc=0`、`drv_ptr=0x04af5f50`、`mutex_id=4`、`fs_type=0`、`pf=0`、`name_len=14`、
+`state_word=0`、`ctx=0`。读失败对象名字（drv+0x954）为 **`/dev/nflasha23`**。即：用户播放
+SD 照片后 `get_drv("A:\\")` 返回的是内部 flash，SD `/dev/mmc*` 在另一个盘符。**硬编码 A 是
+真正的 bug**。R3 loader 的做法是遍历 `get_mount_drives()` 的所有 set bits、逐盘 get_drv、
+按 `/dev/mmc` 名字筛出 SD；本构建采用同样思路，并保留 §6.15 的 1500 ms 纯 nanosleep grace、
+EXEC-only 触发、恰好一次 `try_init_once`、无轮询/无 active mount/wait_init。
+
+### A) 实现
+
+- **`a7r3p_a7r3a_select_drive()`（全 mask 位扫描）**：
+  * 读一次 `get_mount_drives()` 得 mask，写入 `dev->scan_mask`，`scan_bit_count=0`。
+    `mask==0` → 原样 detail10、`select_fail_step=5 (SEL_FAIL_NO_A)`、返回 0。
+  * `for (idx = 0u; idx <= 25u; idx++)`（A..Z）：对每个 set bit `letter='A'+idx`，
+    `scan_bit_count++`，调用 `a7r3p_port_acquire(dev, letter, ...)`（**不再是固定 A**）。
+  * 候选被拒（非 mmc / 非 FAT3 / 校验失败）且 `lock_poisoned==0`：该候选已在 acquire 里
+    正确 `unlock`，**`continue;` 扫描下一个 set bit**（不会因为 A 是 nflash 就停）。
+  * 第一个通过完整严格校验的候选即 SD：`selected=1`、`drive_index=(int)idx`、
+    `drive_letter=letter`、`pf_letter=pf`（acquire 返回值）、`dev_name/name_len/fs_type`
+    复制自该对象；随后 release（unlock）→ 成功返回 1。
+  * acquire 失败且 `lock_poisoned==1`（get_mutex<0 / 不可读锁状态）：poison sticky →
+    **停止扫描**，`select_fail_step=6`，detail12，返回 0。
+  * release 失败（验证成功后解锁失败）：`acquire_fail_step=15`、`select_fail_step=7`、
+    detail13、`selected=0`，返回 0。
+  * 所有 set-bit 候选都失败（未 poison）：detail **11**、`select_fail_step=6`，acquire
+    快照保留**最后一个**被拒候选的观测值（含 `acquire_letter`）；返回 0。`scan_bit_count`
+    为实际检查过的 set-bit 数，`scan_mask` 为原始 mask。
+  * scan / acquire 只做校验用的 Fsys 读取（`get_mount_drives`、逐候选 `get_drv`/`get_mutex`/
+    name/fs_type；只有通过 `drive_allowed` 的候选才会继续读 state/ctx）；**select_drive 里
+    没有任何 fopen/fread/fwrite/fsfirst/fsnext**；被拒候选没有文件 I/O。
+- **PF 规则（R3）**：`acquire` 在通过 state/ctx 校验后读 `drv+0x0a`：若为 `'A'..'Z'` 就作为
+  `pf`，否则 `pf = letter`（候选盘符）；记录到 `dev->acquire_pf` 并返回。**旧“必须等于 'E'”
+  的失败门已删除**（`A7R3P_ACQ_FAIL_PF_MISMATCH=14` 仅保留编号、不再产生）。`acquire` 的
+  `set_ctx(ctx)` 仍只在校验通过后调用一次，unlock 仍恰好一次。
+- **其它硬编码 A/E 清除**：
+  * `a7r3p_dir_has()` 不再要求 `drive_letter=='A' && pf_letter=='E'`；改为要求
+    `a7r3p_a7r3a_drive_is_allowed(dev)`（selected + FAT confirmed + `/dev/mmc*` +
+    fs_type 0x03）且 `drive_letter`/`pf_letter` 在 'A'..'Z'，然后 pattern 用
+    `dev->pf_letter` 构建（任意选中 PF）。
+  * `read_file`/`write_file`/`path_exists` 原本就用 `dev->drive_letter` 重新 acquire、
+    用返回的 `pf` 构建路径/模式（现在自然支持任意盘符/PF）；`drive_is_allowed`/`sd_available`
+    已不依赖 A。`a7r3p_a7r3a_drive_allowed` 仍是 `/dev/mmc*` 前缀 + FAT3 的唯一文件 I/O 门。
+  * `A7R3P_A7R3A_SD_DRIVE_LETTER/INDEX/PF_LETTER` 宏保留但仅供 legacy host-only
+    wait_init/early-probe/旧注释/测试引用；**设备扫描不再使用它们**（host legacy 代码仍按
+    旧 A-only mask 逻辑，编译在 `#ifndef A7R3P_PORT_HOST_TEST` 之外）。
+- **未改变**：EXEC wait/hook、1500 ms no-Fsys grace、单次 `try_init_once`、失败 rc18、
+  ensure/boot 策略、所有既有安全检查；`fsys_mount` 仍只在 host-only legacy helper 中调用。
+- **新 dev 字段**：`acquire_letter`（最近一次 acquire 的候选盘符）、`scan_bit_count`、
+  `scan_mask`；`sizeof(dev)` 24812 → **24824 (0x60f8)**。
+
+### B) 诊断布局（追加；旧字段偏移不变）
+
+- `init_diag`：140 → **160 B**。在既有的 `post_exec_delay_rc@136` 后追加：
+  `acquire_letter@140`、`selected_letter@144`、`selected_pf@148`、
+  `scan_bit_count@152`、`scan_mask@156`。  
+  `selected_letter/selected_pf` = 成功选中的 `dev->drive_letter/pf_letter`（失败/未选为 0）；
+  `acquire_letter` = 最后一次 acquire 尝试的候选盘符 ASCII（失败时即最后被拒候选；
+  mask==0 时为 0）；`scan_bit_count` = 检查过的 set-bit 数；`scan_mask` = 原始
+  get_mount_drives() mask。
+- `smoke_detail`：180 → **200 B**；新字段在 `@180..@196`：
+  `acquire_letter@180 selected_letter@184 selected_pf@188 scan_bit_count@192 scan_mask@196`。
+- marker 在 ACQ/delay 块之后、仅当任一扫描字段非零时追加：
+  `ACQ_LETTER=`、`SELECTED_LETTER=`、`SELECTED_PF=`、`SCAN_BIT_COUNT=`、`SCAN_MASK=`
+  （十进制；letter/PF 为 ASCII 码，如 B=66、F=70）。marker buffer 仍 2048；全字段最大
+  宽度实测 **1241 B**（hostsim `smokeresult_maxfields` 字节精确）。失败且 `/tmp_bt` 非
+  tmpfs 时仍不写 marker，扫描诊断只在 RAM 的 `g_init_diag`（root 用 /proc/PID/mem 读）。
+- 之前所有字段/偏移（`ACQ_FAIL_STEP@92`、`ACQ_GET_DRV_RC@96`、`ACQ_MUTEX_ID@104`、
+  `ACQ_FS_TYPE@108`、`ACQ_PF@112`、`ACQ_NAME_LEN@116`、`ACQ_STATE_WORD@120`、
+  `ACQ_CTX_PTR@124`、`ACQ_LOCK_POISONED@128`、`POST_EXEC_DELAY_MS@132` 等）均未变。
+- 设备失败时用 `ACQ_LETTER` 可知道最后检查的是哪个候选；用 `ACQ_NAME_LEN`/`ACQ_FS_TYPE`/
+  `ACQ_PF`/`ACQ_MUTEX_ID` 可判断它是否是 nflash（例如 name_len=14、fs_type=0、pf=0 即
+  `/dev/nflasha23` 的典型模式）——但这只是长度/值，**不存名字字符串**（不额外读名字；
+  名字本身仍只在 dev->dev_name 里，成功选中时可从内存读）。
+
+### C) 新 pin / artifacts / 符号（覆盖 §6.15 C）
+
+- ARMED smoke DSO：**223,436 B**，sha256
+  `d6ed04913e9d0ef962e6e473e8a036aaa596eefb3da11aac86d3c3b1c9ff24d1`
+- unarmed DSO：**214,280 B**，sha256
+  `d699d73313452e0f37939d44a7263e4839b13b78469506c1ef54573523ebabdf`
+- `a7r3a_port.o`：**193,672 B**，sha256
+  `5479242fc3881c14d672fcea22bf22464c599c3ce005c06726377d76427d1998`
+- `port-artifacts.json`：12,329 B，sha256
+  `707c9627dee367ad0c9c9d4e23c57b9895b135a84eac19d4f074ec051cb8913f`；
+  `candidate_loader.oneshot` 加 `drive_letter_scan`（scope/枚举/PF 规则/无候选文件 I/O/
+  新字段）、`diag_layout` 160 B、`smoke_detail_layout` 200 B、`marker_max_bytes=1241`；
+  `armed_symbols` 加 `a7r3p_a7r3a_select_drive`、`a7r3p_port_acquire`（实际报告以测试
+  生成的 port-artifacts.json 为准）。
+- `run_armed_smoke.py`：`PIN_SIZE=223436`、`PIN_SHA256=d6ed0491…`；gate 增加
+  `ACQ_LETTER=`/`SELECTED_LETTER=`/`SELECTED_PF=`/`SCAN_BIT_COUNT=`/`SCAN_MASK=` 期望
+  token；仍拒绝 `/dev/mmcb` 与 wait_init 符号；`--check-only` rc0。
+- 新 ARMED 符号（DSO-relative）：
+  * `a7r3p_g_exec_diag` **+0x42814**（32）；`a7r3p_g_init_diag` **+0x42848**（160）；
+    `a7r3p_g_smoke_last_rc` +0x42838；`smoke_total_ms` +0x42834；`init_ready` +0x42844；
+    `g_post_exec_delay_ms` +0x4283c；`g_post_exec_delay_rc` +0x42840；`boot` +0x428e8；
+    `exec_hit_count` +0x428f4；`exec_hit_flag` +0x428f8；
+  * `a7r3p_g_port_dev` **+0x3c71c（0x60f8 = 24824 B）**；`entry_cs` +0x3c718；
+    `attempt_once` +0x3c714；
+  * `a7r3p_a7r3a_try_init_once` +0x14430（756）；`init` +0x12e60（1324）；
+    `a7r3p_a7r3a_select_drive` **+0x12720（752）**；`a7r3p_port_acquire`
+    **+0x12a10（1104）**；`a7r3p_a7r3a_post_exec_delay` +0x1963c（208）；
+    `device_attempt` +0x10d74（476）；hooks +0x14725/+0x1472d（Thumb）；`vu2_classify`
+    +0x1475c；`vu2_patch_words` +0x147cc；`wait_exec_trigger` +0x148a8（1512）。
+  * 反汇编核对：`device_attempt` 的 `bl` 仍为 uptime_cs → wait_exec_trigger →
+    post_exec_delay → try_init_once → ensure_tmp_bt → make_port → boot → uptime_cs →
+    armed_smoke_finish；`try_init_once` 仍只 `bl` read_text ×3 + `a7r3p_a7r3a_init` ×1；
+    `post_exec_delay` 0 个 `bl`（仅内联 nanosleep svc）；`select_drive` 的 `bl` 是
+    maps_load → 间接 get_mount_drives → `a7r3p_port_acquire` → 间接 unlock_dev（release），
+    **没有 fopen/fsfirst/fsread/fsnext**；`port_acquire` 只有 read_text、maps_readable、
+    read_cstr、device_name_allowed 及 4 个间接 Fsys 调用（get_drv/get_mutex/set_ctx/unlock；
+    get_mutex 失败等路径不调用其余）。两个 DSO 仍无
+    `a7r3p_a7r3a_wait_init`/`active_mount_once`/`early_probe_a` 符号、无 `/dev/mmcb` 字节，
+    唯一 undefined 仍 weak `pthread_create`。
+
+### D) 离线测试
+
+- port 模块 **103 tests OK**（原 97，+6）；全仓 **679 tests OK**（原 673，+6）。
+- 新 `DriveScanTests`（hostsim `drive_scan`，real `try_init_once`/`select_drive`/`acquire`）：
+  * `scan_success_mixed`：A=`/dev/nflasha23` fs0，B=`/dev/mmcb` fs3 **PF='F'**，
+    mask=3 → **选中 B，PF 'F'**：`rc=1 selected=1 attempts=1 detail=0 start_cs=100000
+    ready_cs=100000`；`get_mounts=1 get_drv=2 get_mutex=2 unlock=2 set_ctx=1 fsys_mount=0
+    sys_mount=0 sleeps=0 fopen_r=0 fopen_w=0 initmod=0 dlopen=0 bad=0 locks=0
+    fsfirst=0 fsnext=0`；`acq_sel_step=0 acq_fail_step=0 acq_get_drv_rc=0 acq_mutex_id=501
+    acq_fs_type=3 acq_pf=70 acq_name_len=9 acq_state_word=0 acq_lock_poisoned=0
+    acq_letter=66(='B') selected_letter=66 selected_pf=70 scan_bit_count=2 scan_mask=3`。
+    nflash 候选只被 get_drv/get_mutex/name/fs_type 校验并 unlock；没有任何文件 I/O。
+  * `scan_fail_nflash_only`：A=`/dev/nflasha23` fs0，仅 mask bit0 → `rc=0 selected=0
+    detail=11 sel_step=6 acq_step=7 get_drv_rc=0 mutex=500 fs=0 pf=0 name_len=14
+    state=0 ctx=0 lock=0 acq_letter=65 selected_letter=0 selected_pf=0 scan_bit_count=1
+    scan_mask=1`；`get_drv=get_mutex=unlock=1 set_ctx=0 fopen_r=fopen_w=0 initmod=0
+    dlopen=0 fsfirst=fsnext=0 bad=0 locks=0`。安全失败。
+  * `scan_pf_fallback_success`：B mmc fs3 原始 PF='?'（非法）→ R3 回退为盘符 'B'(66)：
+    `selected_letter=66 selected_pf=66 acq_pf=66 acq_letter=66 acq_mutex_id=501
+    acq_fs_type=3 acq_name_len=9 scan_bit_count=2 scan_mask=3`，选中成功。
+  * `test_full_boot_from_b_mmc_with_pf_f_completes_policy_path`：带 pack 运行
+    ensure_tmp_bt → make_port → boot（fake 文件 API 只接受 SD 盘 index=1 的有效 PF 'F'，
+    任何 nflash/drive A 前缀都会 g_bad++ 或失败）→ `scan_boot_mixed ensure=1 make_port=1
+    boot_rc=0 OK bad=0 locks=0 initmod=1 dlopen=1 fopen_w>0 fopen_r>0 fsfirst>0`；输出
+    pack 的 STATE=OK/A/seq1。**full boot 全程没有触碰 nflash 文件 I/O**。
+- 既有 `SelectTests` 更新为新语义：A TNTFS 被拒后继续到 B（`/dev/mmcblk1`）并选中
+  （get_drv/mutex/unlock=2、set_ctx=1、get_mounts=1）；仅 B bit 的 mask 选 B；
+  PF 测试把 `'E','A','B','F'` 全部接受（各自 pf_letter），`'?'`/`'a'` 回退到 `'A'`。
+- `OneShotInitTests` 更新：F1 改为 mask==0 → detail10/sel5/acq0/scan 全 0；F6 改为
+  PF '?' 回退成功（rc1 selected1 acq_pf=65 selected_letter=65 selected_pf=65
+  scan_bit_count=1 scan_mask=1）；新增 `test_scan_fields_for_oneshot_cases` 校验各失败/
+  成功用例的 acq_letter/selected_letter/selected_pf/scan_bit_count/scan_mask；原有
+  get_drv/fs_type/state/ctx/get_mutex 精确步用例保持通过。
+- 源码审计：select_drive 含 `for (idx = 0u; idx <= 25u; idx++)`、mask 位测试、
+  `letter=(char)('A'+idx)`、`scan_bit_count++`、非 poison `continue;`、按实际 idx/letter/pf
+  赋值；select body 无 SD_DRIVE_LETTER/SD_DRIVE_INDEX/SD_PF_LETTER 常量、无
+  fopen/fread/fwrite/fsfirst/fsnext/fsync；`dir_has` 用 `drive_is_allowed(dev)` 和 A..Z
+  PF 范围；acquire 中 PF_MISMATCH 赋值不再存在、存在 `pf = letter` 回退；新诊断字段
+  copy/glue/marker literal 全部检查；每 acquire 的 Fsys 调用计数不变。
+- 布局测试更新：init_diag 160 B（新 offset 140..156）、smoke_detail 200 B（180..196）、
+  marker 全字段 max **1241 B** 字节精确；marker buffer 2048。
+- `run_armed_smoke.py --check-only` rc0（新 pin）。
+
+### E) 风险 / 未验证
+
+- **完全未经设备验证**；本轮未连接相机/USB/SD、未写 `/etc`，未改 host 脚本。
+- 新扫描按用户明确指示会对**每个 set bit（包括 nflash 候选）**调用 Fsys get_drv/
+  get_mutex/name/fs_type 读取；这是之前“绝不碰 nflash”规则的**有意放宽**，仅限这些校验
+  读取和一次 unlock；**绝不对被拒候选做 fopen/fread/fwrite/fsfirst/fsnext**。只有在
+  `drive_allowed`（`/dev/mmc*` + fs_type3）通过后才读 state/ctx。真实相机上 nflash 的
+  get_drv/get_mutex 是否有副作用/耗时未知（R3 同样按名筛选，预期只是普通校验）。
+- get_mutex<0 或释放失败仍按原语义 poison 并停止扫描（detail12/13）；只是普通拒绝
+  （非 mmc/非 FAT3/state/ctx 等）才继续。若所有候选都失败 → detail11、`select_fail_step=6`；
+  `acquire_letter/ACQ_*` 给出最后候选的观测值，帮助判断是 nflash 还是 SD 校验失败。
+- 多个有效 `/dev/mmc*` FAT 候选时选**升序第一个**；双 SD/其它槽未设备验证。PF 若为
+  非 A..Z 就回退盘符；若对象给了一个“合法但错误的字母”，路径会按它构建并可能失败——
+  与 R3 规则相同，未设备验证。
+- 设备成功后 `selected_letter/selected_pf` 应在 diag/marker 可见（如 B/F）；失败时可用
+  `ACQ_LETTER/ACQ_NAME_LEN/ACQ_FS_TYPE/ACQ_PF/ACQ_MUTEX_ID` 判断最后拒绝对象。
+  `g_init_diag` 新布局 160 B；root 的 /proc/mem 读取 offsets 见 C。
 
 ## 7. 复现（离线；不执行 ARM 产物）
 

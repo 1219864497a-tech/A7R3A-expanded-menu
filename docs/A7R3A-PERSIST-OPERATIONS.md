@@ -6,16 +6,18 @@
 ## 0. 当前安装状态（2026-12-23 晚）
 
 - `/etc/ld.so.preload`：内容 `/etc/A7R3PRE.SO\n`
-- `/etc/A7R3PRE.SO`：**R3 式 EXEC 触发 ARMED loader**，182,160 B，SHA-256
-  `ea7a4e7fbcc787171bcec5db7e946bb5ee131314c49977ce1d1021f709119908`
-  （冷启动只安装 `CertificationLogo` 的 RAM 钩子，按 EXEC 后才访问 SD/Fsys；
-  备份在 `build\persist-loader\pin-ea7a4e7f-exec-trigger-20261223\`）
+- `/etc/A7R3PRE.SO`：**最终成功的 EXEC 触发 ARMED one-shot loader**，223,436 B，SHA-256
+  `d6ed04913e9d0ef962e6e473e8a036aaa596eefb3da11aac86d3c3b1c9ff24d1`
+  （冷启动只安装 `CertificationLogo` 的 RAM 钩子；按 EXEC 后纯等 1.5 秒，再只尝试一次
+  初始化。会扫描所有已挂载盘符，只选择名称 `/dev/mmc*` 且 fs_type=3 的 SD；A: 在回放后
+  可能是 `/dev/nflasha23`，会被解锁跳过，绝不读写非 mmc 设备。
+  备份在 `build\persist-loader\pin-d6ed0491-drivescan-20261223\`）
 - SD：`A7R3EXT\PERSIST` 有原 seq1 的 `SLOT_A.MF`、`PLUGIN_A.SO`、`FL4_A.KO`、`STATE.BIN=OK`，
   另有历史测试文件 `R1_WRITE.TXT`
 - WBI 头（nflasha5）为零；真冷启动会重新执行 `/etc/ld.so.preload`
-- 旧版“开机自动访问 SD”已被证明会卡在 Fsys A盘未就绪（有时只有 USB 连接后才可用），
-  因此已改成 **EXEC/认证标识菜单项触发**。未执行该项前，loader 不初始化 Fsys、不读 SD、
-  不加载 FL4/addon、不改 STATE。
+- 旧版固定查 A: 的失败原因已查明：**盘符会动态变化**，回放后 A: 可能是 nflash，SD 在其他
+  已挂载字母（成功实测为 B:、PF='D'）。最终版已按 R3 方法扫描所有已挂载盘并按 `/dev/mmc*`
+  识别 SD。未执行 EXEC 前，loader 不初始化 Fsys、不读 SD、不加载 FL4/addon、不改 STATE。
 - **中断警告**：按 EXEC 后 loader 才可能写 `STATE=TRYING`；如果这次加载在完成前断电，
   下次按 EXEC 会被拒绝（`ARMED_RC=6`）。若粘性 TRYING，用 §5 恢复。
 
@@ -26,10 +28,13 @@
 3. 打开 `MENU`，到 **设置第 7 页**找原生条目 **“认证标识” / CertificationLogo**。
    `DIS` 槽被 RAM 钩子改为返回 0，所以它应从不可用/隐藏变为可用。
 4. **进入该项并按中央确认键执行（R3 的 EXEC 就是这个 `execProc` 虚拟动作，不是独立物理键）**。
-5. 执行后 loader 才开始初始化 Fsys/SD、加载 FL4/addon；等几秒到几十秒后按 `MENU`
-   看扩展菜单。首次实机验收见 `docs/PERSISTENCE-FEASIBILITY.md` §22.11 的当前状态。
-6. 按 EXEC 之后如果不出现菜单，先保持相机开机并报告，不要反复断电或立刻接 USB，以免
-   分不清是 EXEC 没触发还是 SD 仍未就绪。
+5. 执行后 loader 先等 1.5 秒（不碰 Fsys），然后只尝试一次初始化和加载；成功时通常几秒内
+   完成，按 `MENU` 看扩展菜单。**2026-12-23 已在无 USB 的冷启动中实机成功并亲眼确认菜单**：
+   EXEC 19.71s 命中，`SCAN_MASK=3`，选中 B:/PF D，init 80ms，`ARMED_RC=0`，FL4 已加载，
+   `SDK_INSTALL_COMPLETE`/`SDK_LUT_READY=0x10000`。详见
+   `docs/PERSISTENCE-FEASIBILITY.md` §22.13。
+6. 这是**一次性尝试**：若按 EXEC 时 SD 尚未就绪或校验失败，会返回 `ARMED_RC=18` 并停止，
+   不会重试；下次需冷启动再按。若失败，保持相机开机并报告，不要反复按。
 
 若等待/使用时异常，接 USB 后只读检查：
 
