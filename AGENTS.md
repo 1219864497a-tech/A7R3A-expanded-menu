@@ -509,3 +509,29 @@ Working tree is dirty from many deliberate edits; never reset unrelated changes.
   (R3's EXEC is this native execProc action, not a separate physical button). Then wait and
   check MENU. If no menu, keep camera on and report so host can read EXEC_HIT/INIT_READY_CS.
   Do not yet claim device success.** docs PERSISTENCE §22.11.
+- **2026-12-23 user actually EXEC-tested: EXEC hook works but SD was still not ready until USB.**
+  marker ARMED_RC0; EXEC_STATE4/HIT1/HIT_COUNT1/HIT_CS7717/PATCH512/WAIT75160;
+  INIT_START7717/INIT_READY27483/INIT_MS197660. EXEC hit ~77s; then still unready for
+  197.66s until our USB diagnostic connection → EARLY_GET_DRV_OK1 and load succeeded. So R3
+  trigger works, but EXEC does NOT wake SD. Current loaded after USB; docs §22.12.
+- **Active one-shot Fsys_Mount experiment implemented/reviewed/installed:** Offline RE
+  build/sd-mount-re/FINDINGS.md found exported Fsys_Mount libInfraFsys Thumb
+  fsys_base+0x00017121, sig int(const char*,uint32_t,uint8_t*,void*), internally locks/selects
+  drive/calls PrFILE_Mount. Normal mount can write FAT metadata (not read-only); user
+  authorized continue safely no questions. Code only from worker after EXEC, detail10 light
+  branch mask lacks A, one-shot before call, no outer Fsys lock; exact "/dev/mmcb", flags
+  0x41000100 ('A'<<24 | production0x100), &letter, NULL. No retry/format/unmount/other drives;
+  success requires after get_mount_drives bitA then unchanged full init/strict validation.
+  New fsys_ops appended fsys_mount; init resolves OFFSET via fn_addr. Diag init_diag appended
+  mount_attempted@48,before@52,rc@56,letter@60,after@64,after_cs@68 size0x48; smoke_detail
+  mount fields88..108 size112; marker MOUNT_ATTEMPTED/BEFORE/RC/LETTER/AFTER/AFTER_CS.
+  ARMED186656 sha57108d9df62cc8f429be1f8056aad3e85b305a93b4300371eb47882dbd2949ba md5d3e0914e…58e4;
+  unarmed181320 sha f3c8e3d6…5199; port.o155424 shaa770e076…f161; 651 tests OK; backup
+  build/persist-loader/pin-57108d9d-active-mount-20261223/. Replaced /etc/A7R3PRE.SO; USB
+  cold boot new DSO base0x040a1000/PID148 diag: exec state3 PATCHED patch_cs509 hitcount0,
+  init_diag all0 (mount_attempted0), noFL4/tmpfs => pre-EXEC no mount/load. New symbols:
+  g_exec_diag+0x40b4c, init_diag+0x40b78, hit_count+0x40bcc, hit_flag+0x40bd0, boot+0x40bc0,
+  port_dev+0x3aa88, entry_cs+0x3aa84, attempt_once+0x3aa80; hooks +0x149ad/+0x149b5;
+  smoker_ctrl etc shifted. **Next: user repeat no-USB cold boot, EXEC “认证标识”; expected
+  marker MOUNT_ATTEMPTED=1/MOUNT_RC=0/MOUNT_LETTER=65/MOUNT_AFTER bit0 then load. If fail,
+  keep camera on and report; read marker. Not device validated yet.** docs §22.12.

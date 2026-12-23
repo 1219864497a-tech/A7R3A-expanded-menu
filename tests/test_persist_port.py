@@ -754,10 +754,10 @@ class SmokeResultTests(unittest.TestCase):
         self.assertEqual((e["rc"], e["created"], e["match"]), ("0", "1", "1"))
         # Marker buffer enlarged 512 -> 1024: every field at maximum decimal
         # width (the old 512-byte buffer would have overflowed / truncated) is
-        # written byte-exactly, including the appended EXEC trigger block.
+        # written byte-exactly, including the appended EXEC + MOUNT blocks.
         f = result1(out, "smokeresult_maxfields")
         self.assertEqual((f["rc"], f["created"]), ("0", "1"))
-        self.assertEqual(int(f["size"]), 531)
+        self.assertEqual(int(f["size"]), 676)  # still fits the 1024-byte buf
         hexline = [ln for ln in out.splitlines() if ln.startswith("SMOKEHEX ")]
         self.assertEqual(len(hexline), 1)
         got = bytes.fromhex(hexline[0].split(" ", 1)[1]).decode("ascii")
@@ -776,6 +776,9 @@ class SmokeResultTests(unittest.TestCase):
             "EXEC_PATCH_CS=" + maxv, "EXEC_HIT_CS=" + maxv,
             "EXEC_HIT=" + maxv, "EXEC_HIT_COUNT=7",
             "EXEC_WAIT_MS=" + maxv,
+            "MOUNT_ATTEMPTED=" + maxv, "MOUNT_BEFORE=" + maxv,
+            "MOUNT_RC=" + minv, "MOUNT_LETTER=" + maxv,
+            "MOUNT_AFTER=" + maxv, "MOUNT_AFTER_CS=" + maxv,
         ))
         self.assertEqual(got, expected)
         self.assertGreater(len(got), 512)  # genuinely needs the enlarged buffer
@@ -808,7 +811,19 @@ class ExecTriggerHostTests(unittest.TestCase):
                                       "exec_hit", "exec_hit_count",
                                       "exec_wait_ms")),
             (60, 64, 68, 72, 76, 80, 84))
-        self.assertEqual(int(b["size"]), 88)
+        self.assertEqual(int(b["size"]), 112)
+        c = result1(self.out, "mount_detail_layout")
+        self.assertEqual(
+            tuple(int(c[k]) for k in ("size", "mount_attempted", "mount_before",
+                                      "mount_rc", "mount_letter", "mount_after",
+                                      "mount_after_cs")),
+            (112, 88, 92, 96, 100, 104, 108))
+        d = result1(self.out, "init_diag_mount_layout")
+        self.assertEqual(
+            tuple(int(d[k]) for k in ("size", "mount_attempted", "mount_before",
+                                      "mount_rc", "mount_letter", "mount_after",
+                                      "mount_after_cs")),
+            (72, 48, 52, 56, 60, 64, 68))
 
     def test_pure_classifier_stock_match_wait_refuse_unwritable(self):
         r = result1(self.out, "exec_classify")
@@ -1016,6 +1031,91 @@ class WaitInitTests(unittest.TestCase):
                           "600000", "600000", "0", "1", "1", "1", "600000"))
         u = untagged(out)
         self.assertEqual((u["bad"], u["locks_held"]), ("0", "0"))
+
+
+class WaitInitMountTests(unittest.TestCase):
+    """Active one-shot Fsys_Mount experiment in the detail-10 light wait.
+
+    Host fake Fsys_Mount records its arguments and only makes the A bit appear
+    when a scenario asks for a successful mount; the real wait_init code path
+    (init -> detail10 -> light wait -> optional one mount -> full init) runs.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_scenario(True, "waitinit_mount")
+
+    def test_mount_success_wakes_a_then_existing_full_init_succeeds(self):
+        r = result1(self.out, "mount_success")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "early_attempts", "early_ok",
+                                 "detail", "stage", "mount_attempted",
+                                 "mount_before", "mount_rc", "mount_letter",
+                                 "mount_after", "mount_after_cs", "mount_calls",
+                                 "mount_path", "mount_flags", "mount_bootinfo",
+                                 "initmod", "fopen_w", "dlopen", "bad", "locks")),
+            ("1", "1", "2", "2", "1", "1", "0", "10", "0", "1", "0", "0",
+             "65", "1", "200000", "1", "/dev/mmcb", "41000100", "0", "0",
+             "0", "0", "0", "0"))
+
+    def test_mount_success_marker_block_is_emitted_after_existing_fields(self):
+        m = result1(self.out, "mount_marker")
+        self.assertEqual((m["rc"], m["created"], m["size"]),
+                         ("0", "1", "107"))
+        hexline = [ln for ln in self.out.splitlines()
+                   if ln.startswith("SMOKEHEX ")]
+        self.assertEqual(len(hexline), 1)
+        got = bytes.fromhex(hexline[0].split(" ", 1)[1]).decode("ascii")
+        self.assertEqual(
+            got,
+            "ARMED_RC=0\n"
+            "MOUNT_ATTEMPTED=1\nMOUNT_BEFORE=0\nMOUNT_RC=0\n"
+            "MOUNT_LETTER=65\nMOUNT_AFTER=1\nMOUNT_AFTER_CS=200000\n")
+
+    def test_mount_error_with_mask0_is_bounded_exactly_one_call_and_no_success(self):
+        r = result1(self.out, "mount_error")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "early_attempts", "detail", "stage",
+                                 "mount_attempted", "mount_before", "mount_rc",
+                                 "mount_letter", "mount_after", "mount_after_cs",
+                                 "mount_calls", "mount_path", "mount_flags",
+                                 "initmod", "fopen_w", "dlopen", "sys_mount",
+                                 "bad", "locks")),
+            ("0", "0", "1", "3", "2", "1", "10", "4", "1", "0", "-5", "0",
+             "0", "210000", "1", "/dev/mmcb", "41000100", "0", "0", "0",
+             "0", "0", "0"))
+
+    def test_no_mount_call_when_a_bit_already_present(self):
+        r = result1(self.out, "mount_not_needed")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "mount_attempted", "mount_before",
+                                 "mount_rc", "mount_after", "mount_after_cs",
+                                 "mount_calls", "bad", "locks")),
+            ("1", "1", "1", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0"))
+
+    def test_mount_rc0_but_mask_stays0_is_not_retried_or_treated_as_success(self):
+        r = result1(self.out, "mount_no_effect")
+        self.assertEqual(
+            tuple(r[k] for k in ("rc", "selected", "attempts", "rounds",
+                                 "light", "early_attempts", "stage",
+                                 "mount_attempted", "mount_before", "mount_rc",
+                                 "mount_letter", "mount_after", "mount_after_cs",
+                                 "mount_calls", "initmod", "fopen_w", "dlopen",
+                                 "sys_mount", "bad", "locks")),
+            ("0", "0", "1", "3", "2", "1", "4", "1", "0", "0", "65", "0",
+             "230000", "1", "0", "0", "0", "0", "0", "0"))
+        c = counts(self.out)  # last hs_setup() in the scenario is this case
+        self.assertEqual(c["fsys_mount"], 1)
+        self.assertEqual((c["get_drv"], c["get_mounts"]), (1, 4))
+        for k in ("get_mutex", "unlock", "set_ctx", "fopen_r", "fopen_w",
+                  "fread", "fwrite", "pf_fsync", "pf_fclose",
+                  "sys_init_module", "dlopen", "sys_write", "sys_write_stage",
+                  "sys_write_abi", "sys_fsync", "sys_unlink", "fsfirst",
+                  "fsnext"):
+            self.assertEqual(c[k], 0, k)
 
 
 class GraceTests(unittest.TestCase):
@@ -1307,6 +1407,7 @@ class SourceAuditTests(unittest.TestCase):
             "A7R3P_FSYS_OFF_FSYNC": "0x0002CD55UL",
             "A7R3P_FSYS_OFF_PRFILE_FSFIRST": "0x0002033DUL",
             "A7R3P_FSYS_OFF_PRFILE_FSNEXT": "0x00020531UL",
+            "A7R3P_FSYS_OFF_MOUNT": "0x00017121UL",
             "A7R3P_LIBDL_OFF_DLOPEN": "0x00000BB1UL",
             "A7R3P_LIBDL_OFF_DERROR": "0x00000DEDUL",
         }
@@ -1317,6 +1418,8 @@ class SourceAuditTests(unittest.TestCase):
         self.assertRegex(h, r"#define\s+A7R3P_A7R3A_STAGE_FLAGS\s+0000301")
         self.assertRegex(h, r"#define\s+A7R3P_A7R3A_ADDON_ARM\s+\"/tmp_bt/addon_arm\"")
         self.assertRegex(h, r"#define\s+A7R3P_A7R3A_ADDON_LOG\s+\"/tmp_bt/addon\.log\"")
+        self.assertRegex(h, r'#define\s+A7R3P_FSYS_MOUNT_DEV_PATH\s+"/dev/mmcb"')
+        self.assertRegex(h, r"#define\s+A7R3P_FSYS_MOUNT_FLAGS\s+0x41000100u")
         c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
         for lit in ('"/proc/self/maps"', '"/proc/mounts"', '"/proc/modules"',
                     '"A7R3EXT\\\\PERSIST\\\\"', '"a7r3_fl4"', '"STATE.BIN"',
@@ -1332,6 +1435,10 @@ class SourceAuditTests(unittest.TestCase):
         self.assertIn("A7R3P_A7R3A_ADDON_QUIT", c)
         self.assertIn("prfile_fsfirst", c)
         self.assertIn("prfile_fsnext", c)
+        self.assertIn("A7R3P_FSYS_MOUNT_DEV_PATH", c)
+        self.assertIn("A7R3P_FSYS_MOUNT_FLAGS", c)
+        self.assertIn("A7R3P_FSYS_OFF_MOUNT", c)
+        self.assertIn("fsys_mount", c)
         # ARMED smoke RAM marker writer: fixed tmpfs path, ARMED_RC=<int>\n
         self.assertIn("a7r3p_a7r3a_write_smoke_result", c)
         self.assertIn("A7R3P_A7R3A_SMOKE_RESULT_PATH", c)
@@ -1590,6 +1697,96 @@ class ExecTriggerSourceAuditTests(unittest.TestCase):
         self.assertIn("A7R3P_RES_NO_EXEC_TRIGGER 17", h)
 
 
+class ActiveMountSourceAuditTests(unittest.TestCase):
+    """Static evidence for the one-shot explicit-A Fsys_Mount experiment."""
+
+    def test_fsys_mount_abi_field_appended_and_resolved_at_17121(self):
+        h = _code((PORT / "a7r3a_port.h").read_text(encoding="utf-8"))
+        self.assertRegex(
+            h,
+            r"typedef int \(\*a7r3p_fsys_mount_fn\)\(const char \*path, "
+            r"uint32_t flags,\s*uint8_t \*out_letter, void \*boot_info\);")
+        m = re.search(r"struct a7r3p_a7r3a_fsys_ops \{(.*?)\};", h, re.S)
+        self.assertIsNotNone(m)
+        ops = m.group(1)
+        self.assertIn("fsys_mount;", ops)
+        self.assertLess(ops.index("prfile_fsnext"), ops.index("fsys_mount;"))
+        self.assertRegex(h, r"#\s*define\s+A7R3P_FSYS_OFF_MOUNT\s+0x00017121UL")
+        self.assertRegex(h, r'#\s*define\s+A7R3P_FSYS_MOUNT_DEV_PATH\s+"/dev/mmcb"')
+        self.assertRegex(h, r"#\s*define\s+A7R3P_FSYS_MOUNT_FLAGS\s+0x41000100u")
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        line = ("A7R3P_FSYS_FN(fsys_mount, a7r3p_fsys_mount_fn, "
+                "A7R3P_FSYS_OFF_MOUNT);")
+        self.assertEqual(c.count(line), 1)
+        init_body = _c_function_body(c, "int a7r3p_a7r3a_init(")
+        self.assertIn(line, init_body)
+
+    def test_mount_is_one_shot_only_in_detail10_light_wait_a_only(self):
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        wait = _c_function_body(c, "int a7r3p_a7r3a_wait_init(")
+        self.assertEqual(c.count("dev->fsys.fsys_mount("), 1)
+        self.assertEqual(wait.count("dev->fsys.fsys_mount("), 1)
+        i_l1 = wait.index("if (light_mode == 1u)")
+        i_call = wait.index("dev->fsys.fsys_mount(")
+        i_l2 = wait.index("} else if (light_mode == 2u)")
+        self.assertLess(i_l1, i_call)
+        self.assertLess(i_call, i_l2)
+        seg = wait[i_l1:i_call]
+        self.assertIn("!mount_attempted", seg)
+        self.assertIn("A7R3P_A7R3A_SD_DRIVE_INDEX", seg)
+        self.assertIn("dev->fsys.fsys_mount", seg)
+        self.assertIn("A7R3P_FSYS_MOUNT_DEV_PATH", wait)
+        self.assertIn("A7R3P_FSYS_MOUNT_FLAGS", wait)
+        self.assertIn("&out_letter", wait)
+        self.assertIn("(void *)0", wait)
+        # no other device path or drive loop is introduced anywhere
+        for lit in ("/dev/sda", "/dev/mmcblk", "/dev/block", "nflash"):
+            self.assertNotIn(lit, c)
+        # the mount call is not in the hooks, the EXEC wait, or init itself
+        for sig in ("A7R3P_THUMB_HOOK_ATTR int a7r3p_a7r3a_pre_dis_hook(",
+                    "A7R3P_THUMB_HOOK_ATTR int a7r3p_a7r3a_pre_exec_hook(",
+                    "int a7r3p_a7r3a_wait_exec_trigger(",
+                    "int a7r3p_a7r3a_init("):
+            self.assertNotIn("fsys_mount(", _c_function_body(c, sig))
+        for bad in ("A7R3P_FSYS_OFF_FORMAT", "Fsys_Format", "Fsys_Remount",
+                    "Fsys_Unmount", "fsys_format", "fsys_remount",
+                    "fsys_unmount"):
+            self.assertNotIn(bad, c)
+        # the detail-10 condition is the existing full-init failure path
+        self.assertIn("light_mode = 1u;", wait)
+        self.assertIn("A7R3P_INIT_DETAIL_GET_MOUNTS_EMPTY", c)
+
+    def test_mount_diag_fields_appended_and_marker_block_and_glue_copy(self):
+        h = _code((PORT / "a7r3a_port.h").read_text(encoding="utf-8"))
+        init_diag = re.search(r"struct a7r3p_a7r3a_init_diag \{(.*?)\};",
+                              h, re.S).group(1)
+        self.assertLess(init_diag.index("early_get_drv_ok_cs"),
+                        init_diag.index("mount_attempted"))
+        for f in ("mount_attempted", "mount_before", "mount_rc",
+                  "mount_letter", "mount_after", "mount_after_cs"):
+            self.assertIn(f, init_diag)
+        smoke = re.search(r"struct a7r3p_a7r3a_smoke_detail \{(.*?)\};",
+                          h, re.S).group(1)
+        self.assertLess(smoke.index("exec_wait_ms"), smoke.index("mount_attempted"))
+        for f in ("mount_attempted", "mount_before", "mount_rc",
+                  "mount_letter", "mount_after", "mount_after_cs"):
+            self.assertIn(f, smoke)
+        c = _code((PORT / "a7r3a_port.c").read_text(encoding="utf-8"))
+        for lit in ('"MOUNT_ATTEMPTED="', '"MOUNT_BEFORE="', '"MOUNT_RC="',
+                    '"MOUNT_LETTER="', '"MOUNT_AFTER="',
+                    '"MOUNT_AFTER_CS="'):
+            self.assertIn(lit, c, lit)
+        body = _c_function_body(c, "int a7r3p_a7r3a_write_smoke_result_info(")
+        self.assertLess(body.index("exec_wait_ms_literal"),
+                        body.index("mount_attempted_literal"))
+        self.assertLess(body.index("mount_attempted_literal"),
+                        body.index("mount_after_cs_literal"))
+        g = _code((PORT / "a7r3a_port_preload.c").read_text(encoding="utf-8"))
+        for f in ("mount_attempted", "mount_before", "mount_rc",
+                  "mount_letter", "mount_after", "mount_after_cs"):
+            self.assertIn("d.%s = a7r3p_g_init_diag.%s;" % (f, f), g, f)
+
+
 # --------------------------------------------------------------------------
 # ARM compile-only artifacts (NEVER executed)
 # --------------------------------------------------------------------------
@@ -1834,6 +2031,26 @@ class ArmArtifactTests(unittest.TestCase):
                                       "EXEC_WAIT_MS"],
                     "no_exec_trigger_rc": 17,
                 },
+                # Active one-shot Fsys_Mount experiment (after EXEC hit, only
+                # in the detail-10 light wait, only when the A bit is absent).
+                # NOT device tested as of this build; a normal mount may
+                # legitimately write FAT metadata.
+                "active_mount": {
+                    "device_tested": False,
+                    "api": "Fsys_Mount",
+                    "fsys_offset": "0x00017121",
+                    "device_path": "/dev/mmcb",
+                    "flags": "0x41000100",
+                    "flags_note": "('A'<<24) | 0x100 production GREC/recovery option",
+                    "max_calls_per_wait_init": 1,
+                    "trigger_condition": "after EXEC hit; full init already failed detail10; get_mount_drives lacks A; not tried yet",
+                    "outer_fsys_lock_held": False,
+                    "may_write_fat_metadata": True,
+                    "no_retry_format_unmount": True,
+                    "marker_fields": ["MOUNT_ATTEMPTED", "MOUNT_BEFORE", "MOUNT_RC",
+                                      "MOUNT_LETTER", "MOUNT_AFTER", "MOUNT_AFTER_CS"],
+                    "on_error_or_no_a_after": "existing fail-closed light wait/timeout; no unsafe success",
+                },
             },
             "artifacts": [
                 {"path": str(cls.dso.relative_to(ROOT)).replace("\\", "/"),
@@ -1842,7 +2059,7 @@ class ArmArtifactTests(unittest.TestCase):
                  "size": len(cls.data),
                  "sha256": hashlib.sha256(cls.data).hexdigest()},
                 {"path": str(cls.armed.relative_to(ROOT)).replace("\\", "/"),
-                 "role": "ARM EABI ARMED SMOKE candidate (A7R3P_PRELOAD_ARMED=1): same worker+policy+format+port, expected NOOP_NO_VALID_SLOT on current layout; compile-only, not approved/run",
+                 "role": "ARM EABI ARMED SMOKE candidate (A7R3P_PRELOAD_ARMED=1): same worker+policy+format+port, expected NOOP_NO_VALID_SLOT on an EMPTY fixture only (never a valid SLOT_A/STATE OK SD); compile-only, not approved/run",
                  "target": "arm-linux-gnueabi / cortex_a9 / soft-float",
                  "size": len(cls.armed_data),
                  "sha256": hashlib.sha256(cls.armed_data).hexdigest()},
@@ -1930,12 +2147,15 @@ class ArmArtifactTests(unittest.TestCase):
                     b"/tmp_bt/addon_off", b"/tmp_bt/addon_quit",
                     b"SDK_INSTALL_COMPLETE", b"SDK_LUT_ABI=0x3", b"SDK_FAULT",
                     b"A7R3EXT", b"PERSIST", b"STATE.BIN", b"a7r3_fl4",
-                    b"libInfraFsys.so", b"libdl-2.11.2.so"):
+                    b"libInfraFsys.so", b"libdl-2.11.2.so", b"/dev/mmcb"):
             self.assertIn(tok, d, tok)
         for tok in (b"nflash", b"/dev/nflash", b"/dev/mem", b"/etc",
                     b"/dev/block", b"mmcblk", b"/tmp/", b"insmod", b"rmmod",
-                    b"dlclose", b"/dev/mmc"):
+                    b"dlclose", b"/dev/mmcblk", b"/dev/sda"):
             self.assertNotIn(tok, d, "unexpected token in ARM DSO: %r" % tok)
+        # The only /dev/mmc* string is the explicit A-only Fsys_Mount path.
+        self.assertEqual(d.count(b"/dev/mmcb"), 1)
+        self.assertEqual(d.count(b"/dev/mmc"), d.count(b"/dev/mmcb"))
         # only raw syscalls + the weak pthread_create; no libc/dlopen import etc.
         undef = loader_tests._elf_dyn_undefined(d)
         self.assertEqual(undef, ["pthread_create"])
@@ -2002,12 +2222,28 @@ class ArmArtifactTests(unittest.TestCase):
                           "EXEC_HIT_CS", "EXEC_HIT", "EXEC_HIT_COUNT",
                           "EXEC_WAIT_MS"])
         self.assertIn("unbounded", et["timeout_scope"])
+        am = cand["active_mount"]
+        self.assertEqual((am["device_tested"], am["api"], am["fsys_offset"],
+                          am["device_path"], am["flags"],
+                          am["max_calls_per_wait_init"],
+                          am["outer_fsys_lock_held"], am["may_write_fat_metadata"],
+                          am["no_retry_format_unmount"]),
+                         (False, "Fsys_Mount", "0x00017121", "/dev/mmcb",
+                          "0x41000100", 1, False, True, True))
+        self.assertEqual(am["marker_fields"],
+                         ["MOUNT_ATTEMPTED", "MOUNT_BEFORE", "MOUNT_RC",
+                          "MOUNT_LETTER", "MOUNT_AFTER", "MOUNT_AFTER_CS"])
+        self.assertIn("detail10", am["trigger_condition"])
+        self.assertIn("fail-closed", am["on_error_or_no_a_after"])
 
     def test_armed_dso_contains_exec_trigger_path_marker_strings(self):
         d = self.armed_data
         for tok in (b"viewUnified2.so", b"EXEC_STATE=", b"EXEC_ROUNDS=",
                     b"EXEC_PATCH_CS=", b"EXEC_HIT_CS=", b"EXEC_HIT=",
-                    b"EXEC_HIT_COUNT=", b"EXEC_WAIT_MS="):
+                    b"EXEC_HIT_COUNT=", b"EXEC_WAIT_MS=",
+                    b"MOUNT_ATTEMPTED=", b"MOUNT_BEFORE=", b"MOUNT_RC=",
+                    b"MOUNT_LETTER=", b"MOUNT_AFTER=", b"MOUNT_AFTER_CS=",
+                    b"/dev/mmcb"):
             self.assertIn(tok, d, tok)
         # the ARMED DSO still has the only allowed undefined symbol
         self.assertEqual(loader_tests._elf_dyn_undefined(d), ["pthread_create"])

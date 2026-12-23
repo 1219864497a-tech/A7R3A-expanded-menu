@@ -101,8 +101,8 @@ EMPTY_FIXTURE_SCOPE = (
     "worker would run the full STATE/FL4/dlopen path.")
 
 # Pinned artifact (ARMED smoke build; compile-only, never executed on ARM here).
-PIN_SIZE = 182160
-PIN_SHA256 = "ea7a4e7fbcc787171bcec5db7e946bb5ee131314c49977ce1d1021f709119908"
+PIN_SIZE = 186656
+PIN_SHA256 = "57108d9df62cc8f429be1f8056aad3e85b305a93b4300371eb47882dbd2949ba"
 
 
 def _load_module(name: str, path: Path):
@@ -199,7 +199,8 @@ def load_verified_smoke_dso() -> bytes:
         raise RuntimeError("not ET_DYN/EM_ARM32")
     for tok in (b"/tmp_bt/a7r3_persist_smoke_result.txt", b"ARMED_RC=",
                 b"NOOP_NO_VALID_SLOT", b"/tmp_bt/a7r3_persist_addon.so",
-                b"viewUnified2.so", b"EXEC_STATE=", b"EXEC_HIT_COUNT="):
+                b"viewUnified2.so", b"EXEC_STATE=", b"EXEC_HIT_COUNT=",
+                b"/dev/mmcb", b"MOUNT_ATTEMPTED=", b"MOUNT_AFTER_CS="):
         if tok not in data:
             raise RuntimeError(f"smoke DSO lacks expected marker/path {tok!r}")
     for tok in (b"nflash", b"/dev/mem", b"/etc", b"/dev/block", b"mmcblk"):

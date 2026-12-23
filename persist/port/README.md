@@ -90,6 +90,18 @@
     注意：`run_armed_smoke.py` 的 `EXPECTED_RC=5` 只对 **empty fixture**（无 STATE/
     SLOT 的测试 SD）成立；当前相机 SD 已有有效 `SLOT_A`/`STATE OK`，按 EXEC 后会走完整
     STATE/FL4/dlopen 路径——**不得**用该 runner 对当前 SD 或作部署用途。
+11. **主动 SD mount 实验（2026-12-23，仅离线 / 未设备验证，见 §6.13）**：设备结果
+    （root 提供）：EXEC hook 已工作（`EXEC_HIT=1`、`EXEC_HIT_COUNT=1`、
+    `EXEC_HIT_CS=7717`、随后 USB 连接后 `ARMED_RC=0`），但 EXEC 后 `init` 仍等到 USB
+    诊断连接（197.66 s）才就绪——**EXEC 本身不会唤醒 SD**。离线 RE
+    `build/sd-mount-re/FINDINGS.md` 找到正常顶层 `Fsys_Mount`（libInfraFsys.so Thumb
+    `fsys_base+0x00017121`）。现在仅在 EXEC 之后、`get_mount_drives` 缺 A 且完整 init
+    已失败 detail10 的 light wait 中，主动做一次显式 A-only 调用
+    `mount("/dev/mmcb", 0x41000100u, &out_letter, NULL)`（worker 线程、无外层 Fsys 锁，
+    永不从 hook）；不重试、不 format/unmount、不摸其它盘。**正常 Fsys_Mount 是真实
+    FAT mount，可能写 FAT metadata**。诊断 marker 追加
+    `MOUNT_ATTEMPTED=`/`MOUNT_BEFORE=`/`MOUNT_RC=`/`MOUNT_LETTER=`/`MOUNT_AFTER=`/
+    `MOUNT_AFTER_CS=`；新 pin/测试/风险见 §6.13。**未经设备验证。**
 
 ---
 
@@ -111,9 +123,9 @@
 
 | 产物 | 大小 | SHA-256 |
 |---|---:|---|
-| `a7r3_persist_preload_worker_port.so`（默认 **unarmed**，含 EXEC 代码但永不执行） | 171,584 B | `3436c1ca6e9329f04179495dc1059ccc35b914d55ba05f34f56655a8759de1b8` |
-| `a7r3_persist_preload_worker_port_armed_smoke.so`（**ARMED + EXEC-trigger gate**） | 182,024 B | `687e80fcf182e38dac00e7eb8571f28e53d5b8a374c4b6f8a33974cf2623237c` |
-| `a7r3a_port.o`（ARM relocatable） | 144,656 B | `6a58b1e8e3ce2e106874ace0af72653e9dae7e3b06589724b3a7d704433bd5ff` |
+| `a7r3_persist_preload_worker_port.so`（默认 **unarmed**，含 EXEC/mount 代码但永不执行） | 181,320 B | `f3c8e3d6260f8b430701f58f7b2e1e6c2aff6e2c8c6332aa3310ba65b2ac5199` |
+| `a7r3_persist_preload_worker_port_armed_smoke.so`（**ARMED + EXEC-trigger gate + one-shot Fsys_Mount experiment**） | 186,656 B | `57108d9df62cc8f429be1f8056aad3e85b305a93b4300371eb47882dbd2949ba` |
+| `a7r3a_port.o`（ARM relocatable） | 155,424 B | `a770e07602963e3f0ac597b388285c05babf4377d6660de8da690d309043f161` |
 
 `build/persist-loader/port-artifacts.json` 是机器可读的 size/SHA-256 清单（测试
 会重建并更新它；哈希随源码/Zig 版本变化，以该文件为准）。
@@ -984,6 +996,9 @@ EXEC_WAIT_MS=<poll 开始到 hit 的 ms>
 
 ### D) 新 pin 与符号偏移（ARMED；base=该 DSO 首个 mapping 起点）
 
+> 注：下面 D/E 的 pin、偏移和测试数是 §6.12 那一版（P1/P2 修复后）的记录；加入
+> §6.13 的主动 mount 后 pin/偏移/测试数均更新，**最新值以 §6.13 为准**。
+
 - ARMED smoke DSO：**182,160 B**，sha256
   `ea7a4e7fbcc787171bcec5db7e946bb5ee131314c49977ce1d1021f709119908`
 - unarmed DSO：171,720 B，sha256 `0d66cbf54cece89913183fc4fb3ca74dcd3c9919bbe2e6a7f0540aeb224f8fe4`
@@ -1051,7 +1066,8 @@ EXEC_WAIT_MS=<poll 开始到 hit 的 ms>
   * ARM 产物：`viewUnified2.so`/EXEC marker 字符串存在、hook `.symtab` 值为奇数
     (Thumb)、`a7r3p_g_exec_diag` 32 B 且在 `port-artifacts.json` 中、未定义符号仍只有
     weak `pthread_create`。
-- port 模块 67 tests OK。全仓 **643 tests OK**（624 baseline + 19 新增；本轮完整运行结果）。
+- port 模块 67 tests OK。全仓 **643 tests OK**（624 baseline + 19 新增；§6.12 阶段结果；
+  §6.13 加入 mount 后为 port 75 / 全仓 651）。
 - `python -B persist/port/run_armed_smoke.py --check-only` rc0（新 pin；仅离线）。
 - **runner 仅 empty-fixture harness，绝不可用于当前 SD / 部署**：`EXPECTED_RC=5`
   (`NOOP_NO_VALID_SLOT`) 只在 SD 没有 `STATE.BIN` 且没有 `SLOT_*` manifests 的
@@ -1096,6 +1112,151 @@ EXEC_WAIT_MS=<poll 开始到 hit 的 ms>
 - `run_armed_smoke.py` 不是部署/验证工具：对当前有效 SD 会造成完整 STATE/FL4/dlopen
   动作，且 240 s 超时不终止 worker。需要真实上机验证时应另行设计一次性、针对明确
   fixture 的授权流程。
+
+## 6.13 EXEC 后主动 SD mount 实验（Fsys_Mount；仅离线，**未设备验证**）
+
+**状态：仅源码 + 主机 fake 执行 + ARM 只编译。没有连接相机 / 写 SD / `/etc`。**
+设备侧已发生的结果（root 完成，不是本轮）：EXEC hook 工作（`EXEC_HIT=1`、
+`EXEC_HIT_COUNT=1`、`EXEC_HIT_CS=7717`；随后 USB 连接后 `ARMED_RC=0`），但 EXEC 后 init
+仍等到 USB 诊断连接（197.66 s）才 A ready。**EXEC 只解决触发，不会唤醒 SD。**
+
+离线 RE 证据：`build/sd-mount-re/FINDINGS.md` / `verification.txt`。
+`Fsys_Mount` 是 libInfraFsys.so 导出真实顶层 mount API，Thumb 偏移 **`0x00017121`**
+（含 bit0），签名
+`int (*)(const char *path, uint32_t flags, uint8_t *out_letter, void *boot_info)`。
+它自己取 per-device + global list 锁，再 `FsysDep_SetDriver` → `PrFILE_Mount`；
+**调用方不得持有 Fsys 锁**。只在 worker 中调用，绝不在 UI/EXEC hook。
+
+### A) 实现（a7r3a_port.h / a7r3a_port.c）
+
+- `struct a7r3p_a7r3a_fsys_ops` **末尾追加** `a7r3p_fsys_mount_fn fsys_mount;`（旧字段
+  偏移不变；`port_dev` 0x60c0→0x60c4）。新 typedef：
+  `int (*a7r3p_fsys_mount_fn)(const char *, uint32_t, uint8_t *, void *)`。
+- 常量：`A7R3P_FSYS_OFF_MOUNT 0x00017121UL`；`A7R3P_FSYS_MOUNT_DEV_PATH "/dev/mmcb"`；
+  `A7R3P_FSYS_MOUNT_FLAGS 0x41000100u`（`('A'<<24) | 0x100`）。
+  `a7r3p_a7r3a_init()` 在 bzero 后通过现有
+  `A7R3P_FSYS_FN(fsys_mount, a7r3p_fsys_mount_fn, A7R3P_FSYS_OFF_MOUNT)`（`a7r3p_fn_addr`）
+  解析 base+0x17121；解析失败走现有 detail 4 fail-closed（不猜地址）。
+- 触发条件（严格）：只在 `a7r3p_a7r3a_wait_init()` 的 `light_mode == 1u` 分支内（此前
+  某次完整 `a7r3p_a7r3a_init()`/`select_drive` 已以 detail 10 = get_mount_drives 无 A
+  失败过）；`get_mount_drives()` 当前 mask 仍无 A；本 wait_init 内尚未尝试
+  （`mount_attempted` 本地 one-shot）；`dev->fsys.fsys_mount` 非 NULL。初次 full init
+  成功 / A 已在 / 其它 detail / early get_drv 成功等路径都不会调用。
+- 调用点：detail-10 light 分支里，early get_drv probe（若开启）与 `get_mount_drives`
+  之后；**无外层 Fsys 锁**（这里只读了 mask；early probe 已结束并释放，若它令
+  lock_poisoned 则已提前 return 0，永不再摸 Fsys）。参数固定：
+  `dev->fsys.fsys_mount("/dev/mmcb", 0x41000100u, &out_letter, NULL)`。高 byte `'A'`
+  强制首选 A（缺省会由 Fsys 自动选第一个空字母，可能 B）——所以写死 `0x41000100u`；
+  0x100 是 production GREC/recovery 选项。
+- 在同一位置记录：调用前 `mount_before`（刚读到的 mask）、`mount_rc`、`out_letter`
+  （`MOUNT_LETTER` 为 ASCII code，'A'=65，未写=0）、`mount_after_cs`
+  （`/proc/uptime` 百分秒）、然后立即 `get_mount_drives()` 得 `mount_after`。
+- 如果 after mask 有 A：`light_mode=0`，同一轮落回原有 `if (!skip_full_init)` 的完整
+  `a7r3p_a7r3a_init()` → 原 `select_drive` 全套校验（/dev/mmc*、fs_type=3、PF 'E'、
+  set_ctx、mutex/unlock）→ 后续 ensure_tmp_bt/boot 完全不变（只有全部既有验证通过才
+  会走）。
+- 如果 rc 非 0（Fsys 错误）或 after mask 仍无 A：**保持原 fail-closed 行为**（继续
+  detail10 light wait 直到 max_rounds/timeout，返回 0；不 ensure/不 boot；不把 mount
+  rc 当成功）。**不重试 mount，不尝试其它盘/路径，不 format / unmount / remount**。
+- 普通 `Fsys_Mount` 可能合法写 FAT metadata（dirty bit / FSINFO / GREC recovery 等）；
+  无可靠只读 flag。mount 会阻塞 worker 线程（UI 不受影响；若挂死则本轮 worker 不再
+  推进）；使用同步调用（未使用 async 的 0x2c request 结构）。
+
+### B) 诊断（追加；既有字段偏移不变）
+
+- `struct a7r3p_a7r3a_init_diag` 末尾追加：`mount_attempted@48`、`mount_before@52`、
+  `mount_rc@56`、`mount_letter@60`、`mount_after@64`、`mount_after_cs@68`；
+  size 0x30（48）→ **0x48（72）**。
+- `struct a7r3p_a7r3a_smoke_detail` 末尾追加：`mount_attempted@88`、`mount_before@92`、
+  `mount_rc@96`、`mount_letter@100`、`mount_after@104`、`mount_after_cs@108`；
+  size 88→**112**。
+- marker（在 EXEC block 之后；仅当任一 mount 字段非 0 时）：
+  `MOUNT_ATTEMPTED=`、`MOUNT_BEFORE=`、`MOUNT_RC=`、`MOUNT_LETTER=`、`MOUNT_AFTER=`、
+  `MOUNT_AFTER_CS=`。`MOUNT_LETTER` 为 ASCII code（65 = 'A'）；`MOUNT_RC` 为 signed
+  Fsys 返回（0x8000xxxx 显示为负），0=成功。
+- glue `a7r3p_armed_smoke_finish()` 把 init_diag 的 6 个 mount 字段复制到 detail。
+- marker buffer **仍 1024**：所有字段最大宽度时为 **676 B**（旧 512 仍装不下；有界
+  append 不变，装不下照旧 return -1 不写 tmpfs）。未增加 mount 第二路径/第二 tmpfs 写者。
+
+### C) 新 pin / artifacts / 符号（覆盖 §6.12 D 的旧 pin）
+
+- ARMED smoke DSO：**186,656 B**，sha256
+  `57108d9df62cc8f429be1f8056aad3e85b305a93b4300371eb47882dbd2949ba`
+- unarmed DSO：181,320 B，sha256 `f3c8e3d6260f8b430701f58f7b2e1e6c2aff6e2c8c6332aa3310ba65b2ac5199`
+- `a7r3a_port.o`：155,424 B，sha256 `a770e07602963e3f0ac597b388285c05babf4377d6660de8da690d309043f161`
+- `port-artifacts.json` sha256 `72cc1748697a7ea8016868fd31e3cf630ad0e8c8079e892180bdf2d11e09f1af`；
+  新增 `candidate_loader.active_mount`（device_tested=false、api、offset、path、flags、
+  max_calls=1、may_write_fat_metadata=true、marker fields 等）。
+- `run_armed_smoke.py` 的 PIN_SIZE/PIN_SHA256 更新为本 ARMED；`--check-only` rc0；仍
+  EMPTY-FIXTURE-ONLY（见 §6.12 E），不得用于当前 SD。
+- 新 ARMED 符号偏移（base+；因添加代码/layout 而重排）：
+  * `a7r3p_g_exec_diag` +0x40b4c（0x20）；`exec_hit_count` +0x40bcc；`exec_hit_flag`
+    +0x40bd0；`init_diag` +0x40b78（0x48）；`smoke_total_ms` +0x40b6c；
+    `smoke_last_rc` +0x40b70；`init_ready` +0x40b74；`boot` +0x40bc0；
+  * `port_dev` +0x3aa88（0x60c4）；`entry_cs` +0x3aa84；`attempt_once` +0x3aa80；
+  * hooks `pre_dis_hook` +0x149ad、`pre_exec_hook` +0x149b5（仍奇数/Thumb）；
+    `vu2_classify` +0x149e4；`vu2_patch_words` +0x14a54；`wait_exec_trigger` +0x14b30
+    （size 0x5e8）。
+  * 两个 DSO 仍只有唯一 undefined **weak** `pthread_create`、无 `DT_NEEDED`。
+
+### D) 离线测试（host fake 执行真实 port.c）
+
+- `tests/test_persist_port.py` 新增 hostsim 场景 `waitinit_mount`（真实
+  `a7r3p_a7r3a_wait_init()` + fake Fsys 表）：
+  * `mount_success`：A 缺失 → full init 失败 detail10 → light round early probe 失败 →
+    **恰好 1 次** mount（path `/dev/mmcb`、flags `41000100`、boot_info NULL、有效
+    out-letter 指针）→ fake 置 mask=1 → after=1 → 同轮 full init 成功：`rc=1 selected=1
+    attempts=2 rounds=2 light=1 early_attempts=1 detail=10 mount_attempted=1
+    mount_before=0 mount_rc=0 mount_letter=65 mount_after=1 mount_after_cs=200000
+    mount_calls=1`；`initmod=0 fopen_w=0 dlopen=0 bad=0 locks=0`。
+  * marker 字节精确（107 B）：`ARMED_RC=0\nMOUNT_ATTEMPTED=1\nMOUNT_BEFORE=0\n
+    MOUNT_RC=0\nMOUNT_LETTER=65\nMOUNT_AFTER=1\nMOUNT_AFTER_CS=200000\n`。
+  * `mount_error`：mount 返回 -5 且 mask 保持 0 → `rc=0 selected=0 attempts=1
+    rounds=3 light=2 mount_attempted=1 mount_before=0 mount_rc=-5 mount_letter=0
+    mount_after=0 mount_after_cs=210000 mount_calls=1`（多个 light 轮中仍只一次调用），
+    `initmod=0 fopen_w=0 dlopen=0 sys_mount=0 bad=0 locks=0`。
+  * `mount_not_needed`：A 已 mask=1 → `rc=1 selected=1 attempts=1 rounds=1
+    mount_calls=0 mount_attempted=0`（不调用 mount）。
+  * `mount_no_effect`：rc=0 但 after mask 仍 0 → `rc=0 selected=0 attempts=1 rounds=3
+    light=2 mount_rc=0 mount_letter=65 mount_after=0 mount_calls=1`，无成功/无重试，
+    `initmod/fopen_w/dlopen/sys_mount=0`。
+  * `exec_detail_layout` size 112；`mount_detail_layout` 88..108；
+    `init_diag_mount_layout` 48..68 / size 72。
+- `smokeresult` maxfields marker **676 B** 字节精确（旧 512 不够；buffer 仍 1024）。
+- 源码审计：`fsys_ops` 字段在 `prfile_fsnext` 之后；`A7R3P_FSYS_FN(fsys_mount, ...,
+  A7R3P_FSYS_OFF_MOUNT)` 恰在 `a7r3p_a7r3a_init` 内一次；`dev->fsys.fsys_mount(` 全
+  port.c 恰一次且在 `light_mode==1u` 分支内（`mount_attempted` 守卫 + A 缺失条件）；
+  不在 hooks / wait_exec_trigger / init 的调用体里；无其它路径字符串（`/dev/sda`、
+  `/dev/mmcblk`、`/dev/block`、`nflash`）；无 Format/Remount/Unmount；header literal
+  精确 `/dev/mmcb`、`0x41000100u`；glue 复制 6 字段；marker literal 顺序在 EXEC 块之后。
+- ARM DSO string audit：新增 `/dev/mmcb`（仅 1 次，`/dev/mmc` 次数 == `/dev/mmcb`），
+  无 `/dev/mmcblk` / `/dev/sda`；mount marker 字段存在；未定义符号仍只有 weak
+  `pthread_create`。
+- port 模块 **75 tests OK**；全仓 **651 tests OK**（624 baseline + 27 新增；本轮最终运行）。
+- `python -B persist/port/run_armed_smoke.py --check-only` rc0（新 pin）。
+
+### E) 风险 / 未验证（experiment；未经设备验证）
+
+- **本功能完全没有设备验证**：没有连接相机/SD；新 pin 产物没被执行。是否能 mount
+  成功取决于 EXEC 时内核 SD/MMC 设备是否已探测/ready；静态路径正确 ≠ `/dev/mmcb`
+  已 ready（FINDINGS 也如此说）。若 mount 早于 device ready → rc 错误 → 本轮不重试
+  → 继续旧等待（可能还是等 USB）。需要在设备上看 `MOUNT_RC/MOUNT_AFTER/MOUNT_LETTER`。
+- **mount 可能合法写 FAT metadata**（dirty bit / FSINFO / GREC recovery 等）。它不是
+  read-only 操作；没有已证实的只读 flag；已获准继续实验，但必须如实记录此副作用。
+  本实现不调用 Format/Unmount/Remount、不换路径/盘、不重试。
+- 同步 `Fsys_Mount` 可能长时间阻塞 worker（UI 不受影响；但 addon 加载/ensure 被延迟）。
+  它自己取锁；调用时绝不持有外层 Fsys 锁（只读 mask / early probe 已结束；若
+  lock_poisoned 会直接返回，不再摸 Fsys）。若调用挂死，本轮 worker 不再推进；无超时/取消。
+- 只做一次 mount；如果 rc==0 但 A 未在立即 after mask 出现，本轮不会再 mount，也没有
+  延迟 after 重试（现有 light poll 会继续 get_mount_drives 直到 timeout）；若 A 后来出现，
+  后续轮次照旧走 full init；一直不出现 → 返回 0（timeout），不 ensure/boot。
+- 即使 mount 成功且 A 出现，后续仍必须通过原 `select_drive` 全套校验（fs_type 0x03、
+  PF 'E'、`/dev/mmc*`、state busy、mutex/unlock），否则 fail closed；没有放宽任何既有
+  安全门。unarmed 构建仍最先 `return -38`，永远到不了 wait_init，也无 mount 调用。
+- `MOUNT_LETTER` 是整数 ASCII code；`MOUNT_RC` 是 signed Fsys 返回（0x8000xxxx 为负）。
+  `MOUNT_AFTER_CS` 是 `/proc/uptime` 百分秒。
+- `struct a7r3p_a7r3a_fsys_ops` +4 B → `port_dev` 0x60c4；`init_diag` 0x30→0x48；
+  `smoke_detail` 88→112 B；marker buffer 仍 1024（max 676）。
 
 ## 7. 复现（离线；不执行 ARM 产物）
 

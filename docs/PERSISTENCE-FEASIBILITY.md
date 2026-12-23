@@ -912,3 +912,32 @@ R3 `origin/feat/persistent-entry-flash`（`4e6c9ee`）的设计是“最小持�
   应自动加载并出现扩展菜单；如不，保持开机报告，再由host读取EXEC_HIT_CS与INIT_READY_CS。
   旧的 `run_armed_smoke.py` 仅适用于空fixture/no STATE（expected rc5），当前有效SD会走完整
   加载，**不得用它当无写入烟测**。设备未验收前不要宣称EXEC版成功。
+
+### 22.12 用户实按EXEC结果：EXEC钩子成功触发，但EXEC本身没有唤醒SD；新增一次性主动Fsys_Mount实验
+
+- 用户报告无USB冷启动后，在“认证标识”按OK/点击，仍无扩展菜单。只读检查新boot：uptime282.54、
+  PID150、WBI idle；marker最终 `ARMED_RC=0/FL4_STEP=8/TMPFS_STEP=6`。EXEC字段：
+  `EXEC_STATE=4/EXEC_HIT=1/EXEC_HIT_COUNT=1/EXEC_HIT_CS=7717(77.17s)/EXEC_PATCH_CS=512`；
+  `INIT_START_CS=7717/INIT_READY_CS=27483(274.83s)/INIT_MS=197660`
+  → EXEC确实调用了钩子一次并开始加载，但之后A盘仍未就绪，等了197.66秒；直到我这次USB
+  诊断接入才 `EARLY_GET_DRV_OK=1` 并成功加载。结论：**EXEC钩子成功，但不是SD唤醒原因；
+  根因仍是A7R3A的Fsys/SD需主动mount，R3只是假设已挂载（R3 loader也没有显式mount）。**
+- 离线逆向（`build/sd-mount-re/FINDINGS.md`）：libInfraFsys.so 导出 `Fsys_Mount`，Thumb
+  `fsys_base+0x00017121`，签名 `int(const char *path,uint32_t flags,uint8_t *out_letter,void *boot_info)`；
+  内部自管锁、选择盘符、调 `PrFILE_Mount`。一次正常挂载可能写FAT元数据(dirty/FSINFO/GREC)，
+  **不是只读查询**；用户已明确授权继续且无需询问、保证安全即可。禁止从vtable钩子调用；
+  只从worker、EXEC后、无外层Fsys锁、full init detail10且mask无A、尚未尝试时调用一次，
+  显式path="/dev/mmcb"、flags=0x41000100（高字节'A'强制A，防选B/nflash；0x100为生产GREC），
+  out_letter&、boot_info=NULL。无重试/format/unmount/remount；若返回后 `get_mount_drives`
+  仍有A才沿用原full init/全部严格校验；否则回旧light wait/超时。独立review确认ABI/偏移/调用点
+  无阻塞（授权由用户“继续不用问”覆盖正常Fsys mount）。
+- 新实验 ARMED pin **57108d9df62cc8f429be1f8056aad3e85b305a93b4300371eb47882dbd2949ba**
+  (186,656B, md5 d3e0914eb71a2522ff4caad3ba3c58e4)；unarmed181,320B f3c8e3d6…5199；
+  port.o155,424B a770e076…f161；651 tests OK；备份
+  `build/persist-loader/pin-57108d9d-active-mount-20261223/`。已替换/etc/A7R3PRE.SO；
+  随后USB下cold boot确认新DSO base0x040a1000/PID148：g_exec_diag state3 PATCHED patch_cs509,
+  hit_count0/flag0；g_init_diag全部0（mount_attempted0），无FL4/tmpfs→EXEC前零挂载/零加载。
+- **下一次实机测试**：用户再次拔USB、拔电池冷启动，无USB进“认证标识”按OK/中央键。期望
+  EXEC_HIT_CS~、MOUNT_ATTEMPTED=1、MOUNT_RC=0、MOUNT_LETTER=65、MOUNT_AFTER bit0=1，
+  然后原加载流程。若rc错误/after仍0，保持开机报告，接USB只读marker的MOUNT_*与INIT_READY_CS。
+  若调用挂起，worker线程可能阻塞但UI应仍可用；不要反复尝试。挂载是新实验，未设备验证成功。

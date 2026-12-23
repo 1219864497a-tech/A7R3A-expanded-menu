@@ -20,6 +20,13 @@
 > hook，用户按 EXEC（hook 置 flag）之后才进行 `wait_init/ensure_tmp_bt/boot`；在那之前
 > 不调用 Fsys/SD/FL4/dlopen。本文 §1、§5 中“不依赖 R3 EXEC/vtable 触发、固定等待后
 > 自动尝试”的早期描述已被该实现取代。**仍然没有设备验证，不得据此上机或安装 `/etc`。**
+>
+> **2026-12-23 续（EXEC 后主动 mount 实验，仍仅离线）**：设备结果 EXEC hook 已命中
+> （EXEC_HIT=1）但 EXEC 本身不会唤醒 SD（init 仍等到 USB 连接才 A ready）。离线 RE
+> `build/sd-mount-re/FINDINGS.md` 找到正常顶层 Fsys_Mount（fsys_base+0x17121）；现仅
+> 在 EXEC 后、完整 init 失败 detail10 的 light wait 且 A 缺失时，做一次显式 A-only
+> `/dev/mmcb` mount（flags 0x41000100）。**正常 mount 可能写 FAT metadata**；该实验
+> 未经设备验证，详见 `persist/port/README.md` §6.13。
 
 ---
 

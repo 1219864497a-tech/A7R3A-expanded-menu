@@ -150,6 +150,17 @@ extern "C" {
 #define A7R3P_FSYS_OFF_FSYNC        0x0002CD55UL
 #define A7R3P_FSYS_OFF_PRFILE_FSFIRST 0x0002033DUL
 #define A7R3P_FSYS_OFF_PRFILE_FSNEXT  0x00020531UL
+/* Fsys_Mount: A7R3A libInfraFsys.so exported Thumb offset (value includes
+ * bit0).  Evidence build/sd-mount-re/FINDINGS.md: real top-level mount API,
+ * takes its own per-device + list locks; callers must NOT hold an Fsys lock.
+ * The call may legitimately write FAT metadata (PRFILE_Mount). */
+#define A7R3P_FSYS_OFF_MOUNT         0x00017121UL
+/* One explicit A-only request (production-style): high byte 'A' forces the
+ * preferred drive letter, 0x100 is the production GREC/recovery option.
+ * NEVER omit the high byte (Fsys_Mount would auto-pick another free letter)
+ * and never pass another device path. */
+#define A7R3P_FSYS_MOUNT_DEV_PATH    "/dev/mmcb"
+#define A7R3P_FSYS_MOUNT_FLAGS       0x41000100u /* ('A'<<24) | 0x00000100 */
 
 /* ---- libdl-2.11.2.so offsets (Thumb bit included) ------------------------ */
 #define A7R3P_LIBDL_OFF_DLOPEN      0x00000BB1UL
@@ -189,6 +200,11 @@ typedef int (*a7r3p_prfile_fsfirst_fn)(void *drv, const char *pattern,
                                        unsigned attr, void *find_info);
 typedef int (*a7r3p_prfile_fsnext_fn)(void *drv, void *find_info);
 typedef void *(*a7r3p_dlopen_fn)(const char *path, int flags);
+/* Fsys_Mount ABI (build/sd-mount-re/FINDINGS.md): path string, flags with the
+ * preferred drive letter in the high byte, optional out letter, optional
+ * boot_info (NULL is supported).  Returns an int Fsys status (0 success). */
+typedef int (*a7r3p_fsys_mount_fn)(const char *path, uint32_t flags,
+                                   uint8_t *out_letter, void *boot_info);
 
 struct a7r3p_a7r3a_fsys_ops {
     a7r3p_fsys_get_drv_fn       get_drv;
@@ -203,6 +219,10 @@ struct a7r3p_a7r3a_fsys_ops {
     a7r3p_pf2_fsync_fn          fsync;
     a7r3p_prfile_fsfirst_fn     prfile_fsfirst;
     a7r3p_prfile_fsnext_fn      prfile_fsnext;
+    /* Appended (existing offsets unchanged).  Active one-shot mount experiment:
+     * resolved from libInfraFsys.so base + A7R3P_FSYS_OFF_MOUNT and called at
+     * most once from wait_init's detail-10 light wait, A only. */
+    a7r3p_fsys_mount_fn         fsys_mount;
 };
 
 /* One readable mapping of /proc/self/maps, [lo, hi); writable = 'w' bit. */
@@ -289,6 +309,19 @@ struct a7r3p_a7r3a_init_diag {
     uint32_t early_get_drv_attempts; /* direct A-only get_drv probes           */
     uint32_t early_get_drv_ok;       /* 1 if such a probe became ready         */
     uint32_t early_get_drv_ok_cs;    /* /proc/uptime cs of that success        */
+    /* Appended active SD mount experiment diagnostics (offsets above unchanged).
+     * mount_attempted = 1 iff the single Fsys_Mount call was actually made
+     * (never more than once per wait_init); mount_before/mount_after are the
+     * get_mount_drives() masks immediately before/after the call;
+     * mount_rc = Fsys_Mount return value; mount_letter = the uint8_t out
+     * letter as an ASCII code (0 if it was not written); mount_after_cs =
+     * /proc/uptime centiseconds when the after mask was read. */
+    uint32_t mount_attempted;
+    uint32_t mount_before;
+    int32_t  mount_rc;
+    uint32_t mount_letter;
+    uint32_t mount_after;
+    uint32_t mount_after_cs;
 };
 #define A7R3P_INIT_DETAIL_GET_MOUNTS_EMPTY 10u /* get_mount_drives had no A bit */
 
@@ -407,6 +440,15 @@ struct a7r3p_a7r3a_smoke_detail {
     uint32_t exec_hit;
     uint32_t exec_hit_count;
     uint32_t exec_wait_ms;
+    /* Active mount experiment diagnostics (appended; earlier offsets unchanged).
+     * Emitted as MOUNT_ATTEMPTED=/MOUNT_BEFORE=/MOUNT_RC=/MOUNT_LETTER=/
+     * MOUNT_AFTER=/MOUNT_AFTER_CS= when any of them is non-zero. */
+    uint32_t mount_attempted;
+    uint32_t mount_before;
+    int32_t  mount_rc;
+    uint32_t mount_letter;
+    uint32_t mount_after;
+    uint32_t mount_after_cs;
 };
 int a7r3p_a7r3a_write_smoke_result_info(int rc,
                                         const struct a7r3p_a7r3a_smoke_detail *d);
@@ -426,8 +468,22 @@ int a7r3p_a7r3a_ensure_tmp_bt(struct a7r3p_a7r3a_dev *dev);
  * a7r3p_a7r3a_init().  If init fails (e.g. transient Fsys state) it retries
  * after poll_ms (up to max_rounds total).  init itself only reads /proc and
  * does lock/unlock-paired Fsys look-ups; it never writes SD/STATE and never
- * calls init_module or mount.  Returns 1 with dev populated on success; 0 on
- * timeout with diagnostics in *diag (if non-NULL). */
+ * calls init_module or dlopen.
+ *
+ * ACTIVE MOUNT EXPERIMENT (evidence build/sd-mount-re/FINDINGS.md): after a
+ * full init has failed with detail 10 (get_mount_drives has no A bit) and
+ * this function is in its detail-10 light wait, it may make ONE bounded
+ * Fsys_Mount call --
+ *   dev->fsys.fsys_mount(A7R3P_FSYS_MOUNT_DEV_PATH, A7R3P_FSYS_MOUNT_FLAGS,
+ *                        &out_letter, NULL)
+ * -- only while the mask still lacks A.  It is never called from the UI/EXEC
+ * hook, never with an outer Fsys lock held, never for another drive/path and
+ * never retried/format/unmounted in the same wait_init.  A normal Fsys_Mount
+ * reaches the real FAT driver (PrFILE_Mount) and may legitimately write FAT
+ * metadata.  If the call fails or the mask still lacks A afterwards, the
+ * existing fail-closed light-wait/timeout behaviour is unchanged.
+ * Returns 1 with dev populated on success; 0 on timeout with diagnostics in
+ * *diag (if non-NULL). */
 int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
                           uint32_t max_rounds,
                           struct a7r3p_a7r3a_init_diag *diag);

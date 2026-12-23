@@ -115,6 +115,12 @@ static int a7r3p_armed_smoke_finish(int rc)
     d.exec_hit = a7r3p_g_exec_diag.hit;
     d.exec_hit_count = a7r3p_g_exec_diag.hit_count;
     d.exec_wait_ms = a7r3p_g_exec_diag.wait_ms;
+    d.mount_attempted = a7r3p_g_init_diag.mount_attempted;
+    d.mount_before = a7r3p_g_init_diag.mount_before;
+    d.mount_rc = a7r3p_g_init_diag.mount_rc;
+    d.mount_letter = a7r3p_g_init_diag.mount_letter;
+    d.mount_after = a7r3p_g_init_diag.mount_after;
+    d.mount_after_cs = a7r3p_g_init_diag.mount_after_cs;
     (void)a7r3p_a7r3a_write_smoke_result_info(rc, &d);
     return rc;
 }

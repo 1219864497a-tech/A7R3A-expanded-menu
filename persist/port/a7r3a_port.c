@@ -832,6 +832,7 @@ int a7r3p_a7r3a_init(struct a7r3p_a7r3a_dev *dev)
                   A7R3P_FSYS_OFF_PRFILE_FSFIRST);
     A7R3P_FSYS_FN(prfile_fsnext, a7r3p_prfile_fsnext_fn,
                   A7R3P_FSYS_OFF_PRFILE_FSNEXT);
+    A7R3P_FSYS_FN(fsys_mount, a7r3p_fsys_mount_fn, A7R3P_FSYS_OFF_MOUNT);
 #undef A7R3P_FSYS_FN
 
     /* libdl may or may not be mapped yet; dlopen_plugin() retries lazily. */
@@ -905,6 +906,19 @@ static const char a7r3p_a7r3a_exec_hit_count_literal[] __attribute__((used)) =
     "EXEC_HIT_COUNT=";
 static const char a7r3p_a7r3a_exec_wait_ms_literal[] __attribute__((used)) =
     "EXEC_WAIT_MS=";
+/* Active mount experiment diagnostics (appended after the EXEC block). */
+static const char a7r3p_a7r3a_mount_attempted_literal[] __attribute__((used)) =
+    "MOUNT_ATTEMPTED=";
+static const char a7r3p_a7r3a_mount_before_literal[] __attribute__((used)) =
+    "MOUNT_BEFORE=";
+static const char a7r3p_a7r3a_mount_rc_literal[] __attribute__((used)) =
+    "MOUNT_RC=";
+static const char a7r3p_a7r3a_mount_letter_literal[] __attribute__((used)) =
+    "MOUNT_LETTER=";
+static const char a7r3p_a7r3a_mount_after_literal[] __attribute__((used)) =
+    "MOUNT_AFTER=";
+static const char a7r3p_a7r3a_mount_after_cs_literal[] __attribute__((used)) =
+    "MOUNT_AFTER_CS=";
 
 /* "E:\A7R3EXT\PERSIST\<name>" for drive A: X is the observed PF letter ('E'),
  * not the Fsys drive letter 'A'. */
@@ -1513,6 +1527,7 @@ int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
 {
     uint32_t round, attempts = 0, flags, fail, start_cs, now_cs;
     uint32_t light_mode = 0u, light_checks = 0u, early_attempts = 0u;
+    uint32_t mount_attempted = 0u;
 
     if (!dev || !diag)
         return 0;
@@ -1525,6 +1540,12 @@ int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
     diag->early_get_drv_attempts = 0;
     diag->early_get_drv_ok = 0;
     diag->early_get_drv_ok_cs = 0;
+    diag->mount_attempted = 0;
+    diag->mount_before = 0;
+    diag->mount_rc = 0;
+    diag->mount_letter = 0;
+    diag->mount_after = 0;
+    diag->mount_after_cs = 0;
     diag->init_ready_cs = 0;
     diag->init_elapsed_ms = 0;
     start_cs = a7r3p_a7r3a_uptime_cs();
@@ -1597,6 +1618,35 @@ int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
                             light_mode = 0u;
                         } else {
                             mask = dev->fsys.get_mount_drives();
+                            /* ACTIVE MOUNT EXPERIMENT (one shot, explicit A
+                             * only).  Evidence build/sd-mount-re/FINDINGS.md.
+                             * Reached only in the detail-10 light wait (a
+                             * full init already failed with detail 10), with
+                             * the A bit still absent and no outer Fsys lock
+                             * held.  Fsys_Mount takes its own locks; it is a
+                             * normal FAT mount (may legitimately write FAT
+                             * metadata).  Never from the UI/EXEC hook, never
+                             * another path/drive, no retry/format/unmount. */
+                            if ((mask &
+                                 (1u << A7R3P_A7R3A_SD_DRIVE_INDEX)) == 0u &&
+                                !mount_attempted && dev->fsys.fsys_mount) {
+                                uint8_t out_letter = 0;
+                                int mrc;
+
+                                mount_attempted = 1u;
+                                diag->mount_before = mask;
+                                diag->mount_attempted = 1u;
+                                mrc = dev->fsys.fsys_mount(
+                                    A7R3P_FSYS_MOUNT_DEV_PATH,
+                                    A7R3P_FSYS_MOUNT_FLAGS, &out_letter,
+                                    (void *)0);
+                                diag->mount_rc = (int32_t)mrc;
+                                diag->mount_letter = (uint32_t)out_letter;
+                                diag->mount_after_cs =
+                                    a7r3p_a7r3a_uptime_cs();
+                                mask = dev->fsys.get_mount_drives();
+                                diag->mount_after = mask;
+                            }
                             if ((mask & (1u << A7R3P_A7R3A_SD_DRIVE_INDEX)) == 0u) {
                                 /* Still waiting for SD/A: one cheap Fsys call,
                                  * no maps load inside init, no lock calls. */
@@ -2227,6 +2277,35 @@ int a7r3p_a7r3a_write_smoke_result_info(
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_exec_wait_ms_literal);
         n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_wait_ms);
+        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
+    }
+    if (d->mount_attempted != 0u || d->mount_before != 0u ||
+        d->mount_rc != 0 || d->mount_letter != 0u ||
+        d->mount_after != 0u || d->mount_after_cs != 0u) {
+        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
+                           a7r3p_a7r3a_mount_attempted_literal);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
+                          (int)d->mount_attempted);
+        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
+        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
+                           a7r3p_a7r3a_mount_before_literal);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->mount_before);
+        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
+        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
+                           a7r3p_a7r3a_mount_rc_literal);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->mount_rc);
+        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
+        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
+                           a7r3p_a7r3a_mount_letter_literal);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->mount_letter);
+        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
+        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
+                           a7r3p_a7r3a_mount_after_literal);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->mount_after);
+        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
+        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
+                           a7r3p_a7r3a_mount_after_cs_literal);
+        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->mount_after_cs);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
     }
     if (n >= (uint32_t)sizeof(buf))
