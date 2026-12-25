@@ -1,10 +1,8 @@
 /* SD-card config persistence for the settings that exist in this A7R3A port.
  *
- * Full CONFIG.CFG is opt-in via /tmp_bt/addon_config (only honoured in a full
- * build); it writes only A7R3EXT\CONFIG.CFG on the SD card via libInfraFsys
- * pf2_*.  Also hosts the always-on names-only preference
- * A7R3EXT\LUTNAME.CFG (a7r3_lutname_*), used when addon_config is absent.
- * Never calls Backup_* or any Flash API.  Only the PRFILE/FAT path is
+ * Opt-in gate: /tmp_bt/addon_config (only honoured in a full build).
+ * Writes only A7R3EXT\CONFIG.CFG on the SD card via libInfraFsys pf2_*;
+ * never calls Backup_* or any Flash API.  Only the PRFILE/FAT path is
  * implemented: fs_type==0x10 (TNTFS) cards are skipped safely.
  *
  * Addresses below were checked against the A7R3A fw1.00 libInfraFsys.so
@@ -33,11 +31,6 @@ extern int a7r3_frame_mask_is_ready(void);
 #define CFG_SD_DIR   "A7R3EXT"
 #define CFG_SD_REL   "A7R3EXT\\CONFIG.CFG"
 #define CFG_CAP      2048u
-/* Tiny always-on preference file (only when addon_config is NOT enabled):
- * remembers the LUT name language across cold boots.  Kept separate from
- * CONFIG.CFG so enabling the opt-in full config never happens implicitly. */
-#define CFG_LUTNAME_SD_REL   "A7R3EXT\\LUTNAME.CFG"
-#define CFG_LUTNAME_CAP      64u
 
 #define FSYS_GET_DRV_FROM_PATH 0x00016AF1UL
 #define FSYS_GET_DEV_MUTEX_ID  0x00016A11UL
@@ -80,12 +73,6 @@ static volatile unsigned g_pending_ms;
 static unsigned g_last_scan_ms;
 static char g_saved[CFG_CAP];
 static char g_cur[CFG_CAP];
-/* Separate names-only persistence (active when addon_config is not used). */
-static int g_lutname_ready;
-static int g_lutname_pending;
-static unsigned g_lutname_pending_ms;
-static unsigned g_lutname_last_scan_ms;
-static int g_lutname_saved;
 
 struct cfg_entry {
     const char *key;
@@ -165,7 +152,6 @@ static const struct cfg_entry g_tbl[] = {
     { "lut.highlights", 0, 12, r_lut, a7r3_lut_get_highlights, a7r3_lut_set_highlights },
     { "lut.shadows", 0, 12, r_lut, a7r3_lut_get_shadows, a7r3_lut_set_shadows },
     { "lut.fade", 0, 9, r_lut, a7r3_lut_get_fade, a7r3_lut_set_fade },
-    { "lut.name_lang", 0, 1, r_lut, a7r3_lut_get_name_lang, a7r3_lut_set_name_lang },
     { "lut.side", 0, 1, r_lutview, a7r3_lut_view_get_side, a7r3_lut_view_set_side },
     { "lut.s1_exit", 0, 1, r_lutview, a7r3_lut_view_get_s1_exit, a7r3_lut_view_set_s1_exit },
     { "dcal.preset", 0, 5, r_dcal, a7r3_display_cal_get_preset, a7r3_display_cal_set_preset },
@@ -274,7 +260,7 @@ static int acquire(char drive, void **out_drv, int *out_mutex, uint8_t *out_fs)
     return 0;
 }
 
-static int read_file(const char *rel, char *buf, unsigned cap)
+static int read_file(char *buf, unsigned cap)
 {
     unsigned drives, i;
     if (!g_mount_drives || !g_set_ctx || !g_fopen || !g_fread || !g_fclose) return -1;
@@ -288,8 +274,8 @@ static int read_file(const char *rel, char *buf, unsigned cap)
         pf = *((const char *)drv + 0x0a);
         if (pf < 'A' || pf > 'Z') pf = (char)('A' + i);
         path[0] = pf; path[1] = ':'; path[2] = '\\'; path[3] = '\0';
-        /* copy the relative SD path after "X:\" */
-        { const char *s = rel; unsigned k = 3u; while (*s && k + 1u < sizeof(path)) path[k++] = *s++; path[k] = '\0'; }
+        /* copy CFG_SD_REL after "X:\" */
+        { const char *s = CFG_SD_REL; unsigned k = 3u; while (*s && k + 1u < sizeof(path)) path[k++] = *s++; path[k] = '\0'; }
         g_set_ctx(*(void *const *)((const uint8_t *)drv + 0x250));
         fp = g_fopen(path, "r");
         if (fp) {
@@ -306,7 +292,7 @@ static int read_file(const char *rel, char *buf, unsigned cap)
     return -1;
 }
 
-static int write_file(const char *rel, const char *buf, unsigned len)
+static int write_file(const char *buf, unsigned len)
 {
     unsigned drives, i;
     if (!g_mount_drives || !g_set_ctx || !g_fopen || !g_fwrite || !g_fclose) return -1;
@@ -323,7 +309,7 @@ static int write_file(const char *rel, const char *buf, unsigned len)
         s = CFG_SD_DIR;
         { unsigned k = 3u; while (*s && k + 1u < sizeof(dpath)) dpath[k++] = *s++; dpath[k] = '\0'; }
         path[0] = pf; path[1] = ':'; path[2] = '\\'; path[3] = '\0';
-        s = rel;
+        s = CFG_SD_REL;
         { unsigned k = 3u; while (*s && k + 1u < sizeof(path)) path[k++] = *s++; path[k] = '\0'; }
         g_set_ctx(*(void *const *)((const uint8_t *)drv + 0x250));
         if (g_mkdir) (void)g_mkdir(dpath);
@@ -375,10 +361,13 @@ static int load_file(char *buf)
     return (int)applied;
 }
 
-static int bind_fsys(void)
+int a7r3_config_install(void)
 {
-    unsigned long base = a7r3_mod_base("/usr/lib/libInfraFsys.so");
-    if (!base) return -1;
+    unsigned long base;
+    int n;
+    if (g_ready) return 0;
+    base = a7r3_mod_base("/usr/lib/libInfraFsys.so");
+    if (!base) { a7r3_log_str("SDK_CFG_NO_BASE\n"); return -1; }
     g_get_drv = (fsys_drv_fn)(uintptr_t)(base + FSYS_GET_DRV_FROM_PATH);
     g_get_mutex = (fsys_mutex_fn)(uintptr_t)(base + FSYS_GET_DEV_MUTEX_ID);
     g_unlock_dev = (fsys_unlock_fn)(uintptr_t)(base + FSYS_UNLOCK_DEVICE);
@@ -390,16 +379,8 @@ static int bind_fsys(void)
     g_fwrite = (pf2_write_fn)(uintptr_t)(base + FSYS_PF2_FWRITE);
     g_fsync = (pf2_fsync_fn)(uintptr_t)(base + FSYS_PF2_FSYNC);
     g_mkdir = (pf2_mkdir_fn)(uintptr_t)(base + FSYS_PF2_MKDIR);
-    return 0;
-}
-
-int a7r3_config_install(void)
-{
-    int n;
-    if (g_ready) return 0;
-    if (bind_fsys() != 0) { a7r3_log_str("SDK_CFG_NO_BASE\n"); return -1; }
     g_ready = 1;
-    n = read_file(CFG_SD_REL, g_cur, CFG_CAP);
+    n = read_file(g_cur, CFG_CAP);
     if (n > 0) {
         int applied = load_file(g_cur);
         int eh = a7r3_ev_dial_get_hold_key();
@@ -435,81 +416,10 @@ int a7r3_config_install(void)
     return 0;
 }
 
-static unsigned lutname_format(char *buf, int value)
-{
-    unsigned pos = 0u;
-    append_text(buf, &pos, CFG_LUTNAME_CAP, "version=1\nlut.name_lang=");
-    append_int(buf, &pos, CFG_LUTNAME_CAP, value);
-    append_text(buf, &pos, CFG_LUTNAME_CAP, "\nend=1\n");
-    return pos;
-}
-
-/* Always-on tiny preference store for the LUT display language, used when
- * addon_config is not enabled.  It reuses the same already-verified SD
- * pf2_* path as CONFIG.CFG and writes only A7R3EXT\LUTNAME.CFG.  It never
- * loads or applies any of the other CONFIG.CFG settings. */
-int a7r3_lutname_install(void)
-{
-    char buf[CFG_LUTNAME_CAP];
-    int n;
-    if (g_lutname_ready || g_ready) return 0;
-    if (bind_fsys() != 0) { a7r3_log_str("SDK_LUTNAME_NO_BASE\n"); return -1; }
-    g_lutname_ready = 1;
-    buf[0] = '\0';
-    n = read_file(CFG_LUTNAME_SD_REL, buf, CFG_LUTNAME_CAP);
-    if (n > 0) {
-        int applied = load_file(buf);
-        a7r3_log_hex("SDK_LUTNAME_LOAD=", (unsigned long)applied);
-    } else {
-        a7r3_log_hex("SDK_LUTNAME_LOAD=", 0UL);
-    }
-    /* Missing/invalid file: baseline is the current default without writing. */
-    g_lutname_saved = a7r3_lut_get_name_lang();
-    g_lutname_pending = 0;
-    return 0;
-}
-
-void a7r3_lutname_tick(void)
-{
-    unsigned now;
-    int cur, n;
-    char buf[CFG_LUTNAME_CAP];
-    if (!g_lutname_ready) return;
-    now = a7r3_now_ms();
-    if ((unsigned)(now - g_lutname_last_scan_ms) < 250u) return;
-    g_lutname_last_scan_ms = now;
-    cur = a7r3_lut_get_name_lang();
-    if (cur == g_lutname_saved) { g_lutname_pending = 0; return; }
-    if (!g_lutname_pending) { g_lutname_pending = 1; g_lutname_pending_ms = now; return; }
-    if ((unsigned)(now - g_lutname_pending_ms) < 1500u) return;
-    n = write_file(CFG_LUTNAME_SD_REL, buf, lutname_format(buf, cur));
-    if (n > 0) {
-        g_lutname_saved = cur;
-        g_lutname_pending = 0;
-        a7r3_log_hex("SDK_LUTNAME_SAVE=", 1UL);
-    } else {
-        g_lutname_pending = 0;
-        a7r3_log_hex("SDK_LUTNAME_SAVE=", 0UL);
-    }
-}
-
-void a7r3_lutname_remove(void)
-{
-    char buf[CFG_LUTNAME_CAP];
-    int cur;
-    if (!g_lutname_ready) return;
-    cur = a7r3_lut_get_name_lang();
-    if (cur != g_lutname_saved)
-        (void)write_file(CFG_LUTNAME_SD_REL, buf, lutname_format(buf, cur));
-    g_lutname_ready = 0;
-    g_lutname_pending = 0;
-}
-
 void a7r3_config_tick(void)
 {
     unsigned now;
     int n;
-    a7r3_lutname_tick();
     if (!g_ready) return;
     now = a7r3_now_ms();
     if ((unsigned)(now - g_last_scan_ms) < 250u) return;
@@ -518,7 +428,7 @@ void a7r3_config_tick(void)
     if (n <= 0 || str_eq(g_cur, g_saved)) { g_pending = 0; return; }
     if (!g_pending) { g_pending = 1; g_pending_ms = now; return; }
     if ((unsigned)(now - g_pending_ms) < 1500u) return;
-    n = write_file(CFG_SD_REL, g_cur, (unsigned)n);
+    n = write_file(g_cur, (unsigned)n);
     if (n > 0) {
         copy_str(g_saved, g_cur, CFG_CAP);
         g_pending = 0;
@@ -531,11 +441,10 @@ void a7r3_config_tick(void)
 
 void a7r3_config_remove(void)
 {
-    a7r3_lutname_remove();
     if (!g_ready) return;
     /* Flush before other menu/module teardown if a change is still pending. */
     if (collect(g_cur, CFG_CAP) > 0 && !str_eq(g_cur, g_saved))
-        (void)write_file(CFG_SD_REL, g_cur, (unsigned)str_len(g_cur));
+        (void)write_file(g_cur, (unsigned)str_len(g_cur));
     g_ready = 0;
     g_pending = 0;
 }

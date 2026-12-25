@@ -333,12 +333,6 @@ static int a7r3p_maps_line(void *arg, char *line)
         } else if (a7r3p_streq(base, "libdl-2.11.2.so")) {
             if (m->libdl_base == 0 || lo < m->libdl_base)
                 m->libdl_base = lo;
-        } else if (a7r3p_streq(base, "viewUnified2.so")) {
-            /* Lowest mapping of the firmware UI library = its load base.
-             * Only parsed here; nothing is dereferenced until the EXEC wait
-             * has verified the relocated vtable slots. */
-            if (m->vu2_base == 0 || lo < m->vu2_base)
-                m->vu2_base = lo;
         }
     }
     return 0;
@@ -536,35 +530,11 @@ static int a7r3p_port_release(struct a7r3p_a7r3a_dev *dev,
     return ok ? 0 : -1;
 }
 
-/* Reset the raw acquire failure snapshot (plain stores only, no Fsys call).
- * Called at the start of select_drive and of every acquire. */
-static void a7r3p_acquire_snapshot_reset(struct a7r3p_a7r3a_dev *dev)
-{
-    dev->acquire_fail_step = A7R3P_ACQ_FAIL_NONE;
-    dev->acquire_get_drv_rc = 0;
-    dev->acquire_drv_ptr = 0;
-    dev->acquire_mutex_id = -1;
-    dev->acquire_fs_type = 0;
-    dev->acquire_pf = 0;
-    dev->acquire_name_len = 0;
-    dev->acquire_state_word = 0;
-    dev->acquire_ctx_ptr = 0;
-    dev->acquire_letter = 0;
-}
-
 /* Acquire `letter`: get_drv -> readable/get_mutex -> per-field validation ->
  * set_ctx.  Every exit after get_mutex() succeeds unlocks exactly once (via
  * a7r3p_port_release).  If get_mutex() itself fails, or the drv/name cannot
  * be read so get_mutex cannot be called safely, there is no id to unlock:
- * mark dev->lock_poisoned and never touch Fsys again in this attempt.
- *
- * DIAGNOSTIC SNAPSHOT (behaviour-neutral, no extra Fsys calls): every check
- * records the observed raw values as it goes and, on failure, the exact
- * A7R3P_ACQ_FAIL_* step in dev->acquire_fail_step.  Values not yet observed
- * when the failure happened stay at their reset value (0 / mutex_id -1).
- * On success acquire_fail_step stays A7R3P_ACQ_FAIL_NONE and the observed
- * values remain available.  a7r3p_a7r3a_try_init_once() copies the snapshot
- * into its init_diag. */
+ * mark dev->lock_poisoned and never touch Fsys again in this attempt. */
 static int a7r3p_port_acquire(struct a7r3p_a7r3a_dev *dev, char letter,
                               struct a7r3p_a7r3a_hold *h, char *out_name,
                               uint32_t *out_name_len, uint32_t *out_fs,
@@ -581,64 +551,43 @@ static int a7r3p_port_acquire(struct a7r3p_a7r3a_dev *dev, char letter,
 
     h->drv = 0;
     h->mutex_id = -1;
-    if (!dev)
+    if (!dev || !out_name || !out_name_len || !out_fs || !out_pf)
         return -1;
-    a7r3p_acquire_snapshot_reset(dev);
-    dev->acquire_letter = (uint32_t)(uint8_t)letter;
-    if (!out_name || !out_name_len || !out_fs || !out_pf) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_PRECOND;
+    if (letter < 'A' || letter > 'Z')
         return -1;
-    }
-    if (letter < 'A' || letter > 'Z') {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_PRECOND;
-        return -1;
-    }
     if (!dev->fsys.get_drv || !dev->fsys.get_mutex ||
-        !dev->fsys.unlock_dev || !dev->fsys.set_ctx) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_PRECOND;
+        !dev->fsys.unlock_dev || !dev->fsys.set_ctx)
         return -1;
-    }
-    if (!a7r3p_a7r3a_maps_load(&dev->maps)) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_MAPS;
+    if (!a7r3p_a7r3a_maps_load(&dev->maps))
         return -1;
-    }
 
     root[0] = letter;
     root[1] = ':';
     root[2] = '\\';
     root[3] = 0;
     rc = dev->fsys.get_drv(root, &drv);
-    dev->acquire_get_drv_rc = (int32_t)rc;
-    dev->acquire_drv_ptr = (uint32_t)(uintptr_t)drv;
-    if (rc != 0 || !drv) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_GET_DRV;
+    if (rc != 0 || !drv)
         return -1; /* no lock is assumed when get_drv fails */
-    }
 
     /* A successful get_drv holds the device mutex.  From here on we must
      * either obtain a mutex id to unlock or poison the whole port. */
     h->drv = drv;
     if (!a7r3p_a7r3a_maps_readable(&dev->maps, drv,
                                    A7R3P_DRV_MIN_READABLE)) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_DRV_READABLE;
         dev->lock_poisoned = 1;
         return -1;
     }
     if (!a7r3p_read_cstr(&dev->maps,
                          (uintptr_t)drv + (uintptr_t)A7R3P_DRV_OFF_NAME,
                          name, (uint32_t)sizeof(name), &namelen)) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_NAME_READ;
         dev->lock_poisoned = 1;
         return -1;
     }
-    dev->acquire_name_len = namelen;
 
     /* The existing real-device code passes &drv[0x954] to get_mutex, with
      * the string still in driver memory.  Do the same. */
     mid = dev->fsys.get_mutex((const char *)drv + A7R3P_DRV_OFF_NAME);
-    dev->acquire_mutex_id = (int32_t)mid;
     if (mid < 0) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_GET_MUTEX;
         dev->lock_poisoned = 1; /* unresolved locked state; no id to unlock */
         return -1;
     }
@@ -646,72 +595,47 @@ static int a7r3p_port_acquire(struct a7r3p_a7r3a_dev *dev, char letter,
 
     /* ---- from here on, every failure goes through release (one unlock) --- */
     if (namelen < 9u || namelen >= (uint32_t)sizeof(name) - 1u ||
-        namelen >= 64u) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_NAMELEN;
+        namelen >= 64u)
         goto fail;
-    }
     if (!a7r3p_a7r3a_maps_readable(&dev->maps,
                                    (const uint8_t *)drv + A7R3P_DRV_OFF_FS_TYPE,
-                                   1)) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_FS_TYPE_READ;
+                                   1))
         goto fail;
-    }
     fs = (uint32_t)*((const uint8_t *)drv + A7R3P_DRV_OFF_FS_TYPE);
-    dev->acquire_fs_type = fs;
-    if (!a7r3p_a7r3a_drive_allowed(name, namelen, fs)) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_DRIVE_ALLOWED;
+    if (!a7r3p_a7r3a_drive_allowed(name, namelen, fs))
         goto fail;
-    }
 
     if (!a7r3p_a7r3a_maps_readable(
             &dev->maps, (const uint8_t *)drv + A7R3P_DRV_OFF_STATE_PTR,
-            (uint32_t)sizeof(uintptr_t))) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_STATE_PTR_READ;
+            (uint32_t)sizeof(uintptr_t)))
         goto fail;
-    }
     state_ptr = a7r3p_ldptr((const uint8_t *)drv + A7R3P_DRV_OFF_STATE_PTR);
     if (state_ptr == 0 ||
-        !a7r3p_a7r3a_maps_readable(&dev->maps, (const void *)state_ptr, 4)) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_STATE_PTR;
+        !a7r3p_a7r3a_maps_readable(&dev->maps, (const void *)state_ptr, 4))
         goto fail;
-    }
-    {
-        uint32_t sw = a7r3p_ld32((const uint8_t *)state_ptr);
-        dev->acquire_state_word = sw;
-        if ((sw & A7R3P_DRV_STATE_BUSY_MASK) != 0u) {
-            dev->acquire_fail_step = A7R3P_ACQ_FAIL_STATE_BUSY;
-            goto fail;
-        }
-    }
+    if ((a7r3p_ld32((const uint8_t *)state_ptr) &
+         A7R3P_DRV_STATE_BUSY_MASK) != 0u)
+        goto fail;
 
     if (!a7r3p_a7r3a_maps_readable(
             &dev->maps, (const uint8_t *)drv + A7R3P_DRV_OFF_CTX,
-            (uint32_t)sizeof(uintptr_t))) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_CTX_PTR_READ;
+            (uint32_t)sizeof(uintptr_t)))
         goto fail;
-    }
     ctxp = a7r3p_ldptr((const uint8_t *)drv + A7R3P_DRV_OFF_CTX);
-    dev->acquire_ctx_ptr = (uint32_t)ctxp;
     if (ctxp == 0 || !a7r3p_a7r3a_maps_readable(&dev->maps,
-                                                (const void *)ctxp, 1)) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_CTX_PTR;
+                                                (const void *)ctxp, 1))
         goto fail;
-    }
 
-    /* R3-style PF letter: read drv+0x0a; if it is 'A'..'Z' use it, otherwise
-     * fall back to the candidate drive letter.  The old hard "must be 'E'"
-     * gate is removed: the SD may now be selected at another drive letter
-     * whose PF may differ.  The effective PF is recorded in acquire_pf and
-     * returned to the caller, which builds every path/pattern from it. */
+    /* Real A7R3A read-only probe: drive A's drv+0x0a PF letter is 'E' (not
+     * 'A').  Accept ONLY that exact A->E binding; no other letter and no
+     * fallback to 'A' or to another drive's path.  Paths/patterns are built
+     * with this observed PF letter. */
     if (!a7r3p_a7r3a_maps_readable(&dev->maps,
-                                   (const uint8_t *)drv + A7R3P_DRV_OFF_PF, 1)) {
-        dev->acquire_fail_step = A7R3P_ACQ_FAIL_PF_READ;
+                                   (const uint8_t *)drv + A7R3P_DRV_OFF_PF, 1))
         goto fail;
-    }
     pf = *((const char *)drv + A7R3P_DRV_OFF_PF);
-    if (pf < 'A' || pf > 'Z')
-        pf = letter; /* R3 fallback: use the Fsys drive letter */
-    dev->acquire_pf = (uint32_t)(uint8_t)pf;
+    if (pf != A7R3P_A7R3A_SD_PF_LETTER)
+        goto fail;
 
     /* Match the verified A7R3A config.c/lut.c pattern: set_ctx(ctx) once after
      * validation and leave it set (no restore, no saved_ctx/NULL switch). */
@@ -738,20 +662,13 @@ static uint32_t a7r3p_init_fail_detail;
 
 int a7r3p_a7r3a_select_drive(struct a7r3p_a7r3a_dev *dev)
 {
-    uint32_t mask, idx;
+    uint32_t mask;
     struct a7r3p_a7r3a_hold h;
     char name[80];
     uint32_t nl = 0, fs = 0, k;
-    char pf = 0, letter = 0;
+    char pf = 0;
 
-    if (!dev) {
-        a7r3p_init_fail_detail = 6u;
-        return 0;
-    }
-    dev->select_fail_step = A7R3P_SEL_FAIL_NONE;
-    a7r3p_acquire_snapshot_reset(dev);
-    if (dev->lock_poisoned) {
-        dev->select_fail_step = A7R3P_SEL_FAIL_POISONED;
+    if (!dev || dev->lock_poisoned) {
         a7r3p_init_fail_detail = 6u;
         return 0; /* poison is sticky: never touch Fsys again after it */
     }
@@ -763,7 +680,6 @@ int a7r3p_a7r3a_select_drive(struct a7r3p_a7r3a_dev *dev)
     dev->dev_name[0] = 0;
     dev->fs_type = 0;
     if (!a7r3p_a7r3a_fat_confirmed()) {
-        dev->select_fail_step = A7R3P_SEL_FAIL_FAT;
         a7r3p_init_fail_detail = 7u;
         return 0;
     }
@@ -772,75 +688,44 @@ int a7r3p_a7r3a_select_drive(struct a7r3p_a7r3a_dev *dev)
         !dev->fsys.set_ctx || !dev->fsys.fopen || !dev->fsys.fread ||
         !dev->fsys.fclose || !dev->fsys.prfile_fsfirst ||
         !dev->fsys.prfile_fsnext) {
-        dev->select_fail_step = A7R3P_SEL_FAIL_OPS;
         a7r3p_init_fail_detail = 8u;
         return 0;
     }
     if (!a7r3p_a7r3a_maps_load(&dev->maps)) {
-        dev->select_fail_step = A7R3P_SEL_FAIL_MAPS;
         a7r3p_init_fail_detail = 9u;
         return 0;
     }
     mask = dev->fsys.get_mount_drives();
-    dev->scan_mask = mask;
-    dev->scan_bit_count = 0u;
-    /* Real-device evidence (2026-12-23c): after playback, A: can be
-     * /dev/nflasha23 while the SD (/dev/mmc*) is at another letter.  Scan
-     * every set bit 0..25 ascending (R3-style).  Each candidate gets the
-     * full strict acquire validation; non-mmc / non-FAT candidates are
-     * rejected, unlocked and the scan CONTINUES.  No file I/O is done here
-     * or for any rejected candidate. */
-    if (mask == 0u) {
-        dev->select_fail_step = A7R3P_SEL_FAIL_NO_A;
+    /* Real-device evidence: mask 0x3, A=SD, B=/dev/nflash*.  Probe ONLY A;
+     * never call get_drv/get_mutex for B..Z, never enumerate nflash. */
+    if ((mask & (1u << A7R3P_A7R3A_SD_DRIVE_INDEX)) == 0u) {
         a7r3p_init_fail_detail = 10u;
-        return 0;   /* no drive bits at all: never guess */
+        return 0;   /* no A: do NOT guess and do NOT look at other bits */
     }
 
-    for (idx = 0u; idx <= 25u; idx++) {
-        if ((mask & (1u << idx)) == 0u)
-            continue;
-        letter = (char)('A' + idx);
-        dev->scan_bit_count++;
-        if (a7r3p_port_acquire(dev, letter, &h, name, &nl, &fs, &pf) != 0) {
-            if (dev->lock_poisoned) {
-                /* Sticky poison (get_mutex<0 / unreadable lock state):
-                 * never touch Fsys again -> stop the scan, detail 12. */
-                dev->select_fail_step = A7R3P_SEL_FAIL_ACQUIRE;
-                a7r3p_init_fail_detail = 12u;
-                return 0;
-            }
-            continue; /* rejected candidate was unlocked; try next bit */
-        }
-        /* First candidate in ascending letter order passing the full strict
-         * validation (name /dev/mmc*, fs_type 0x03, state not busy, ctx ok,
-         * mutex unlocked once) is the SD.  Record its actual letter/PF. */
-        dev->selected = 1;
-        dev->drive_index = (int)idx;
-        dev->drive_letter = letter;
-        dev->pf_letter = pf;
-        for (k = 0; k <= nl && k < (uint32_t)sizeof(dev->dev_name); k++)
-            dev->dev_name[k] = name[k];
-        dev->dev_name_len = nl;
-        dev->fs_type = fs;
-        if (a7r3p_port_release(dev, &h) != 0) {
-            dev->acquire_fail_step = A7R3P_ACQ_FAIL_RELEASE;
-            dev->select_fail_step = A7R3P_SEL_FAIL_RELEASE;
-            a7r3p_init_fail_detail = 13u;
-            dev->selected = 0;
-            return 0;
-        }
-        return 1;
+    if (a7r3p_port_acquire(dev, A7R3P_A7R3A_SD_DRIVE_LETTER, &h, name, &nl,
+                           &fs, &pf) != 0) {
+        a7r3p_init_fail_detail = dev->lock_poisoned ? 12u : 11u;
+        return 0;
     }
-    /* Every set-bit candidate failed (last rejection snapshot is in the
-     * acquire_* fields); all were unlocked, nothing selected. */
-    dev->select_fail_step = A7R3P_SEL_FAIL_ACQUIRE;
-    a7r3p_init_fail_detail = 11u;
-    return 0;
+    dev->selected = 1;
+    dev->drive_index = (int)A7R3P_A7R3A_SD_DRIVE_INDEX;
+    dev->drive_letter = A7R3P_A7R3A_SD_DRIVE_LETTER;
+    dev->pf_letter = pf;
+    for (k = 0; k <= nl && k < (uint32_t)sizeof(dev->dev_name); k++)
+        dev->dev_name[k] = name[k];
+    dev->dev_name_len = nl;
+    dev->fs_type = fs;
+    if (a7r3p_port_release(dev, &h) != 0) {
+        a7r3p_init_fail_detail = 13u;
+        dev->selected = 0;
+        return 0;
+    }
+    return 1;
 }
 
-#if defined(A7R3P_PORT_HOST_TEST) && A7R3P_EARLY_GET_DRV_PROBE
-/* LEGACY HOST-TEST-ONLY helper used by a7r3p_a7r3a_wait_init().
- * EXPERIMENTAL: try ONLY drive A's get_drv() without waiting for
+#if A7R3P_EARLY_GET_DRV_PROBE
+/* EXPERIMENTAL: try ONLY drive A's get_drv() without waiting for
  * get_mount_drives() to expose the A bit.  A successful get_drv holds Fsys's
  * device mutex, so this must go through a7r3p_port_acquire()/release (same
  * strict /dev/mmc* name, fs_type==3, PF=='E', set_ctx checks as select_drive
@@ -941,7 +826,6 @@ int a7r3p_a7r3a_init(struct a7r3p_a7r3a_dev *dev)
                   A7R3P_FSYS_OFF_PRFILE_FSFIRST);
     A7R3P_FSYS_FN(prfile_fsnext, a7r3p_prfile_fsnext_fn,
                   A7R3P_FSYS_OFF_PRFILE_FSNEXT);
-    A7R3P_FSYS_FN(fsys_mount, a7r3p_fsys_mount_fn, A7R3P_FSYS_OFF_MOUNT);
 #undef A7R3P_FSYS_FN
 
     /* libdl may or may not be mapped yet; dlopen_plugin() retries lazily. */
@@ -1000,81 +884,6 @@ static const char a7r3p_a7r3a_init_ms_literal[] __attribute__((used)) =
     "INIT_MS=";
 static const char a7r3p_a7r3a_total_ms_literal[] __attribute__((used)) =
     "TOTAL_MS=";
-/* EXEC-trigger diagnostics (appended after the existing marker fields). */
-static const char a7r3p_a7r3a_exec_state_literal[] __attribute__((used)) =
-    "EXEC_STATE=";
-static const char a7r3p_a7r3a_exec_rounds_literal[] __attribute__((used)) =
-    "EXEC_ROUNDS=";
-static const char a7r3p_a7r3a_exec_patch_cs_literal[] __attribute__((used)) =
-    "EXEC_PATCH_CS=";
-static const char a7r3p_a7r3a_exec_hit_cs_literal[] __attribute__((used)) =
-    "EXEC_HIT_CS=";
-static const char a7r3p_a7r3a_exec_hit_literal[] __attribute__((used)) =
-    "EXEC_HIT=";
-static const char a7r3p_a7r3a_exec_hit_count_literal[] __attribute__((used)) =
-    "EXEC_HIT_COUNT=";
-static const char a7r3p_a7r3a_exec_wait_ms_literal[] __attribute__((used)) =
-    "EXEC_WAIT_MS=";
-/* Active mount experiment diagnostics (appended after the EXEC block). */
-static const char a7r3p_a7r3a_mount_attempted_literal[] __attribute__((used)) =
-    "MOUNT_ATTEMPTED=";
-static const char a7r3p_a7r3a_mount_before_literal[] __attribute__((used)) =
-    "MOUNT_BEFORE=";
-static const char a7r3p_a7r3a_mount_rc_literal[] __attribute__((used)) =
-    "MOUNT_RC=";
-static const char a7r3p_a7r3a_mount_letter_literal[] __attribute__((used)) =
-    "MOUNT_LETTER=";
-static const char a7r3p_a7r3a_mount_after_literal[] __attribute__((used)) =
-    "MOUNT_AFTER=";
-static const char a7r3p_a7r3a_mount_after_cs_literal[] __attribute__((used)) =
-    "MOUNT_AFTER_CS=";
-/* First-full-init-failure / light-mode path diagnostics (appended last). */
-static const char a7r3p_a7r3a_first_fail_detail_literal[] __attribute__((used)) =
-    "FIRST_FAIL_DETAIL=";
-static const char a7r3p_a7r3a_first_light_mode_literal[] __attribute__((used)) =
-    "FIRST_LIGHT_MODE=";
-static const char a7r3p_a7r3a_light_mode1_rounds_literal[] __attribute__((used)) =
-    "LIGHT_MODE1_ROUNDS=";
-static const char a7r3p_a7r3a_light_mode2_rounds_literal[] __attribute__((used)) =
-    "LIGHT_MODE2_ROUNDS=";
-/* Acquire failure snapshot + post-EXEC grace diagnostics (appended last). */
-static const char a7r3p_a7r3a_acq_fail_step_literal[] __attribute__((used)) =
-    "ACQ_FAIL_STEP=";
-static const char a7r3p_a7r3a_sel_fail_step_literal[] __attribute__((used)) =
-    "SEL_FAIL_STEP=";
-static const char a7r3p_a7r3a_acq_get_drv_rc_literal[] __attribute__((used)) =
-    "ACQ_GET_DRV_RC=";
-static const char a7r3p_a7r3a_acq_drv_ptr_literal[] __attribute__((used)) =
-    "ACQ_DRV_PTR=";
-static const char a7r3p_a7r3a_acq_mutex_id_literal[] __attribute__((used)) =
-    "ACQ_MUTEX_ID=";
-static const char a7r3p_a7r3a_acq_fs_type_literal[] __attribute__((used)) =
-    "ACQ_FS_TYPE=";
-static const char a7r3p_a7r3a_acq_pf_literal[] __attribute__((used)) =
-    "ACQ_PF=";
-static const char a7r3p_a7r3a_acq_name_len_literal[] __attribute__((used)) =
-    "ACQ_NAME_LEN=";
-static const char a7r3p_a7r3a_acq_state_word_literal[] __attribute__((used)) =
-    "ACQ_STATE_WORD=";
-static const char a7r3p_a7r3a_acq_ctx_ptr_literal[] __attribute__((used)) =
-    "ACQ_CTX_PTR=";
-static const char a7r3p_a7r3a_acq_lock_poisoned_literal[] __attribute__((used)) =
-    "ACQ_LOCK_POISONED=";
-static const char a7r3p_a7r3a_post_exec_delay_ms_literal[] __attribute__((used)) =
-    "POST_EXEC_DELAY_MS=";
-static const char a7r3p_a7r3a_post_exec_delay_rc_literal[] __attribute__((used)) =
-    "POST_EXEC_DELAY_RC=";
-/* Drive-letter scan diagnostics (appended last). */
-static const char a7r3p_a7r3a_acq_letter_literal[] __attribute__((used)) =
-    "ACQ_LETTER=";
-static const char a7r3p_a7r3a_selected_letter_literal[] __attribute__((used)) =
-    "SELECTED_LETTER=";
-static const char a7r3p_a7r3a_selected_pf_literal[] __attribute__((used)) =
-    "SELECTED_PF=";
-static const char a7r3p_a7r3a_scan_bit_count_literal[] __attribute__((used)) =
-    "SCAN_BIT_COUNT=";
-static const char a7r3p_a7r3a_scan_mask_literal[] __attribute__((used)) =
-    "SCAN_MASK=";
 
 /* "E:\A7R3EXT\PERSIST\<name>" for drive A: X is the observed PF letter ('E'),
  * not the Fsys drive letter 'A'. */
@@ -1203,13 +1012,8 @@ static int a7r3p_dir_has(struct a7r3p_a7r3a_dev *dev,
     drv = h->drv;
     if (!drv || !dev->fsys.prfile_fsfirst || !dev->fsys.prfile_fsnext)
         return -1;
-    /* Chosen SD drive may be any A..Z letter (scan) and its PF is the
-     * R3-style effective letter; require a still-valid selected /dev/mmc*
-     * FAT drive and a valid A..Z PF before any directory/file operation. */
-    if (!a7r3p_a7r3a_drive_is_allowed(dev))
-        return -1;
-    if (dev->drive_letter < 'A' || dev->drive_letter > 'Z' ||
-        dev->pf_letter < 'A' || dev->pf_letter > 'Z')
+    if (dev->drive_letter != A7R3P_A7R3A_SD_DRIVE_LETTER ||
+        dev->pf_letter != A7R3P_A7R3A_SD_PF_LETTER)
         return -1;
     if (!a7r3p_build_dir_pattern(dev->pf_letter, pattern,
                                  (uint32_t)sizeof(pattern)))
@@ -1682,73 +1486,12 @@ int a7r3p_a7r3a_ensure_tmp_bt(struct a7r3p_a7r3a_dev *dev)
 extern void a7r3p_port_test_wait_hook(uint32_t round);
 #endif
 
-/* ===================== LEGACY / OFFLINE-HOST-ONLY WAIT PATH ==============
- * The minimal ARMED device path is a7r3p_a7r3a_try_init_once() below: after
- * the EXEC hook it calls a7r3p_a7r3a_init() exactly once and stops on
- * failure.  It never reaches anything in this block.  The polling readiness
- * wait (wait_init) and the active Fsys_Mount experiment (active_mount_once)
- * are kept ONLY for the offline host regression tests and are compiled out
- * of the ARM device DSOs entirely (guard: A7R3P_PORT_HOST_TEST, which only
- * the host simulator defines).  Do NOT call them from device glue. */
-#ifdef A7R3P_PORT_HOST_TEST
-/* Active one-shot Fsys_Mount experiment helper (build/sd-mount-re/FINDINGS.md).
- * LEGACY HOST-TEST-ONLY: called only from the legacy wait_init path below,
- * never from the one-shot device path / glue / UI / EXEC hook.  Caller
- * guarantees no Fsys lock is held; this helper also
- * refuses when lock_poisoned or a drive is already selected.  It makes at
- * most ONE Fsys_Mount call per wait_init via the shared *mount_attempted
- * flag: explicit A-only "/dev/mmcb", flags 0x41000100 ('A'<<24 | production
- * 0x100), &out_letter, NULL boot_info.  Fsys_Mount takes its own locks and
- * is a normal FAT mount that may legitimately write FAT metadata; never
- * retried, never formats/unmounts, never another path/drive.  It reads a
- * FRESH get_mount_drives() mask itself and returns 0 (no state/diag change,
- * no call) when the A bit is already present; otherwise it records
- * mount_before/mount_rc/mount_letter/mount_after_cs/mount_after in diag and
- * returns 1 if the call was actually made (0 if skipped/already attempted). */
-static int a7r3p_a7r3a_active_mount_once(struct a7r3p_a7r3a_dev *dev,
-                                         struct a7r3p_a7r3a_init_diag *diag,
-                                         uint32_t *mount_attempted)
-{
-    uint32_t mask;
-    uint8_t out_letter = 0;
-    int mrc;
-
-    if (!dev || !diag || !mount_attempted || *mount_attempted != 0u)
-        return 0;
-    if (dev->lock_poisoned || dev->selected != 0)
-        return 0;
-    if (!dev->fsys.get_mount_drives || !dev->fsys.fsys_mount)
-        return 0;
-    mask = dev->fsys.get_mount_drives();
-    /* Review gate: only a FRESH mask with the A bit ABSENT permits the one
-     * call.  If A is already present, return 0 WITHOUT setting
-     * mount_attempted, WITHOUT recording any diag field and WITHOUT calling
-     * Fsys_Mount.  Both callers (and every future caller) inherit this:
-     * a detail11 failure with A in the mask must not consume the one-shot or
-     * issue a duplicate/busy mount; the one-shot remains available for a
-     * later genuine A-absent moment (e.g. a mode2->detail10 transition). */
-    if ((mask & (1u << A7R3P_A7R3A_SD_DRIVE_INDEX)) != 0u)
-        return 0;
-    *mount_attempted = 1u;
-    diag->mount_before = mask;
-    diag->mount_attempted = 1u;
-    mrc = dev->fsys.fsys_mount(A7R3P_FSYS_MOUNT_DEV_PATH,
-                               A7R3P_FSYS_MOUNT_FLAGS, &out_letter, (void *)0);
-    diag->mount_rc = (int32_t)mrc;
-    diag->mount_letter = (uint32_t)out_letter;
-    diag->mount_after_cs = a7r3p_a7r3a_uptime_cs();
-    mask = dev->fsys.get_mount_drives();
-    diag->mount_after = mask;
-    return 1;
-}
-
 int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
                           uint32_t max_rounds,
                           struct a7r3p_a7r3a_init_diag *diag)
 {
     uint32_t round, attempts = 0, flags, fail, start_cs, now_cs;
     uint32_t light_mode = 0u, light_checks = 0u, early_attempts = 0u;
-    uint32_t mount_attempted = 0u;
 
     if (!dev || !diag)
         return 0;
@@ -1761,34 +1504,6 @@ int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
     diag->early_get_drv_attempts = 0;
     diag->early_get_drv_ok = 0;
     diag->early_get_drv_ok_cs = 0;
-    diag->mount_attempted = 0;
-    diag->mount_before = 0;
-    diag->mount_rc = 0;
-    diag->mount_letter = 0;
-    diag->mount_after = 0;
-    diag->mount_after_cs = 0;
-    diag->first_init_fail_detail = 0;
-    diag->first_light_mode = 0;
-    diag->light_mode1_rounds = 0;
-    diag->light_mode2_rounds = 0;
-    diag->select_fail_step = 0;
-    diag->acquire_fail_step = 0;
-    diag->acquire_get_drv_rc = 0;
-    diag->acquire_drv_ptr = 0;
-    diag->acquire_mutex_id = 0;
-    diag->acquire_fs_type = 0;
-    diag->acquire_pf = 0;
-    diag->acquire_name_len = 0;
-    diag->acquire_state_word = 0;
-    diag->acquire_ctx_ptr = 0;
-    diag->acquire_lock_poisoned = 0;
-    diag->post_exec_delay_ms = 0;
-    diag->post_exec_delay_rc = 0;
-    diag->acquire_letter = 0;
-    diag->selected_letter = 0;
-    diag->selected_pf = 0;
-    diag->scan_bit_count = 0;
-    diag->scan_mask = 0;
     diag->init_ready_cs = 0;
     diag->init_elapsed_ms = 0;
     start_cs = a7r3p_a7r3a_uptime_cs();
@@ -1799,11 +1514,6 @@ int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
     for (round = 1u; ; round++) {
         flags = 0;
         fail = A7R3P_INIT_FAIL_MAPS;
-        /* "first light mode entered": light_mode is set at the end of the
-         * round that failed init/select; record the first nonzero mode when
-         * the next round actually starts using it. */
-        if (light_mode != 0u && diag->first_light_mode == 0u)
-            diag->first_light_mode = light_mode;
         if (a7r3p_a7r3a_maps_load(&dev->maps)) {
             if (dev->maps.fsys_base != 0)
                 flags |= 1u;
@@ -1812,58 +1522,18 @@ int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
             if (flags == 3u) {
                 int skip_full_init = 0;
                 if (light_mode == 1u) {
-                    diag->light_mode1_rounds++;
                     if (dev->lock_poisoned) {
                         light_mode = 0u;
                     } else {
-                        uint32_t mask = 0u;
-#if A7R3P_EARLY_GET_DRV_PROBE
-                        int mount_woke = 0;
-#endif
-
+                        uint32_t mask;
                         light_checks++;
-                        /* ACTIVE MOUNT EXPERIMENT FIRST (one shot, explicit A
-                         * only).  Evidence build/sd-mount-re/FINDINGS.md.
-                         * Reached only in the detail-10 light wait (a full
-                         * init already failed with detail 10), with the A bit
-                         * still absent and no outer Fsys lock held.  MUST run
-                         * BEFORE the early get_drv probe below: on device that
-                         * probe can block until USB/ready and would otherwise
-                         * make this mount path unreachable.  Fsys_Mount takes
-                         * its own locks; it is a normal FAT mount (may
-                         * legitimately write FAT metadata).  Never from the
-                         * UI/EXEC hook, never another path/drive, no retry/
-                         * format/unmount. */
-                        if (dev->fsys.get_mount_drives)
-                            mask = dev->fsys.get_mount_drives();
-                        if ((mask &
-                             (1u << A7R3P_A7R3A_SD_DRIVE_INDEX)) == 0u &&
-                            dev->fsys.get_mount_drives &&
-                            !mount_attempted && dev->fsys.fsys_mount) {
-                            int mount_called = a7r3p_a7r3a_active_mount_once(
-                                dev, diag, &mount_attempted);
-                            if (mount_called) {
-                                mask = diag->mount_after;
-#if A7R3P_EARLY_GET_DRV_PROBE
-                                if ((mask &
-                                     (1u << A7R3P_A7R3A_SD_DRIVE_INDEX)) != 0u)
-                                    mount_woke = 1;
-#endif
-                            }
-                        }
 #if A7R3P_EARLY_GET_DRV_PROBE
                         /* Every 4th light round (first one immediately): try
-                         * get_drv("A:\\") when get_mount_drives does not
-                         * expose A yet.  Skipped when the active mount attempt
-                         * above already woke A (mount_woke): then light_mode
-                         * becomes 0 and the existing full init runs this same
-                         * round, so no early probe should run.  If the mount
-                         * failed or left A absent, this fallback continues
-                         * exactly as before.  The helper validates through the
-                         * normal acquire path and releases/poisons exactly as
-                         * select_drive would; only drive A is ever requested. */
-                        if (!mount_woke &&
-                            ((light_checks - 1u) % 4u) == 0u) {
+                         * get_drv("A:\\") before get_mount_drives exposes A.
+                         * The helper validates through the normal acquire
+                         * path and releases/poisons exactly as select_drive
+                         * would; only drive A is ever requested. */
+                        if (((light_checks - 1u) % 4u) == 0u) {
                             early_attempts++;
                             if (a7r3p_a7r3a_early_probe_a(dev)) {
                                 now_cs = a7r3p_a7r3a_uptime_cs();
@@ -1920,7 +1590,6 @@ int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
                     /* detail 11 = failed after Fsys fn resolution, no
                      * unresolved lock (lock_poisoned=0): retry only the
                      * select_drive tail instead of bzero+resolve all over. */
-                    diag->light_mode2_rounds++;
                     if (dev->lock_poisoned) {
                         light_mode = 0u;
                     } else {
@@ -1943,30 +1612,9 @@ int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
                         diag->last_init_fail_detail =
                             a7r3p_init_fail_detail;
                         if (a7r3p_init_fail_detail ==
-                            A7R3P_INIT_DETAIL_GET_MOUNTS_EMPTY) {
-                            /* REACHABILITY FIX (review): select_drive has
-                             * just returned detail10 (mask lacks A) inside
-                             * the light_mode 2 retry loop.  Previously this
-                             * only set light_mode=1 and waited for the NEXT
-                             * round, by which time A could re-appear and the
-                             * mount condition was skipped.  Call the one-shot
-                             * mount IMMEDIATELY here (select_drive returned,
-                             * no Fsys lock held); the helper itself reads a
-                             * fresh get_mount_drives() mask and only calls
-                             * when the A bit is absent. */
-                            int mount_called = 0;
-                            if (!mount_attempted && dev->fsys.fsys_mount)
-                                mount_called =
-                                    a7r3p_a7r3a_active_mount_once(
-                                        dev, diag, &mount_attempted);
-                            if (mount_called &&
-                                (diag->mount_after &
-                                 (1u << A7R3P_A7R3A_SD_DRIVE_INDEX)) != 0u)
-                                light_mode = 0u; /* mount woke A: next round
-                                                    retries the full init */
-                            else
-                                light_mode = 1u;
-                        } else if (a7r3p_init_fail_detail != 11u)
+                            A7R3P_INIT_DETAIL_GET_MOUNTS_EMPTY)
+                            light_mode = 1u;
+                        else if (a7r3p_init_fail_detail != 11u)
                             light_mode = 0u;
                         skip_full_init = 1;
                     }
@@ -1990,41 +1638,13 @@ int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
                     }
                     fail = A7R3P_INIT_FAIL_INIT;
                     diag->last_init_fail_detail = a7r3p_init_fail_detail;
-                    {
-                        uint32_t detail = a7r3p_init_fail_detail;
-                        int mount_called = 0;
-
-                        if (diag->first_init_fail_detail == 0u)
-                            diag->first_init_fail_detail = detail;
-                        /* Give the active mount a real chance right after
-                         * the first full-init failure, BEFORE entering a
-                         * light retry loop: on device the first failure is
-                         * often detail 11 (A bit visible but acquire/get_drv
-                         * failed), and wait_init then spends many rounds in
-                         * light_mode 2.  Also covers detail 10.  One-shot,
-                         * A-only, no outer Fsys lock; if it does not help,
-                         * the existing light_mode 1/2 flow continues. */
-                        if ((detail == A7R3P_INIT_DETAIL_GET_MOUNTS_EMPTY ||
-                             detail == 11u) &&
-                            !dev->lock_poisoned && !mount_attempted &&
-                            dev->fsys.fsys_mount) {
-                            mount_called = a7r3p_a7r3a_active_mount_once(
-                                dev, diag, &mount_attempted);
-                        }
-                        if (detail == A7R3P_INIT_DETAIL_GET_MOUNTS_EMPTY) {
-                            if (mount_called &&
-                                (diag->mount_after &
-                                 (1u << A7R3P_A7R3A_SD_DRIVE_INDEX)) != 0u)
-                                light_mode = 0u; /* mount woke A: next round
-                                                    retries the full init */
-                            else
-                                light_mode = 1u;
-                        } else if (detail == 11u) {
-                            light_mode = 2u;
-                        } else {
-                            light_mode = 0u;
-                        }
-                    }
+                    if (a7r3p_init_fail_detail ==
+                        A7R3P_INIT_DETAIL_GET_MOUNTS_EMPTY)
+                        light_mode = 1u;
+                    else if (a7r3p_init_fail_detail == 11u)
+                        light_mode = 2u;
+                    else
+                        light_mode = 0u;
                 }
             } else if ((flags & 1u) == 0u) {
                 fail = A7R3P_INIT_FAIL_NO_FSYS;
@@ -2073,377 +1693,6 @@ int a7r3p_a7r3a_wait_init(struct a7r3p_a7r3a_dev *dev, uint32_t poll_ms,
 #ifdef A7R3P_PORT_HOST_TEST
         a7r3p_port_test_wait_hook(round);
 #endif
-    }
-}
-#endif /* A7R3P_PORT_HOST_TEST: legacy wait_init/active_mount (offline only) */
-
-/* ===================== minimal one-shot device init ======================
- * The ARMED preload glue calls this exactly once after the EXEC hook fired.
- * It performs ONE a7r3p_a7r3a_init() attempt (which loads maps, resolves the
- * Fsys ops, validates only drive A incl. /dev/mmc* name / fs_type / PF
- * letter / state / ctx / mutex unlock) and NEVER retries: no maps polling,
- * no light mode, no direct get_drv early probe, no Fsys_Mount and no
- * sleep.  On success the glue continues with its existing ensure_tmp_bt /
- * make_port / policy boot sequence (unchanged safety checks); on failure it
- * returns A7R3P_RES_ONESHOT_INIT_FAIL without any further Fsys/SD action.
- * Not guarded: both the ARM device DSO and the host tests use it.
- * After the single init call it also copies the raw select_drive/acquire
- * failure snapshot from dev into *diag (select_fail_step / acquire_fail_step /
- * raw observed values / lock_poisoned) - plain field copies, no Fsys calls. */
-static void a7r3p_a7r3a_copy_acquire_diag(const struct a7r3p_a7r3a_dev *dev,
-                                          struct a7r3p_a7r3a_init_diag *diag)
-{
-    diag->select_fail_step = dev->select_fail_step;
-    diag->acquire_fail_step = dev->acquire_fail_step;
-    diag->acquire_get_drv_rc = dev->acquire_get_drv_rc;
-    diag->acquire_drv_ptr = dev->acquire_drv_ptr;
-    diag->acquire_mutex_id = dev->acquire_mutex_id;
-    diag->acquire_fs_type = dev->acquire_fs_type;
-    diag->acquire_pf = dev->acquire_pf;
-    diag->acquire_name_len = dev->acquire_name_len;
-    diag->acquire_state_word = dev->acquire_state_word;
-    diag->acquire_ctx_ptr = dev->acquire_ctx_ptr;
-    diag->acquire_lock_poisoned = dev->lock_poisoned ? 1u : 0u;
-    diag->acquire_letter = dev->acquire_letter;
-    diag->selected_letter = (uint32_t)(uint8_t)dev->drive_letter;
-    diag->selected_pf = (uint32_t)(uint8_t)dev->pf_letter;
-    diag->scan_bit_count = dev->scan_bit_count;
-    diag->scan_mask = dev->scan_mask;
-}
-
-int a7r3p_a7r3a_try_init_once(struct a7r3p_a7r3a_dev *dev,
-                              struct a7r3p_a7r3a_init_diag *diag)
-{
-    uint32_t start_cs, now_cs;
-
-    if (!dev || !diag)
-        return 0;
-    /* Clear the whole block (callers may hand us uninitialised memory): a
-     * failed one-shot must not leave stale legacy polling/mount counters. */
-    diag->attempts = 0;
-    diag->poll_rounds = 0;
-    diag->last_fail_stage = 0;
-    diag->last_maps_flags = 0;
-    diag->at_boot_cs = 0;
-    diag->init_ready_cs = 0;
-    diag->init_elapsed_ms = 0;
-    diag->last_init_fail_detail = 0;
-    diag->light_checks = 0;
-    diag->early_get_drv_attempts = 0;
-    diag->early_get_drv_ok = 0;
-    diag->early_get_drv_ok_cs = 0;
-    diag->mount_attempted = 0;
-    diag->mount_before = 0;
-    diag->mount_rc = 0;
-    diag->mount_letter = 0;
-    diag->mount_after = 0;
-    diag->mount_after_cs = 0;
-    diag->first_init_fail_detail = 0;
-    diag->first_light_mode = 0;
-    diag->light_mode1_rounds = 0;
-    diag->light_mode2_rounds = 0;
-    diag->select_fail_step = 0;
-    diag->acquire_fail_step = 0;
-    diag->acquire_get_drv_rc = 0;
-    diag->acquire_drv_ptr = 0;
-    diag->acquire_mutex_id = 0;
-    diag->acquire_fs_type = 0;
-    diag->acquire_pf = 0;
-    diag->acquire_name_len = 0;
-    diag->acquire_state_word = 0;
-    diag->acquire_ctx_ptr = 0;
-    diag->acquire_lock_poisoned = 0;
-    diag->post_exec_delay_ms = 0;
-    diag->post_exec_delay_rc = 0;
-    diag->acquire_letter = 0;
-    diag->selected_letter = 0;
-    diag->selected_pf = 0;
-    diag->scan_bit_count = 0;
-    diag->scan_mask = 0;
-
-    start_cs = a7r3p_a7r3a_uptime_cs();
-    diag->at_boot_cs = start_cs;
-    diag->attempts = 1u; /* exactly one a7r3p_a7r3a_init() call below */
-    if (a7r3p_a7r3a_init(dev)) {
-        now_cs = a7r3p_a7r3a_uptime_cs();
-        a7r3p_a7r3a_copy_acquire_diag(dev, diag);
-        diag->init_ready_cs = now_cs;
-        if (now_cs >= start_cs)
-            diag->init_elapsed_ms = (now_cs - start_cs) * 10u;
-        diag->last_fail_stage = 0;
-        diag->last_init_fail_detail = 0;
-        diag->last_maps_flags =
-            (dev->maps.fsys_base != 0 ? 1u : 0u) |
-            (dev->maps.libdl_base != 0 ? 2u : 0u);
-        return 1;
-    }
-    /* Failed: record the single attempt and STOP.  Nothing else is called
-     * here: no retry, no light mode, no early get_drv, no Fsys_Mount, no
-     * sleep, no ensure/boot.  The glue returns RES_ONESHOT_INIT_FAIL (18). */
-    now_cs = a7r3p_a7r3a_uptime_cs();
-    a7r3p_a7r3a_copy_acquire_diag(dev, diag);
-    diag->last_init_fail_detail = a7r3p_init_fail_detail;
-    diag->first_init_fail_detail = a7r3p_init_fail_detail;
-    diag->last_fail_stage = A7R3P_INIT_FAIL_INIT;
-    diag->last_maps_flags =
-        (dev->maps.fsys_base != 0 ? 1u : 0u) |
-        (dev->maps.libdl_base != 0 ? 2u : 0u);
-    diag->init_ready_cs = 0u;
-    if (now_cs >= start_cs)
-        diag->init_elapsed_ms = (now_cs - start_cs) * 10u;
-    return 0;
-}
-
-/* ===================== EXEC-triggered ARMED preload ======================
- * A7R3A viewUnified2.so CertificationLogo vtable (R3-style trigger).
- *
- * Offline evidence: build/exec-hook-re/FINDINGS.md.  The four constants and
- * the R3 pre_patch_slots state machine are A7R3A-specific here; the R3
- * offsets 0x88D898/0x88D8B8/0x4371B9/0x4371AD MUST NOT be used.
- *
- * This block only ever reads /proc/self/maps and /proc/uptime and sleeps
- * until BOTH slots hold their exact relocated stock pointers inside writable
- * mappings.  Then it writes the two hook pointers in RAM.  It never calls
- * Fsys, never touches SD/FL4/dlopen, and never writes a file.  The ARMED
- * worker only proceeds to try_init_once/ensure_tmp_bt/boot after the EXEC
- * hook has set the atomic trigger flag below. */
-
-#if defined(__arm__) || defined(__thumb__)
-/* Hooks must be Thumb functions so their function-pointer values (which are
- * stored verbatim, low bit included) are odd like the firmware vtable's. */
-#  define A7R3P_THUMB_HOOK_ATTR __attribute__((noinline, used, target("thumb")))
-#else
-#  define A7R3P_THUMB_HOOK_ATTR __attribute__((noinline, used))
-#endif
-
-/* /proc/self/maps consumers are the only code that touches the vtable
- * words.  The flag/count are the ONLY state shared with the hooks. */
-static volatile uint32_t a7r3p_g_exec_hit_flag __attribute__((used));
-static volatile uint32_t a7r3p_g_exec_hit_count __attribute__((used));
-
-/* DIS hook: says "not disabled" (returns 0), like R3 pre_dis_hook.  It
- * deliberately does not call the stock BackupManager::Bkup_Read. */
-A7R3P_THUMB_HOOK_ATTR int a7r3p_a7r3a_pre_dis_hook(void *self)
-{
-    (void)self;
-    return 0;
-}
-
-/* EXEC hook: idempotent.  Every virtual EXEC dispatch returns 1 (same as the
- * stock Thumb path) and only bumps a counter + stores the release flag; the
- * ARMED worker wakes up and runs the single try_init_once attempt and then
- * ensure_tmp_bt/boot exactly once (or stops if that init fails).  Never
- * blocks, allocates, or calls out. */
-A7R3P_THUMB_HOOK_ATTR int a7r3p_a7r3a_pre_exec_hook(void *self)
-{
-    (void)self;
-    (void)__atomic_fetch_add(&a7r3p_g_exec_hit_count, 1u, __ATOMIC_RELAXED);
-    __atomic_store_n(&a7r3p_g_exec_hit_flag, 1u, __ATOMIC_RELEASE);
-    return 1;
-}
-
-/* Pure: classify two injected 32-bit slot words for a given load base.
- * Mirrors R3 pre_patch_slots exactly: both relocated -> PATCH; either word
- * raw or relocated (and the other at least raw/relocated) -> WAIT; anything
- * else -> REFUSE.  Writability is a separate precondition (UNWRITABLE). */
-int a7r3p_a7r3a_vu2_classify(uint32_t load_base, uint32_t dis_word,
-                             uint32_t exec_word, int writable)
-{
-    uint32_t want_dis = load_base + (uint32_t)A7R3P_VU2_STOCK_DIS;
-    uint32_t want_ex = load_base + (uint32_t)A7R3P_VU2_STOCK_EXEC;
-    int dis_raw, dis_ok, ex_raw, ex_ok;
-
-    if (!writable)
-        return A7R3P_VU2_UNWRITABLE;
-    if (load_base == 0u)
-        return A7R3P_VU2_REFUSE;
-    dis_raw = (dis_word == (uint32_t)A7R3P_VU2_STOCK_DIS);
-    dis_ok = (dis_word == want_dis);
-    ex_raw = (exec_word == (uint32_t)A7R3P_VU2_STOCK_EXEC);
-    ex_ok = (exec_word == want_ex);
-    if (dis_ok && ex_ok)
-        return A7R3P_VU2_PATCH;
-    if ((dis_raw || dis_ok) && (ex_raw || ex_ok))
-        return A7R3P_VU2_WAIT;
-    return A7R3P_VU2_REFUSE;
-}
-
-/* Verify and (only on exact stock match) install the two hook pointers into
- * the given slot words.  R3 writes EXEC first, then DIS; the same order is
- * used here and both words are read back before reporting PATCH.
- * Callers must guarantee dis/ex are readable (wait_exec_trigger checks the
- * /proc/self/maps snapshot first).  This function itself never dereferences
- * the words when writable==0. */
-int a7r3p_a7r3a_vu2_patch_words(uint32_t load_base, volatile uint32_t *dis,
-                                volatile uint32_t *ex, int writable,
-                                uint32_t dis_hook, uint32_t exec_hook)
-{
-    int st;
-
-    if (!dis || !ex || dis_hook == 0u || exec_hook == 0u)
-        return A7R3P_VU2_REFUSE;
-    if (!writable)
-        return A7R3P_VU2_UNWRITABLE; /* no read/write of the slot words */
-    st = a7r3p_a7r3a_vu2_classify(load_base, *dis, *ex, writable);
-    if (st != A7R3P_VU2_PATCH)
-        return st;
-    *ex = exec_hook;
-    *dis = dis_hook;
-    if (*ex != exec_hook || *dis != dis_hook)
-        return A7R3P_VU2_WRITE_FAIL;
-    return A7R3P_VU2_PATCH;
-}
-
-static int a7r3p_sleep_ms_exact(uint32_t ms);
-
-#ifdef A7R3P_PORT_HOST_TEST
-extern void a7r3p_port_test_exec_round_hook(uint32_t round);
-#endif
-
-/* Wait for viewUnified2, verify/patch the CertificationLogo slots, then wait
- * for the EXEC hook flag.  See a7r3a_port.h for the full contract.
- *
- * Ordering in each round: host-test hook (host only) -> EXEC flag check
- * (accepted ONLY when patched is already true: hooks installed in this call)
- * -> (if not patched yet) maps load / readability check / classify / patch ->
- * timeout check -> nanosleep(poll_ms).  Nothing here is an Fsys/SD/FL4/dlopen
- * call.
- *
- * Pointer safety (review P1): the slot words are NEVER dereferenced unless
- * BOTH slot ranges are inside readable mappings of the SAME /proc/self/maps
- * snapshot.  A viewUnified2.so whose read-only first mapping is present but
- * whose RW segment (the vtable page) is not mapped yet therefore remains a
- * bounded WAIT_MAP (no read, no write), retried until the arming timeout.
- * Readable but non-writable slots are safe to read: writable=0 goes through
- * classify() -> UNWRITABLE -> REFUSED without any write.
- *
- * Nanosleep failure (review P2): a failed sleep after/before PATCH must not
- * busy-loop; it fails closed immediately with state SLEEP_FAIL and
- * last_rc=A7R3P_VU2_SLEEP_FAIL, returning 0 (no Fsys/SD/boot follows).
- *
- * timeout_ms bounds only the ARMING phase (mapping + relocation + patch),
- * exactly like R3 pre_poller's 600 s window.  After PATCHED the worker keeps
- * checking the live hook flag (200 ms) with no further timeout: the user's
- * EXEC press is what starts the boot, and until then no Fsys call is made. */
-int a7r3p_a7r3a_wait_exec_trigger(struct a7r3p_a7r3a_dev *dev,
-                                  uint32_t poll_ms, uint32_t timeout_ms,
-                                  struct a7r3p_a7r3a_exec_diag *diag)
-{
-    uint32_t round, start_cs, patched = 0u;
-
-    if (!dev || !diag)
-        return 0;
-    /* 0 means the compile-time default.  The arming-phase cap is checked by
-     * wall time (/proc/uptime, 10 ms units) AND by the compile-time round
-     * count A7R3P_EXEC_MAX_ROUNDS; both avoid a runtime division (which would
-     * add an __aeabi_uidiv import to the DSO).  Host tests pass poll_ms=0
-     * (no sleep) and a small timeout_ms, driving uptime via the round hook. */
-    if (timeout_ms == 0u)
-        timeout_ms = A7R3P_EXEC_TIMEOUT_MS;
-
-    start_cs = a7r3p_a7r3a_uptime_cs();
-    diag->state = A7R3P_EXEC_STATE_WAIT_MAP;
-    diag->rounds = 0u;
-    diag->patch_cs = 0u;
-    diag->hit_cs = 0u;
-    diag->hit = 0u;
-    diag->hit_count = 0u;
-    diag->wait_ms = 0u;
-    diag->last_rc = 0;
-
-    for (round = 1u;; round++) {
-#ifdef A7R3P_PORT_HOST_TEST
-        a7r3p_port_test_exec_round_hook(round);
-#endif
-        diag->rounds = round;
-        /* Causality: only trust the trigger flag after THIS call installed the
-         * hooks (patched==1).  A pre-existing flag can never short-circuit the
-         * classification/arming phase. */
-        if (patched &&
-            __atomic_load_n(&a7r3p_g_exec_hit_flag, __ATOMIC_ACQUIRE) != 0u) {
-            uint32_t now_cs = a7r3p_a7r3a_uptime_cs();
-            diag->hit = 1u;
-            diag->hit_count =
-                __atomic_load_n(&a7r3p_g_exec_hit_count, __ATOMIC_RELAXED);
-            if (diag->hit_count == 0u)
-                diag->hit_count = 1u;
-            diag->hit_cs = now_cs;
-            if (now_cs >= start_cs)
-                diag->wait_ms = (now_cs - start_cs) * 10u;
-            diag->state = A7R3P_EXEC_STATE_HIT;
-            return 1;
-        }
-        if (!patched) {
-            if (a7r3p_a7r3a_maps_load(&dev->maps) &&
-                dev->maps.vu2_base != 0u) {
-                uintptr_t base = dev->maps.vu2_base;
-                volatile uint32_t *dis =
-                    (volatile uint32_t *)(base +
-                                          (uintptr_t)A7R3P_VU2_SLOT_DIS_VA);
-                volatile uint32_t *ex =
-                    (volatile uint32_t *)(base +
-                                          (uintptr_t)A7R3P_VU2_SLOT_EXEC_VA);
-                /* P1: no dereference (*dis / *ex inside patch_words) before
-                 * both ranges are proven readable in this same snapshot. */
-                if (a7r3p_a7r3a_maps_readable(&dev->maps,
-                                              (const void *)dis, 4u) &&
-                    a7r3p_a7r3a_maps_readable(&dev->maps,
-                                              (const void *)ex, 4u)) {
-                    int writable =
-                        a7r3p_a7r3a_maps_writable(&dev->maps,
-                                                  (const void *)dis, 4u) &&
-                        a7r3p_a7r3a_maps_writable(&dev->maps,
-                                                  (const void *)ex, 4u);
-                    int st = a7r3p_a7r3a_vu2_patch_words(
-                        (uint32_t)base, dis, ex, writable,
-                        (uint32_t)(uintptr_t)&a7r3p_a7r3a_pre_dis_hook,
-                        (uint32_t)(uintptr_t)&a7r3p_a7r3a_pre_exec_hook);
-
-                    diag->last_rc = st;
-                    if (st == A7R3P_VU2_PATCH) {
-                        patched = 1u;
-                        diag->patch_cs = a7r3p_a7r3a_uptime_cs();
-                        diag->state = A7R3P_EXEC_STATE_PATCHED;
-                    } else if (st == A7R3P_VU2_WAIT) {
-                        diag->state = A7R3P_EXEC_STATE_WAIT_RELOC;
-                    } else {
-                        diag->state = A7R3P_EXEC_STATE_REFUSED;
-                        return 0;
-                    }
-                } else {
-                    /* RW segment / slot page not mapped or not readable yet:
-                     * do NOT read or write.  Retry in the bounded arming wait
-                     * (WAIT_MAP until timeout, then TIMEOUT). */
-                    diag->state = A7R3P_EXEC_STATE_WAIT_MAP;
-                }
-            } else {
-                diag->state = A7R3P_EXEC_STATE_WAIT_MAP;
-            }
-            if (!patched) {
-                uint32_t now_cs;
-
-                if (round >= A7R3P_EXEC_MAX_ROUNDS) {
-                    diag->state = A7R3P_EXEC_STATE_TIMEOUT;
-                    return 0;
-                }
-                now_cs = a7r3p_a7r3a_uptime_cs();
-                if (now_cs >= start_cs &&
-                    (now_cs - start_cs) * 10u >= timeout_ms) {
-                    diag->state = A7R3P_EXEC_STATE_TIMEOUT;
-                    return 0;
-                }
-            }
-        }
-        if (poll_ms != 0u) {
-            /* P2: never busy-loop on a failed nanosleep (only EINTR is
-             * retried inside a7r3p_sleep_ms_exact).  Fail closed before any
-             * Fsys/SD/boot action. */
-            if (a7r3p_sleep_ms_exact(poll_ms) != 0) {
-                diag->state = A7R3P_EXEC_STATE_SLEEP_FAIL;
-                diag->last_rc = A7R3P_VU2_SLEEP_FAIL;
-                return 0;
-            }
-        }
     }
 }
 
@@ -2570,28 +1819,10 @@ static uint32_t a7r3p_buf_puts(char *buf, uint32_t cap, uint32_t n,
     return n;
 }
 
-/* Bounded integer append: never writes past cap, even if an earlier
- * a7r3p_buf_puts() already filled the buffer.  The marker writer fails closed
- * (returns -1) if n == cap before touching tmpfs. */
-static uint32_t a7r3p_buf_int(char *buf, uint32_t cap, uint32_t n, int v)
-{
-    char tmp[16];
-    uint32_t k = a7r3p_format_int(tmp, v);
-    uint32_t i;
-
-    for (i = 0u; i < k && n < cap; i++)
-        buf[n++] = tmp[i];
-    return n;
-}
-
 int a7r3p_a7r3a_write_smoke_result_info(
     int rc, const struct a7r3p_a7r3a_smoke_detail *d)
 {
-    /* Enlarged from 512: the all-fields marker (existing timing block + the
-     * EXEC trigger block, all values at INT32_MIN/MAX width) must fit without
-     * truncation.  Every append is bounded (a7r3p_buf_puts/a7r3p_buf_int) and
-     * the writer refuses to touch tmpfs if the content did not fit. */
-    char buf[2048];
+    char buf[512];
     uint32_t n = 0;
     intptr_t fd;
 
@@ -2599,35 +1830,35 @@ int a7r3p_a7r3a_write_smoke_result_info(
         return -1;
     n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                        a7r3p_a7r3a_smoke_prefix_literal);
-    n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, rc);
+    n += a7r3p_format_int(buf + n, rc);
     if (n < (uint32_t)sizeof(buf))
         buf[n++] = '\n';
     if (d->fl4_step != 0u) {
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_fl4_step_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->fl4_step);
+        n += a7r3p_format_int(buf + n, (int)d->fl4_step);
         if (n < (uint32_t)sizeof(buf))
             buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_fl4_rc_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->fl4_rc);
+        n += a7r3p_format_int(buf + n, (int)d->fl4_rc);
         if (n < (uint32_t)sizeof(buf))
             buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_fl4_aux_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->fl4_aux);
+        n += a7r3p_format_int(buf + n, (int)d->fl4_aux);
         if (n < (uint32_t)sizeof(buf))
             buf[n++] = '\n';
     }
     if (d->ensure_step != 0u) {
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_tmpfs_step_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->ensure_step);
+        n += a7r3p_format_int(buf + n, (int)d->ensure_step);
         if (n < (uint32_t)sizeof(buf))
             buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_tmpfs_rc_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->ensure_rc);
+        n += a7r3p_format_int(buf + n, (int)d->ensure_rc);
         if (n < (uint32_t)sizeof(buf))
             buf[n++] = '\n';
     }
@@ -2635,228 +1866,43 @@ int a7r3p_a7r3a_write_smoke_result_info(
         d->init_start_cs != 0u || d->total_ms != 0u) {
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_init_attempts_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->init_attempts);
+        n += a7r3p_format_int(buf + n, (int)d->init_attempts);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_init_rounds_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->init_rounds);
+        n += a7r3p_format_int(buf + n, (int)d->init_rounds);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_init_light_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->init_light_checks);
+        n += a7r3p_format_int(buf + n, (int)d->init_light_checks);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_early_attempts_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->early_get_drv_attempts);
+        n += a7r3p_format_int(buf + n, (int)d->early_get_drv_attempts);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_early_ok_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->early_get_drv_ok);
+        n += a7r3p_format_int(buf + n, (int)d->early_get_drv_ok);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_early_cs_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->early_get_drv_ok_cs);
+        n += a7r3p_format_int(buf + n, (int)d->early_get_drv_ok_cs);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_init_start_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->init_start_cs);
+        n += a7r3p_format_int(buf + n, (int)d->init_start_cs);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_init_ready_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->init_ready_cs);
+        n += a7r3p_format_int(buf + n, (int)d->init_ready_cs);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_init_ms_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->init_ms);
+        n += a7r3p_format_int(buf + n, (int)d->init_ms);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
         n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
                            a7r3p_a7r3a_total_ms_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->total_ms);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-    }
-    if (d->exec_state != 0u || d->exec_rounds != 0u ||
-        d->exec_patch_cs != 0u || d->exec_hit_cs != 0u ||
-        d->exec_hit != 0u || d->exec_hit_count != 0u ||
-        d->exec_wait_ms != 0u) {
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_exec_state_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_state);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_exec_rounds_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_rounds);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_exec_patch_cs_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_patch_cs);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_exec_hit_cs_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_hit_cs);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_exec_hit_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_hit);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_exec_hit_count_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_hit_count);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_exec_wait_ms_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->exec_wait_ms);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-    }
-    if (d->mount_attempted != 0u || d->mount_before != 0u ||
-        d->mount_rc != 0 || d->mount_letter != 0u ||
-        d->mount_after != 0u || d->mount_after_cs != 0u) {
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_mount_attempted_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->mount_attempted);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_mount_before_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->mount_before);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_mount_rc_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->mount_rc);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_mount_letter_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->mount_letter);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_mount_after_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->mount_after);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_mount_after_cs_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n, (int)d->mount_after_cs);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-    }
-    if (d->first_init_fail_detail != 0u || d->first_light_mode != 0u ||
-        d->light_mode1_rounds != 0u || d->light_mode2_rounds != 0u) {
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_first_fail_detail_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->first_init_fail_detail);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_first_light_mode_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->first_light_mode);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_light_mode1_rounds_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->light_mode1_rounds);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_light_mode2_rounds_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->light_mode2_rounds);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-    }
-    if (d->select_fail_step != 0u || d->acquire_fail_step != 0u ||
-        d->acquire_get_drv_rc != 0 || d->acquire_drv_ptr != 0u ||
-        d->acquire_mutex_id != 0 || d->acquire_fs_type != 0u ||
-        d->acquire_pf != 0u || d->acquire_name_len != 0u ||
-        d->acquire_state_word != 0u || d->acquire_ctx_ptr != 0u ||
-        d->acquire_lock_poisoned != 0u || d->post_exec_delay_ms != 0u ||
-        d->post_exec_delay_rc != 0 || d->acquire_letter != 0u ||
-        d->selected_letter != 0u || d->selected_pf != 0u ||
-        d->scan_bit_count != 0u || d->scan_mask != 0u) {
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_acq_fail_step_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->acquire_fail_step);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_sel_fail_step_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->select_fail_step);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_acq_get_drv_rc_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->acquire_get_drv_rc);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_acq_drv_ptr_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->acquire_drv_ptr);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_acq_mutex_id_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->acquire_mutex_id);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_acq_fs_type_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->acquire_fs_type);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_acq_pf_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->acquire_pf);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_acq_name_len_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->acquire_name_len);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_acq_state_word_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->acquire_state_word);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_acq_ctx_ptr_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->acquire_ctx_ptr);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_acq_lock_poisoned_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->acquire_lock_poisoned);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_post_exec_delay_ms_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->post_exec_delay_ms);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_post_exec_delay_rc_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->post_exec_delay_rc);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_acq_letter_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->acquire_letter);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_selected_letter_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->selected_letter);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_selected_pf_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->selected_pf);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_scan_bit_count_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->scan_bit_count);
-        if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
-        n = a7r3p_buf_puts(buf, (uint32_t)sizeof(buf), n,
-                           a7r3p_a7r3a_scan_mask_literal);
-        n = a7r3p_buf_int(buf, (uint32_t)sizeof(buf), n,
-                          (int)d->scan_mask);
+        n += a7r3p_format_int(buf + n, (int)d->total_ms);
         if (n < (uint32_t)sizeof(buf)) buf[n++] = '\n';
     }
     if (n >= (uint32_t)sizeof(buf))
@@ -3114,18 +2160,6 @@ static int a7r3p_sleep_ms_exact(uint32_t ms)
         if (req.tv_sec == 0 && req.tv_nsec == 0)
             return 0;
     }
-}
-
-/* Pure no-Fsys post-EXEC grace delay: nanosleep only (EINTR remainder is
- * handled by a7r3p_sleep_ms_exact).  No maps read, no Fsys call, no SD or
- * lock access, no dev state touched.  The ARMED glue calls this once AFTER
- * the EXEC hit and BEFORE the single try_init_once, so the UI callback /
- * whatever lock it held can finish without our polling touching Fsys. */
-int a7r3p_a7r3a_post_exec_delay(uint32_t ms)
-{
-    if (ms == 0u)
-        return 0;
-    return a7r3p_sleep_ms_exact(ms) == 0 ? 0 : -1;
 }
 
 int a7r3p_a7r3a_grace_wait(void *ctx, uint32_t ms)

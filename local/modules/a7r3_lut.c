@@ -1,7 +1,6 @@
 #include "a7r3_lut.h"
 #include "a7r3_sys.h"
 #include "../kmod/a7r3_fl4_abi.h"
-#include "a7r3_lut_zh_names.h"
 
 #define RAM_LOOK_PATH   "/tmp_bt/a7r3_looks.bin"
 #define RAM_INDEX_PATH  "/tmp_bt/a7r3_packs.txt"
@@ -121,9 +120,6 @@ static uint16_t g_pack_first[A7R3_LUT_MAX_PACKS];   /* 0-based offset */
 static uint16_t g_pack_cnt[A7R3_LUT_MAX_PACKS];
 static int g_pack_num;
 static int g_pack_sel;                              /* 0 = all packs */
-/* Native-menu name language: 0 = original upstream names (default), 1 = pure
- * Chinese aliases.  Display-only; never uploaded to the kernel. */
-static int g_name_lang = A7R3_LUT_NAME_LANG_ORIGINAL;
 static A7r3LookSlotPacket g_pkt __attribute__((aligned(16)));
 /* PrFILE2 find state.  MUST match the shutter-sfx scanner (2112 bytes): with a
  * smaller buffer fsnext() cannot continue the enumeration, so a directory with
@@ -1637,7 +1633,6 @@ void a7r3_lut_reset(void)
     g_hi_idx       = 6;
     g_sh_idx       = 6;
     g_fade_idx     = 0;
-    g_name_lang    = A7R3_LUT_NAME_LANG_ORIGINAL;
     a7r3_lut_detail_reset();
     push_live_apply();
 }
@@ -1714,65 +1709,6 @@ const char *a7r3_lut_get_name(int idx)
     return g_look_names[g][0] ? g_look_names[g] : "LUT";
 }
 
-/* Case-insensitive ASCII lookup for the display-only Chinese alias table. */
-static const char *lut_zh_display_name(const struct lut_zh_alias *aliases,
-                                       unsigned count, const char *name)
-{
-    unsigned i, k;
-
-    for (i = 0u; i < count; i++) {
-        const char *a = aliases[i].en;
-        const char *b = name;
-        for (k = 0u; ; k++) {
-            unsigned char ca = (unsigned char)a[k];
-            unsigned char cb = (unsigned char)b[k];
-            if (ca >= 'A' && ca <= 'Z')
-                ca = (unsigned char)(ca + ('a' - 'A'));
-            if (cb >= 'A' && cb <= 'Z')
-                cb = (unsigned char)(cb + ('a' - 'A'));
-            if (ca != cb)
-                break;
-            if (!ca)
-                return aliases[i].zh;
-        }
-    }
-    return name;
-}
-
-/* Selected-language label for both synthetic UTF-8 consumers: the native
- * Tab7 menu and (in pure-Chinese mode) the floating sidebar, which renders
- * the returned pure-Chinese text with its generated CJK name glyphs.
- * a7r3_lut_get_name() still returns the raw upstream name for original mode
- * and ASCII fallback. */
-const char *a7r3_lut_get_menu_name(int idx)
-{
-    int g = lut_visible_to_global(idx);
-    const char *name;
-
-    if (g <= 0 || g > g_num_looks)
-        return "关闭";
-    name = g_look_names[g][0] ? g_look_names[g] : "LUT";
-    if (g_name_lang != A7R3_LUT_NAME_LANG_PURE_ZH)
-        return name;
-    return lut_zh_display_name(a7r3_lut_look_zh_aliases,
-                               (unsigned)(sizeof(a7r3_lut_look_zh_aliases) /
-                                          sizeof(a7r3_lut_look_zh_aliases[0])),
-                               name);
-}
-
-int a7r3_lut_get_name_lang(void)
-{
-    return g_name_lang;
-}
-
-void a7r3_lut_set_name_lang(int lang)
-{
-    g_name_lang = (lang == A7R3_LUT_NAME_LANG_PURE_ZH)
-                      ? A7R3_LUT_NAME_LANG_PURE_ZH
-                      : A7R3_LUT_NAME_LANG_ORIGINAL;
-    a7r3_log_hex("SDK_LUT_NAME_LANG=", (unsigned long)(unsigned)g_name_lang);
-}
-
 int a7r3_lut_is_mono(int idx)
 {
     int g = lut_visible_to_global(idx);
@@ -1813,19 +1749,11 @@ int a7r3_lut_pack_count(void)
 
 const char *a7r3_lut_pack_name(int idx)
 {
-    const char *name;
-
     if (idx <= 0)
         return "全部";
     if (idx > g_pack_num)
         return "LUT";
-    name = g_pack_name[idx - 1][0] ? g_pack_name[idx - 1] : "LUT";
-    if (g_name_lang != A7R3_LUT_NAME_LANG_PURE_ZH)
-        return name;
-    return lut_zh_display_name(a7r3_lut_pack_zh_aliases,
-                               (unsigned)(sizeof(a7r3_lut_pack_zh_aliases) /
-                                          sizeof(a7r3_lut_pack_zh_aliases[0])),
-                               name);
+    return g_pack_name[idx - 1][0] ? g_pack_name[idx - 1] : "LUT";
 }
 
 int a7r3_lut_get_pack(void)

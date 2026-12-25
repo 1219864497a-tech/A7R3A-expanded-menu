@@ -35,7 +35,7 @@
 | 对比度/饱和度/高光/阴影 | 7 档（−6,−4,−2,0,+2,+4,+6） | **13 档（−6..+6 每档 1）** | 本地内核 V1.40 起就是 13 档，不降级 |
 | 强度 | 10%–200% | **10%–200%（20 档）** | 内核 ABI v2，见 `docs/FL4-R3A.md` |
 | 单色 look 的饱和度行 | 可调 | **显示 `MONO` 并禁用** | 内核会把单色 look 的饱和度强制为 0，UI 必须显式表达 |
-| 中文字模 | 微软雅黑生成 | **思源黑体 + Noto Sans SC Medium（SIL OFL-1.1）生成** | 避免微软雅黑字模再分发问题；Noto 字模专用于纯中文 LUT 名称行 |
+| 中文字模 | 微软雅黑生成 | **思源黑体（SIL OFL-1.1）重新生成** | 避免微软雅黑字模再分发问题 |
 | 状态 Toast | 有 | 本轮不编译（`A7R3_FB_ENABLE_TOAST=0`） | 省 136 KB BSS，浮窗不需要它 |
 | 校色浮窗 | 有 | 无（只留 `a7r3_display_cal_is_view_open()` 桩） | 校色是单独一轮 |
 
@@ -78,12 +78,3 @@ python tools\gen_lut_view_font.py --font "C:\Windows\Fonts\SourceHanSansSC-Mediu
 
 需要 Pillow；生成结果写到 `local/modules/a7r3_lut_view_font.h`。
 字体使用 **Source Han Sans SC（SIL OFL-1.1）**，生成物随代码一起分发。
-
-纯中文 LUT 名称（浮窗「风格」行的 look 名）另用一份字符级 14px 字模表：
-
-```powershell
-python tools\gen_lut_view_zh_names_font.py --font "C:\Windows\Fonts\Noto Sans SC Medium (TrueType).otf"
-```
-
-生成 `local/modules/a7r3_lut_view_zh_names_font.h`（Noto Sans SC Medium，SIL OFL-1.1）；
-字符集自动取自 `a7r3_lut_zh_names.h` 的 60 个纯中文别名，改名字后需要重新生成。

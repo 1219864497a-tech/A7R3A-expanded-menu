@@ -38,7 +38,6 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #include "a7r3_perf_fix.h"
 #include "a7r3_wifi5g.h"
 #include "a7r3_pb_wave.h"
-#include "a7r3_focus_bracket.h"
 #include "a7r3_native_tab7.h"
 #include "a7r3a_offsets.h"
 #include "a7r3a_lifecycle.h"
@@ -54,7 +53,6 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #define GATE_EVDIAL "/tmp_bt/addon_evdial" /* opt-in: hold key + dial exposure */
 #define GATE_LCD60PROBE "/tmp_bt/addon_lcd60probe" /* opt-in: read-only Bkup_Read probe */
 #define GATE_LUTDETAIL "/tmp_bt/addon_lutdetail" /* opt-in: LUT Detail (ABI>=3, default off) */
-#define GATE_FOCUS "/tmp_bt/addon_focus" /* opt-in: R3 focus-bracket core (risky, default off) */
 
 extern int pthread_create(unsigned long *tid, const void *attr,
                           void *(*fn)(void *), void *arg)
@@ -311,7 +309,6 @@ static void retire_modules(unsigned *live)
         if ((*live & bit) == 0u)
             continue;
         switch (bit) {
-        case A7R3A_LIFE_FOCUS_BRACKET: a7r3_focus_bracket_remove(); break;
         case A7R3A_LIFE_LCD60PROBE: a7r3_lcd60_probe_remove();    break;
         case A7R3A_LIFE_CONFIG:   a7r3_config_remove();          break;
         case A7R3A_LIFE_TAB7:     a7r3_native_tab7_remove();     break;
@@ -456,7 +453,6 @@ static void *port_worker(void *arg)
     unsigned quit_lut_tries = 0u;
     int want_gesture = 0, want_lut = 0, want_grid = 0, want_lview = 0;
     int want_dcal = 0, want_config = 0, want_evdial = 0, want_lcd60probe = 0;
-    int want_focus = 0;
     int full_features;
     int default_config;
     int rc;
@@ -601,7 +597,6 @@ static void *port_worker(void *arg)
     want_config  = full_features && a7r3_file_exists(GATE_CONFIG);
     want_evdial  = full_features && a7r3_file_exists(GATE_EVDIAL);
     want_lcd60probe = full_features && a7r3_file_exists(GATE_LCD60PROBE);
-    want_focus   = full_features && a7r3_file_exists(GATE_FOCUS);
     a7r3_log_hex("SDK_WANT_GESTURE=", (unsigned long)want_gesture);
     a7r3_log_hex("SDK_WANT_LUT=", (unsigned long)want_lut);
     a7r3_log_hex("SDK_WANT_LVIEW=", (unsigned long)want_lview);
@@ -611,7 +606,6 @@ static void *port_worker(void *arg)
     a7r3_log_hex("SDK_WANT_EVDIAL=", (unsigned long)want_evdial);
     a7r3_log_hex("SDK_WANT_LCD60P=", (unsigned long)want_lcd60probe);
     a7r3_log_hex("SDK_WANT_LUTDETAIL=", a7r3_file_exists(GATE_LUTDETAIL) ? 1UL : 0UL);
-    a7r3_log_hex("SDK_WANT_FOCUS=", (unsigned long)want_focus);
 
     /* V1.80: read-only playback mapping + fb overlay. */
     /* pb_wave hard-codes R3 physical playback/VPH addresses that have not
@@ -793,18 +787,6 @@ static void *port_worker(void *arg)
             return (void *)0;
         }
     }
-    if (want_focus) {
-        rc = a7r3_focus_bracket_install();
-        live |= A7R3A_LIFE_FOCUS_BRACKET;
-        if (rc != 0 || !a7r3_focus_bracket_is_ready()) {
-            a7r3_log_hex("SDK_FOCUS_INSTALL_ERR=", (unsigned long)(-rc));
-            a7r3_focus_bracket_remove();
-            live &= ~A7R3A_LIFE_FOCUS_BRACKET;
-            a7r3_log_str("SDK_FOCUS_DISABLED\n");
-        } else {
-            a7r3_log_hex("SDK_FOCUS_INSTALLED=", 1UL);
-        }
-    }
     if (want_grid) {
         a7r3_log_str("SDK_NEW_GRID_BEFORE\n");
         rc = a7r3_frame_mask_install();
@@ -830,16 +812,6 @@ static void *port_worker(void *arg)
         }
     } else if (full_features) {
         a7r3_log_str("SDK_CFG_SKIPPED_OPT_IN\n");
-        /* Full CONFIG.CFG stays opt-in, but the LUT display language has its
-         * own tiny always-on preference file so the menu choice survives a
-         * cold boot without enabling any other config keys. */
-        rc = a7r3_lutname_install();
-        if (rc == 0) {
-            live |= A7R3A_LIFE_CONFIG;
-            a7r3_log_hex("SDK_LUTNAME_INSTALLED=", 1UL);
-        } else {
-            a7r3_log_hex("SDK_LUTNAME_INSTALL_ERR=", (unsigned long)(-rc));
-        }
     }
 
     /* Terminal success marker for the host-side admission gate.  It is only

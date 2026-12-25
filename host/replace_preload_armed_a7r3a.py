@@ -23,10 +23,10 @@ import deploy_ram as D  # noqa: E402
 import r3a_inject as R  # noqa: E402
 
 DSO = ROOT / "build" / "persist-loader" / "a7r3_persist_preload_worker_port_armed_smoke.so"
-PIN_SIZE = 223436
-PIN_SHA = "d6ed04913e9d0ef962e6e473e8a036aaa596eefb3da11aac86d3c3b1c9ff24d1"
-# Previous ARMED build (fe1e..., md5 1ccecb...): fixed drive A only.
-OLD_MD5 = "1ccecb8cd91f9e31232012640ff8ee1f"
+PIN_SIZE = 154092
+PIN_SHA = "9b4eb1de586a362d40baf44fb280fbe1622b7c25f9314bbcad46f5def89e1206"
+# Previous ARMED build (f5a2..., md5 30c3...): adaptive grace 3s, light wait.
+OLD_MD5 = "30c30d0fc6f766f8bbe7ac11de9625c5"
 TMP = "/tmp_bt/A7R3PRE.ARMED.NEW"
 NEW = "/etc/A7R3PRE.NEW"
 DST = "/etc/A7R3PRE.SO"
@@ -63,7 +63,7 @@ def main() -> int:
             return 6
         old = sh(f"/bin/busybox md5sum {DST}").strip()
         if not old.startswith(OLD_MD5 + " "):
-            print("REFUSE: current /etc/A7R3PRE.SO is not the expected previous ARMED DSO:", old)
+            print("REFUSE: current /etc/A7R3PRE.SO is not the expected unarmed DSO:", old)
             return 7
         if sh(f"if [ -e {NEW} ]; then echo EXISTS; else echo FREE; fi").strip() != "FREE":
             print("REFUSE: /etc/A7R3PRE.NEW already exists")

@@ -12,28 +12,6 @@
 > 断路器仍挡不住 **loader 自身在写 TRYING 前崩溃**、**SD 的 TRYING 写入掉电后未持久**
 > 和 **OK 之后的延迟/异步故障**（详见 §8.3、§14）。固定等待是未测量的启发式，不是
 > 精确就绪证明；没有做过任何设备验证。
->
-> **2026-12-23 增补（EXEC 触发，仍仅离线）**：设计已演进为 R3 风格 EXEC 触发；当前实现、
-> 新 pin、诊断与残余风险见 `persist/port/README.md` §6.12，A7R3A 槽位/stock 值离线证据见
-> `build/exec-hook-re/FINDINGS.md`。仅 `A7R3P_PRELOAD_ARMED==1` 构建的 worker 会先等
-> `viewUnified2.so`、校验 A7R3A CertificationLogo 两槽的 relocated stock 值后安装 RAM
-> hook，用户按 EXEC（hook 置 flag）之后才进行 `wait_init/ensure_tmp_bt/boot`；在那之前
-> 不调用 Fsys/SD/FL4/dlopen。本文 §1、§5 中“不依赖 R3 EXEC/vtable 触发、固定等待后
-> 自动尝试”的早期描述已被该实现取代。**仍然没有设备验证，不得据此上机或安装 `/etc`。**
->
-> **2026-12-23 续（EXEC 后主动 mount 实验，仍仅离线）**：设备结果 EXEC hook 已命中
-> （EXEC_HIT=1）但 EXEC 本身不会唤醒 SD（init 仍等到 USB 连接才 A ready）。离线 RE
-> `build/sd-mount-re/FINDINGS.md` 找到正常顶层 Fsys_Mount（fsys_base+0x17121）；现仅
-> 在 EXEC 后、完整 init 失败 detail10 的 light wait 且 A 缺失时，做一次显式 A-only
-> `/dev/mmcb` mount（flags 0x41000100）。**mount 已移到 early get_drv probe 之前**
-> （设备首测发现 early probe 会阻塞/成功后 mount 不可达，2026-12-23 排序修正）。
-> 第二次设备反馈：首次 full init 失败常为 detail11（只进 light_mode2），故 mount 现提前到
-> **每次 full init 失败 detail10/detail11 的失败处理处**（仍先于 light_mode 选择/重试），
-> 并追加 FIRST_FAIL_DETAIL/FIRST_LIGHT_MODE/LIGHT_MODE1_ROUNDS/LIGHT_MODE2_ROUNDS 诊断。
-> 评审修正：helper 入口自己读 fresh mask，A 已存在即 skip（不记录/不调用/不消耗
-> one-shot）；light_mode2 的 select_drive 返回 detail10 时也在该转换处立即尝试 mount。
-> **正常 mount 可能写 FAT metadata**；该实验未经设备验证，详见
-> `persist/port/README.md` §6.13。
 
 ---
 

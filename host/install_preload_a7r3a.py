@@ -2,7 +2,7 @@
 """A7R3A staged persistent-preload installer (explicit, guarded, nflash10 only).
 
 Writes ONLY these two files on nflasha10 (mounted at /etc):
-  /etc/A7R3PRE.SO      (the reviewed ARMED one-shot EXEC preload DSO, pinned below)
+  /etc/A7R3PRE.SO      (the reviewed unarmed preload DSO, exact SHA-256 pinned below)
   /etc/ld.so.preload   (exact one-line ASCII path)
 
 Refuses if either target already exists, if /etc is not on /dev/nflasha10, or if
@@ -11,8 +11,7 @@ the existing verified uploader, then copied with busybox to /etc and hashed
 back.  This script does NOT do a USB driver switch and does not touch
 nflashB0/B1, /usr, /setting or any partition table.
 
-This minimal variant installs only the EXEC trigger hook at boot. Fsys is touched
-once after EXEC; it never calls wait_init, active mount, or early get_drv.
+The user separately approved installing the UNARMED preload first.
 """
 from __future__ import annotations
 import argparse
@@ -25,9 +24,9 @@ sys.path.insert(0, str(ROOT / "host"))
 import deploy_ram as D  # noqa: E402
 import r3a_inject as R  # noqa: E402
 
-DSO = ROOT / "build" / "persist-loader" / "a7r3_persist_preload_worker_port_armed_smoke.so"
-PIN_SIZE = 223436
-PIN_SHA256 = "d6ed04913e9d0ef962e6e473e8a036aaa596eefb3da11aac86d3c3b1c9ff24d1"
+DSO = ROOT / "build" / "persist-loader" / "a7r3_persist_preload_worker_port.so"
+PIN_SIZE = 125460
+PIN_SHA256 = "d54416ca2484235afd87745d20cef2205060e5d15b1cac506bee19d89505b145"
 TMP = "/tmp_bt/A7R3PRE.SO"
 DST = "/etc/A7R3PRE.SO"
 PRELOAD = "/etc/ld.so.preload"
@@ -44,7 +43,7 @@ def main() -> int:
         return 2
     data = DSO.read_bytes()
     if len(data) != PIN_SIZE or hashlib.sha256(data).hexdigest() != PIN_SHA256:
-        print("REFUSE: local one-shot ARMED DSO pin mismatch")
+        print("REFUSE: local unarmed DSO pin mismatch")
         return 3
     md5 = hashlib.md5(data).hexdigest()
 
@@ -115,7 +114,7 @@ def main() -> int:
         if got_pre != PRELOAD_TEXT.strip():
             print("REFUSE: preload content mismatch:", repr(got_pre))
             return 13
-        print("ONE-SHOT ARMED PRELOAD INSTALLED:", DST, "sha256", PIN_SHA256)
+        print("UNARMED PRELOAD INSTALLED:", DST, "sha256", PIN_SHA256)
         print("PRELOAD FILE:", PRELOAD, "=", got_pre)
         print("MD5 DST:", got_dst)
         # keep RAM staging duplicate temporarily? cleanup it; /etc copy is verified.

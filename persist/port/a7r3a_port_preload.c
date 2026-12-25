@@ -17,19 +17,8 @@
  *   separate explicit review and user authorization.
  *
  * When ARMED with the verified A7R3A constants (fs_type 0x03, A->PF 'E'):
- *   - existing worker waits A7R3P_PRELOAD_WAIT_MS (the build sets 1000 ms),
+ *   - existing worker waits A7R3P_PRELOAD_WAIT_MS (default 20000 ms),
  *     re-checks /proc/self/comm == "im.elf", then calls a7r3p_device_attempt();
- *   - device_attempt FIRST waits for the EXEC hook only (/proc/self/maps +
- *     /proc/uptime + nanosleeps, two RAM vtable writes; NO Fsys/SD call);
- *   - after the EXEC hit it calls a7r3p_a7r3a_try_init_once() EXACTLY ONCE
- *     (one a7r3p_a7r3a_init attempt; no polling/retry, no light modes, no
- *     early get_drv, no Fsys_Mount).  If that init fails the attempt stops
- *     immediately with in-RAM a7r3p_g_smoke_last_rc =
- *     A7R3P_RES_ONESHOT_INIT_FAIL (18) and a7r3p_g_init_diag filled;
- *     ensure/boot are NOT run.  (No marker is written unless /tmp_bt is
- *     already a verified tmpfs - unchanged smoke-writer rule.)
- *   - only after the one-shot init succeeded: ensure_tmp_bt, make_port and
- *     the existing policy boot run as before;
  *   - a7r3p_boot() uses A7R3P_GRACE_MS (30000 ms) before health/OK;
  *   - policy core does: drive gate -> DISABLE -> STATE -> A/B manifests ->
  *     SHA/ELF validation -> TRYING write+readback -> FL4 init_module ->
@@ -51,49 +40,32 @@ _Static_assert(A7R3P_PRELOAD_ARMED == 0 || A7R3P_PRELOAD_ARMED == 1,
                "A7R3P_PRELOAD_ARMED must be 0 or 1");
 #endif
 
-/* MINIMAL ONE-SHOT DEVICE PATH: after the EXEC hit there is exactly ONE
- * a7r3p_a7r3a_try_init_once() attempt.  There is deliberately NO polling /
- * timeout macro, NO wait_init reference, NO active_mount_once call and no
- * direct init call in this glue.  The legacy wait_init/active-mount code is
- * host-test-only in a7r3a_port.c (compiled out of the ARM DSO) and is not
- * reachable from here. */
-
-/* Post-EXEC no-Fsys grace delay: after the EXEC hook fired (its UI callback
- * has returned), sleep this long BEFORE the single try_init_once().  Pure
- * nanosleep via a7r3p_a7r3a_post_exec_delay(): NO maps/Fsys/SD/lock calls
- * during the delay.  Compile-time overrideable; default 1500 ms. */
-#ifndef A7R3P_PRELOAD_POST_EXEC_GRACE_MS
-#define A7R3P_PRELOAD_POST_EXEC_GRACE_MS 1500u
+/* True-cold readiness: at the fixed 20 s worker wake, libInfraFsys.so / libdl
+ * may not be mapped into im.elf yet.  Re-check maps every 200 ms for up to
+ * 360 s, only invoking a7r3p_a7r3a_init() once both are present.  No SD write,
+ * no mount, no init_module and no Fsys lock is taken while just waiting. */
+#ifndef A7R3P_PRELOAD_INIT_POLL_MS
+#define A7R3P_PRELOAD_INIT_POLL_MS 200u
 #endif
+#ifndef A7R3P_PRELOAD_INIT_TIMEOUT_MS
+#define A7R3P_PRELOAD_INIT_TIMEOUT_MS 360000u
+#endif
+#define A7R3P_PRELOAD_INIT_MAX_ROUNDS \
+    ((A7R3P_PRELOAD_INIT_TIMEOUT_MS + A7R3P_PRELOAD_INIT_POLL_MS - 1u) / \
+     A7R3P_PRELOAD_INIT_POLL_MS)
 
 /* BSS: policy scratch buffers (~3.25 MiB in persist_policy.c) plus this
  * device object (~35 KiB on ARM).  Pages are untouched in non-im.elf
  * processes because the constructor only reads /proc/self/comm there. */
 static struct a7r3p_a7r3a_dev a7r3p_g_port_dev;
 static struct a7r3p_boot a7r3p_g_boot;
-static int a7r3p_g_init_ready; /* set ONLY after the one-shot init succeeded */
+static int a7r3p_g_init_ready; /* set ONLY after wait_init succeeded */
 static struct a7r3p_a7r3a_init_diag a7r3p_g_init_diag __attribute__((used));
-/* EXEC-trigger wait diagnostics (BSS, zero-initialised; appended marker
- * block EXEC_STATE=/EXEC_ROUNDS=/EXEC_PATCH_CS=/EXEC_HIT_CS=/EXEC_HIT=/
- * EXEC_HIT_COUNT=/EXEC_WAIT_MS=).  Kept in RAM even when the hook never fires
- * (then no tmpfs marker can be written), readable via /proc/<pid>/mem. */
-static struct a7r3p_a7r3a_exec_diag a7r3p_g_exec_diag __attribute__((used));
 /* Last ARMED finish rc, kept in RAM (BSS) for read-only /proc/PID/mem checks
  * when no safe tmpfs exists to write the smoke marker (e.g. ensure failed). */
 static volatile int a7r3p_g_smoke_last_rc __attribute__((used));
 static uint32_t a7r3p_g_entry_cs;
 static volatile uint32_t a7r3p_g_smoke_total_ms __attribute__((used));
-/* Post-EXEC grace diagnostics (BSS, readable via /proc/PID/mem; also copied
- * into init_diag/smoke_detail after try_init_once returned): configured ms
- * and helper result (0 = full sleep, -1 = nanosleep failed). */
-static uint32_t a7r3p_g_post_exec_delay_ms __attribute__((used));
-static int32_t a7r3p_g_post_exec_delay_rc __attribute__((used));
-/* ARMED single-shot: the EXEC hook only sets a flag, the one worker thread
- * calls a7r3p_device_attempt() once.  Even if it were called again, this
- * atomic exchange makes any later call return immediately: the one-shot init
- * and boot are never re-run and existing STATE/policy state is never reset.
- * (Unarmed builds still return -38 before touching this guard.) */
-static volatile uint32_t a7r3p_g_attempt_once __attribute__((used));
 
 /* ARMED smoke only: after a7r3p_boot() (or an init failure) has returned,
  * a7r3p_a7r3a_write_smoke_result() first re-checks the strict last-/tmp_bt
@@ -125,41 +97,6 @@ static int a7r3p_armed_smoke_finish(int rc)
     d.early_get_drv_attempts = a7r3p_g_init_diag.early_get_drv_attempts;
     d.early_get_drv_ok = a7r3p_g_init_diag.early_get_drv_ok;
     d.early_get_drv_ok_cs = a7r3p_g_init_diag.early_get_drv_ok_cs;
-    d.exec_state = a7r3p_g_exec_diag.state;
-    d.exec_rounds = a7r3p_g_exec_diag.rounds;
-    d.exec_patch_cs = a7r3p_g_exec_diag.patch_cs;
-    d.exec_hit_cs = a7r3p_g_exec_diag.hit_cs;
-    d.exec_hit = a7r3p_g_exec_diag.hit;
-    d.exec_hit_count = a7r3p_g_exec_diag.hit_count;
-    d.exec_wait_ms = a7r3p_g_exec_diag.wait_ms;
-    d.mount_attempted = a7r3p_g_init_diag.mount_attempted;
-    d.mount_before = a7r3p_g_init_diag.mount_before;
-    d.mount_rc = a7r3p_g_init_diag.mount_rc;
-    d.mount_letter = a7r3p_g_init_diag.mount_letter;
-    d.mount_after = a7r3p_g_init_diag.mount_after;
-    d.mount_after_cs = a7r3p_g_init_diag.mount_after_cs;
-    d.first_init_fail_detail = a7r3p_g_init_diag.first_init_fail_detail;
-    d.first_light_mode = a7r3p_g_init_diag.first_light_mode;
-    d.light_mode1_rounds = a7r3p_g_init_diag.light_mode1_rounds;
-    d.light_mode2_rounds = a7r3p_g_init_diag.light_mode2_rounds;
-    d.select_fail_step = a7r3p_g_init_diag.select_fail_step;
-    d.acquire_fail_step = a7r3p_g_init_diag.acquire_fail_step;
-    d.acquire_get_drv_rc = a7r3p_g_init_diag.acquire_get_drv_rc;
-    d.acquire_drv_ptr = a7r3p_g_init_diag.acquire_drv_ptr;
-    d.acquire_mutex_id = a7r3p_g_init_diag.acquire_mutex_id;
-    d.acquire_fs_type = a7r3p_g_init_diag.acquire_fs_type;
-    d.acquire_pf = a7r3p_g_init_diag.acquire_pf;
-    d.acquire_name_len = a7r3p_g_init_diag.acquire_name_len;
-    d.acquire_state_word = a7r3p_g_init_diag.acquire_state_word;
-    d.acquire_ctx_ptr = a7r3p_g_init_diag.acquire_ctx_ptr;
-    d.acquire_lock_poisoned = a7r3p_g_init_diag.acquire_lock_poisoned;
-    d.post_exec_delay_ms = a7r3p_g_init_diag.post_exec_delay_ms;
-    d.post_exec_delay_rc = a7r3p_g_init_diag.post_exec_delay_rc;
-    d.acquire_letter = a7r3p_g_init_diag.acquire_letter;
-    d.selected_letter = a7r3p_g_init_diag.selected_letter;
-    d.selected_pf = a7r3p_g_init_diag.selected_pf;
-    d.scan_bit_count = a7r3p_g_init_diag.scan_bit_count;
-    d.scan_mask = a7r3p_g_init_diag.scan_mask;
     (void)a7r3p_a7r3a_write_smoke_result_info(rc, &d);
     return rc;
 }
@@ -174,51 +111,13 @@ int a7r3p_device_attempt(void)
 
     if (A7R3P_PRELOAD_ARMED != 1)
         return -38; /* candidate compiled but intentionally not armed */
-    if (__atomic_exchange_n(&a7r3p_g_attempt_once, 1u, __ATOMIC_ACQ_REL) != 0u)
-        return A7R3P_RES_NOOP_ALREADY_ATTEMPTED;
     a7r3p_g_entry_cs = a7r3p_a7r3a_uptime_cs();
-    /* EXEC-trigger gate (R3-style): BEFORE any Fsys init / SD access, wait
-     * for viewUnified2.so, verify both CertificationLogo slots are exactly
-     * the relocated stock pointers and install the in-RAM DIS/EXEC hooks.
-     * Only after the EXEC hook sets its atomic flag does this function fall
-     * through to the one-shot init -> ensure_tmp_bt -> boot sequence.  The
-     * wait itself reads only /proc/self/maps and /proc/uptime, sleeps, and
-     * (on a verified stock vtable) writes two vtable words in RAM; it makes
-     * no Fsys/SD/FL4/dlopen call.  Refusal/timeout returns the unique rc 17
-     * without touching any of them and without writing a marker. */
-    if (!a7r3p_a7r3a_wait_exec_trigger(&a7r3p_g_port_dev,
-                                       A7R3P_EXEC_POLL_MS,
-                                       A7R3P_EXEC_TIMEOUT_MS,
-                                       &a7r3p_g_exec_diag)) {
-        uint32_t now_cs = a7r3p_a7r3a_uptime_cs();
-        if (a7r3p_g_entry_cs != 0u && now_cs >= a7r3p_g_entry_cs)
-            a7r3p_g_smoke_total_ms = (now_cs - a7r3p_g_entry_cs) * 10u;
-        a7r3p_g_smoke_last_rc = A7R3P_RES_NO_EXEC_TRIGGER;
-        return A7R3P_RES_NO_EXEC_TRIGGER;
-    }
-    /* NO-FSYS GRACE: the EXEC hit has just happened inside a UI callback.
-     * Sleep once here (pure nanosleep; zero maps/Fsys/SD/lock calls) so that
-     * callback / any lock it held can finish before our single init attempt.
-     * Still exactly ONE try_init_once() below and no polling before it.
-     * The delay is best-effort: a failed nanosleep is recorded but the one
-     * init attempt still runs once. */
-    a7r3p_g_post_exec_delay_ms = A7R3P_PRELOAD_POST_EXEC_GRACE_MS;
-    a7r3p_g_post_exec_delay_rc = (int32_t)a7r3p_a7r3a_post_exec_delay(
-        A7R3P_PRELOAD_POST_EXEC_GRACE_MS);
     if (!a7r3p_g_init_ready) {
-        /* MINIMAL ONE-SHOT: exactly one a7r3p_a7r3a_init() attempt here.
-         * Failure stops immediately (rc 18, in-RAM diagnostics via finish):
-         * no retry, no light mode, no early get_drv, no Fsys_Mount, no
-         * ensure_tmp_bt and no policy boot follow.  Success continues with
-         * the unchanged ensure_tmp_bt -> make_port -> boot sequence. */
-        int init_ok = a7r3p_a7r3a_try_init_once(&a7r3p_g_port_dev,
-                                                &a7r3p_g_init_diag);
-        /* try_init_once cleared init_diag at entry; record the grace info
-         * from before it now (both success and failure paths use finish). */
-        a7r3p_g_init_diag.post_exec_delay_ms = a7r3p_g_post_exec_delay_ms;
-        a7r3p_g_init_diag.post_exec_delay_rc = a7r3p_g_post_exec_delay_rc;
-        if (!init_ok)
-            return a7r3p_armed_smoke_finish(A7R3P_RES_ONESHOT_INIT_FAIL);
+        if (!a7r3p_a7r3a_wait_init(&a7r3p_g_port_dev,
+                                   A7R3P_PRELOAD_INIT_POLL_MS,
+                                   A7R3P_PRELOAD_INIT_MAX_ROUNDS,
+                                   &a7r3p_g_init_diag))
+            return a7r3p_armed_smoke_finish(A7R3P_RES_NOOP_DRIVE_DENIED);
         a7r3p_g_init_ready = 1;
     }
     /* Only after the A-drive gates/init succeeded, and BEFORE any policy

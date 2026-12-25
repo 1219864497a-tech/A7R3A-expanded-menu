@@ -12,10 +12,6 @@
 | `a7r3_looks_panasonic-s5m2-classic.bin` | 5 | Panasonic S5M2 Classic |
 
 合计 **60 个 look**。可以只放其中几个，名字会自动出现在菜单里（包名 = 文件名去掉 `a7r3_looks_` 前缀和 `.bin`）。
-新版菜单可在「第 7 大类 → 第 3 页 → LUT 参数调整 → LUT 名称语言」里选择 **原版**（默认，英文原名）
-或 **纯中文**（这 6 个包名和 60 个 look 的全中文别名）。这是纯显示映射，`.bin` 内容、CRC 和颜色数据
-都没有改，详见 [../docs/LUT-ZH-NAMES.md](../docs/LUT-ZH-NAMES.md)。不在映射表里的自定义包仍显示原文件名 /
-原 look 名。原生菜单和实时 LUT 浮窗都跟随该选择，默认写入 SD `A7R3EXT\LUTNAME.CFG` 并在冷启动自动恢复。
 
 ## 来源与许可
 

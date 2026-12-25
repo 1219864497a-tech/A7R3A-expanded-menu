@@ -20,19 +20,6 @@ void a7r3_lut_reset(void);
 int  a7r3_lut_is_ready(void);
 int  a7r3_lut_count(void);
 const char *a7r3_lut_get_name(int idx);
-/* Selected-language label for the native Tab7 menu and the floating LUT
- * sidebar (display-only alias of the upstream English name in pure-Chinese
- * mode).  The floating sidebar also uses a7r3_lut_get_name() as the ASCII
- * fallback when no generated CJK glyph is available. */
-const char *a7r3_lut_get_menu_name(int idx);
-
-/* Name display language: 0 = original upstream names (default), 1 = pure
- * Chinese aliases.  Display-only; both the native menu and the floating
- * sidebar follow this mode. */
-#define A7R3_LUT_NAME_LANG_ORIGINAL 0
-#define A7R3_LUT_NAME_LANG_PURE_ZH  1
-int  a7r3_lut_get_name_lang(void);
-void a7r3_lut_set_name_lang(int lang);
 
 /* Kernel ABI version seen by the UI: 1 = 10-step strength (V1.40 kernel),
  * 2 = 20-step strength + per-look matrix flags (V1.50 kernel),

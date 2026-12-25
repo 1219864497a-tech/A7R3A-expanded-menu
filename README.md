@@ -3,11 +3,7 @@
 > 适用机型：**ILCE-7RM3A（A7R3A）**，fw 1.00 / build `37161_01.2021032401`
 > 其它机型（A7R3 / A7M3…）偏移完全不同，程序会**拒绝注入**。
 >
-> **普通手动注入是纯 RAM**（不写 Flash/固件文件，拔电池恢复）。另有一条**可选的 EXEC
-> 持久入口**：经明确授权把 ARMED loader 装到 nflasha10 `/etc`（有完整备份+回滚手册），
-> 冷启动后只装 RAM vtable 钩子，按“认证标识” EXEC 才从 SD 加载 FL4/addon。当前最终版
-> 已在无 USB 冷启动下实机成功；详见
-> [docs/A7R3A-PERSIST-OPERATIONS.md](docs/A7R3A-PERSIST-OPERATIONS.md)。
+> **纯 RAM 注入 · 不写 Flash · 不碰固件文件**；拔电池即完全恢复。
 >
 > **最新构建（2026-12-21 晚，V1.82，首轮＋续测实机）**：本轮从最新
 > A7R3A-customized v2.4.2 移植 **LUT 细节完整栈**（PP Detail 七项 + Creative Style
@@ -66,8 +62,6 @@
 右下角触摸返回；Fn 上下滑唤出/关闭需 `/tmp_bt/addon_fnswipe`（默认关闭）。
 
 功能细节见 [docs/FEATURE-MATRIX.md](docs/FEATURE-MATRIX.md)、LUT 见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)。
-从 64 个 `.cube` 转换出的 SD 预设包（单包 64 looks）的放入/加载步骤见
-[docs/LUT-ARCHIVE-64-SD.md](docs/LUT-ARCHIVE-64-SD.md)。
 
 ---
 

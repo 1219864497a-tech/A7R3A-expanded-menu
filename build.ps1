@@ -214,9 +214,7 @@ if ((-not $Core) -and (-not $Release)) {
         # V1.77: 5GHz Wi-Fi channel selector (pure RAM; fails closed on its own)
         (Join-Path $src "modules\a7r3_wifi5g.c"),
         # V1.80: playback info-page luma waveform (needs the fb overlay API)
-        (Join-Path $src "modules\a7r3_pb_wave.c"),
-        # R3 focus bracket core (A7R3A offsets + adapted local APIs; opt-in)
-        (Join-Path $src "modules\a7r3_focus_bracket.c")
+        (Join-Path $src "modules\a7r3_pb_wave.c")
     )
 }
 }
