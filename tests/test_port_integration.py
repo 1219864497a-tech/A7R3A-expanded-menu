@@ -217,7 +217,7 @@ class DisplayCalibrationPort(unittest.TestCase):
         self.assertIn('#include "a7r3_display_cal.h"', tab)
         self.assertIn("#define PROC_ID_EXT_DCAL_SUBMENU     0x7f2f", tab)
         self.assertIn("#define PROC_ID_EXT_DCAL_RESET       0x7f37", tab)
-        self.assertRegex(tab, r"#define\s+PROC_ID_EXT_MAX\s+0x7f48\b")
+        self.assertRegex(tab, r"#define\s+PROC_ID_EXT_MAX\s+0x7f50\b")
         self.assertIn("is_dcal_proc(proc_id) && !a7r3_display_cal_is_ready()", tab)
         self.assertIn("a7r3_display_cal_set_param(A7R3_DCAL_PARAM_TEMP", tab)
         self.assertIn("case PROC_ID_EXT_DCAL_RESET:", tab)
@@ -235,7 +235,7 @@ class DisplayCalibrationPort(unittest.TestCase):
     def test_lifecycle_tears_down_menu_before_dcal(self) -> None:
         life = read("local/a7r3a_lifecycle.h")
         self.assertIn("A7R3A_LIFE_DCAL", life)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x1fffffu", life)
+        self.assertIn("#define A7R3A_LIFE_ALL 0x3fffffu", life)
         order = life.split("static const unsigned A7R3A_TEARDOWN_ORDER[] = {", 1)[1]
         self.assertLess(order.index("A7R3A_LIFE_TAB7"), order.index("A7R3A_LIFE_DCAL"))
 
@@ -391,7 +391,7 @@ class Lcd60ReadOnlyProbePort(unittest.TestCase):
         self.assertIn('a7r3_log_str("SDK_LCD60P_DISABLED\\n");', entry)
         life = read("local/a7r3a_lifecycle.h")
         self.assertIn("A7R3A_LIFE_LCD60PROBE = 1u << 20", life)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x1fffffu", life)
+        self.assertIn("#define A7R3A_LIFE_ALL 0x3fffffu", life)
         stubs = read("local/a7r3a_stubs.c")
         for sig in ("int  a7r3_lcd60_probe_install(void) { return -1; }",
                     "void a7r3_lcd60_probe_remove(void) {}",

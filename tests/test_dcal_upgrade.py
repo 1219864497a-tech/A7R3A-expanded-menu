@@ -285,7 +285,9 @@ class DcalUpgradeStatic(unittest.TestCase):
         procs = {}
         for m in re.finditer(r"#define\s+(PROC_ID_EXT_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+)", self.tab):
             procs[m.group(1)] = int(m.group(2), 16)
-        self.assertEqual(procs["PROC_ID_EXT_MAX"], 0x7F48)
+        # 0x7f49 (LUT name language) and 0x7f4a..0x7f50 (focus bracket) were
+        # appended later; dcal's 0x7f2f..0x7f48 block is unchanged.
+        self.assertEqual(procs["PROC_ID_EXT_MAX"], 0x7F50)
         for name, val in NEW_PROCS.items():
             self.assertEqual(procs[name], val)
             others = [v for k, v in procs.items() if k not in (name, "PROC_ID_EXT_MAX")]

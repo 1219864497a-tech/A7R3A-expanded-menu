@@ -4,6 +4,7 @@
 #include "a7r3_menu_touch.h"
 #include "a7r3_pb_focus.h"
 #include "a7r3_shutter_sfx.h"
+#include "a7r3_focus_bracket.h"
 #include "a7r3_frame_mask.h"
 #include "a7r3_lut.h"
 #include "a7r3_lut_view.h"
@@ -130,7 +131,15 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_DCAL_SHORTCUT    0x7f46
 #define PROC_ID_EXT_DCAL_SIDE        0x7f47
 #define PROC_ID_EXT_DCAL_S1          0x7f48
-#define PROC_ID_EXT_MAX               0x7f48
+#define PROC_ID_EXT_LUT_NAME_LANG    0x7f49  /* native LUT menu: 原版 / 纯中文 */
+#define PROC_ID_EXT_FB_SUBMENU       0x7f4a  /* R3 v3.1 focus bracket (opt-in) */
+#define PROC_ID_EXT_FB_START         0x7f4b
+#define PROC_ID_EXT_FB_SHOTS         0x7f4c
+#define PROC_ID_EXT_FB_STEP          0x7f4d
+#define PROC_ID_EXT_FB_DIR           0x7f4e
+#define PROC_ID_EXT_FB_RETURN        0x7f4f
+#define PROC_ID_EXT_FB_GROUP         0x7f50
+#define PROC_ID_EXT_MAX               0x7f50
 
 /* Custom synthetic string resource IDs */
 #define STR_SYN_BASE              0x7f010000u
@@ -236,6 +245,34 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_LUTVIEW_S1_G      0x7f010167u
 #define STR_SYN_LUTVIEW_KEY_BASE  0x7f010168u /* 7 items */
 #define STR_SYN_LUTVIEW_SIDE_BASE 0x7f010170u /* 2 items */
+
+/* V1.83: LUT 名称语言 (0 = 原版, 1 = 纯中文).  0x1c6..0x1ff is free here:
+ * PBE ends at 0x1c5, dcal starts at 0x200. */
+#define STR_SYN_LUT_NAME_T        0x7f0101d0u
+#define STR_SYN_LUT_NAME_G        0x7f0101d1u
+#define STR_SYN_LUT_NAME_ORIG     0x7f0101d2u
+#define STR_SYN_LUT_NAME_ZH       0x7f0101d3u
+
+/* R3 v3.1 focus-bracket submenu (opt-in, default OFF).
+ * Uses the free 0x1d4..0x1ff window (after LUT name, before DCAL 0x200). */
+#define STR_SYN_FB_SUB_T          0x7f0101d4u
+#define STR_SYN_FB_SUB_G          0x7f0101d5u
+#define STR_SYN_FB_START_T        0x7f0101d6u
+#define STR_SYN_FB_START_G        0x7f0101d7u
+#define STR_SYN_FB_SHOTS_T        0x7f0101d8u
+#define STR_SYN_FB_SHOTS_G        0x7f0101d9u
+#define STR_SYN_FB_STEP_T         0x7f0101dau
+#define STR_SYN_FB_STEP_G         0x7f0101dbu
+#define STR_SYN_FB_DIR_T          0x7f0101dcu
+#define STR_SYN_FB_DIR_G          0x7f0101ddu
+#define STR_SYN_FB_DIR_FAR        0x7f0101deu
+#define STR_SYN_FB_DIR_NEAR       0x7f0101dfu
+#define STR_SYN_FB_RET_T          0x7f0101e0u
+#define STR_SYN_FB_RET_G          0x7f0101e1u
+#define STR_SYN_FB_SHOTS_BASE     0x7f0101e2u /* 8 items: 3..99 */
+#define STR_SYN_FB_STEP_BASE      0x7f0101eau /* 10 items: 1..10 */
+#define STR_SYN_FB_GRP_T          0x7f0101f4u
+#define STR_SYN_FB_GRP_G          0x7f0101f5u
 
 /* V1.73: read-only plugin version row (0x172..0x19f is free; keep clear of the
  * LUT row block at 0x100..0x140 and of 0x1a0+). */
@@ -649,6 +686,16 @@ DECL_EXEC_ITEM  (g_lutv_open, STR_SYN_LUTVIEW_OPEN_T, STR_SYN_LUTVIEW_OPEN_G, PR
 DECL_TOGGLE_ITEM(g_lutv_key,  STR_SYN_LUTVIEW_KEY_T,  STR_SYN_LUTVIEW_KEY_G,  PROC_ID_EXT_LUTVIEW_KEY)
 DECL_TOGGLE_ITEM(g_lutv_side, STR_SYN_LUTVIEW_SIDE_T, STR_SYN_LUTVIEW_SIDE_G, PROC_ID_EXT_LUTVIEW_SIDE)
 DECL_TOGGLE_ITEM(g_lutv_s1,   STR_SYN_LUTVIEW_S1_T,   STR_SYN_LUTVIEW_S1_G,   PROC_ID_EXT_LUTVIEW_S1)
+DECL_TOGGLE_ITEM(g_lutv_name, STR_SYN_LUT_NAME_T,     STR_SYN_LUT_NAME_G,     PROC_ID_EXT_LUT_NAME_LANG)
+
+/* R3 v3.1 focus-bracket submenu rows (second entry on Tab7 page 4). */
+DECL_SUBMENU_ITEM(g_sub_fb_root, STR_SYN_FB_SUB_T, STR_SYN_FB_SUB_G, PROC_ID_EXT_FB_SUBMENU)
+DECL_EXEC_ITEM  (g_fb_start, STR_SYN_FB_START_T, STR_SYN_FB_START_G, PROC_ID_EXT_FB_START)
+DECL_TOGGLE_ITEM(g_fb_shots, STR_SYN_FB_SHOTS_T, STR_SYN_FB_SHOTS_G, PROC_ID_EXT_FB_SHOTS)
+DECL_TOGGLE_ITEM(g_fb_step,  STR_SYN_FB_STEP_T,  STR_SYN_FB_STEP_G,  PROC_ID_EXT_FB_STEP)
+DECL_TOGGLE_ITEM(g_fb_dir,   STR_SYN_FB_DIR_T,   STR_SYN_FB_DIR_G,   PROC_ID_EXT_FB_DIR)
+DECL_TOGGLE_ITEM(g_fb_ret,   STR_SYN_FB_RET_T,   STR_SYN_FB_RET_G,   PROC_ID_EXT_FB_RETURN)
+DECL_TOGGLE_ITEM(g_fb_grp,   STR_SYN_FB_GRP_T,   STR_SYN_FB_GRP_G,   PROC_ID_EXT_FB_GROUP)
 
 #define DECL_OPT_REC(TAG, STR_T, STR_G, ICON, STAT, VAL) \
     static const struct cmn_setting_prop_rec TAG##_recs[] = { \
@@ -682,6 +729,16 @@ DECL_OPT_REC(g_opt_reset_ok, STR_SYN_RESET_OK, STR_SYN_RESET_G, 0u, 0u, 1u)
 /* Live-view sidebar: half-press shutter exits the panel (0 = on, 1 = off) */
 DECL_OPT_REC(g_opt_on_lutv_s1,  SONY_STR_ON,  STR_SYN_LUTVIEW_S1_G, SONY_ICON_ON,  SONY_STAT_ON,  0u)
 DECL_OPT_REC(g_opt_off_lutv_s1, SONY_STR_OFF, STR_SYN_LUTVIEW_S1_G, SONY_ICON_OFF, SONY_STAT_OFF, 1u)
+/* LUT 名称语言：0 = 原版, 1 = 纯中文 */
+DECL_OPT_REC(g_opt_lut_name_orig, STR_SYN_LUT_NAME_ORIG, STR_SYN_LUT_NAME_G, 0u, 0u, 0u)
+DECL_OPT_REC(g_opt_lut_name_zh,   STR_SYN_LUT_NAME_ZH,   STR_SYN_LUT_NAME_G, 0u, 0u, 1u)
+/* Focus bracket booleans: option index 0 = ON, 1 = OFF. */
+DECL_OPT_REC(g_opt_on_fb_ret,   SONY_STR_ON,  STR_SYN_FB_RET_G, SONY_ICON_ON,  SONY_STAT_ON,  0u)
+DECL_OPT_REC(g_opt_off_fb_ret,  SONY_STR_OFF, STR_SYN_FB_RET_G, SONY_ICON_OFF, SONY_STAT_OFF, 1u)
+DECL_OPT_REC(g_opt_on_fb_grp,   SONY_STR_ON,  STR_SYN_FB_GRP_G, SONY_ICON_ON,  SONY_STAT_ON,  0u)
+DECL_OPT_REC(g_opt_off_fb_grp,  SONY_STR_OFF, STR_SYN_FB_GRP_G, SONY_ICON_OFF, SONY_STAT_OFF, 1u)
+DECL_OPT_REC(g_opt_fb_dir_far,  STR_SYN_FB_DIR_FAR,  STR_SYN_FB_DIR_G, 0u, 0u, 0u)
+DECL_OPT_REC(g_opt_fb_dir_near, STR_SYN_FB_DIR_NEAR, STR_SYN_FB_DIR_G, 0u, 0u, 1u)
 
 /* Playback focus reticle style options (0=Off, 1=Small, 2=Large) */
 DECL_OPT_REC(g_opt_pb_m0, STR_SYN_SFX_MODE_OFF, STR_SYN_PB_FOCUS_G, 0u, 0u, 0u)
@@ -808,6 +865,29 @@ static struct cmn_setting_prop_rec g_ev_hold_opt_recs[9][8];
 static struct cmn_setting_props g_ev_hold_opt_props[9];
 static struct cmn_setting_node g_ev_hold_opt_nodes[9];
 static void *g_ev_hold_opt_ptrs[9];
+
+/* R3 v3.1 focus-bracket submenu dynamic option tables (opt-in module). */
+static struct cmn_setting_prop_rec g_fb_shots_opt_recs[A7R3_FB_SHOTS_COUNT][8];
+static struct cmn_setting_props g_fb_shots_opt_props[A7R3_FB_SHOTS_COUNT];
+static struct cmn_setting_node g_fb_shots_opt_nodes[A7R3_FB_SHOTS_COUNT];
+static void *g_fb_shots_ptrs[A7R3_FB_SHOTS_COUNT];
+static struct cmn_setting_prop_rec g_fb_step_opt_recs[A7R3_FB_STEP_COUNT][8];
+static struct cmn_setting_props g_fb_step_opt_props[A7R3_FB_STEP_COUNT];
+static struct cmn_setting_node g_fb_step_opt_nodes[A7R3_FB_STEP_COUNT];
+static void *g_fb_step_ptrs[A7R3_FB_STEP_COUNT];
+static struct cmn_setting_node g_fb_dir_nodes[2];
+static void *g_fb_dir_ptrs[2] = { &g_fb_dir_nodes[0], &g_fb_dir_nodes[1] };
+static struct cmn_setting_node g_fb_ret_nodes[2];
+static void *g_fb_ret_opt_ptrs[2] = { &g_fb_ret_nodes[0], &g_fb_ret_nodes[1] };
+static struct cmn_setting_node g_fb_grp_nodes[2];
+static void *g_fb_grp_opt_ptrs[2] = { &g_fb_grp_nodes[0], &g_fb_grp_nodes[1] };
+static struct cmn_setting_node g_sub_fb_p1_nodes[6];
+static void *g_sub_fb_p1_ptrs[6] = {
+    &g_sub_fb_p1_nodes[0], &g_sub_fb_p1_nodes[1], &g_sub_fb_p1_nodes[2],
+    &g_sub_fb_p1_nodes[3], &g_sub_fb_p1_nodes[4], &g_sub_fb_p1_nodes[5]
+};
+static struct cmn_setting_node g_sub_fb_pages[1];
+static void *g_sub_fb_page_ptrs[1] = { &g_sub_fb_pages[0] };
 
 static struct cmn_setting_node g_opt_nodes_onoff[8];
 static void *g_ev_opt_ptrs[2]    = { &g_opt_nodes_onoff[0], &g_opt_nodes_onoff[1] };
@@ -944,11 +1024,13 @@ static void *g_sub_lut_ptrs[6] = {
 };
 /* V1.50: the LUT sub-menu is 2 pages, matching upstream v3.1:
  *   page 1 = live-view sidebar settings (open / shortcut / side / S1 exit)
+ *            + V1.83 name language (原版 / 纯中文)
  *   page 2 = the six tone/colour parameters */
-static struct cmn_setting_node g_sub_lut_p1_nodes[4];
-static void *g_sub_lut_p1_ptrs[4] = {
+static struct cmn_setting_node g_sub_lut_p1_nodes[5];
+static void *g_sub_lut_p1_ptrs[5] = {
     &g_sub_lut_p1_nodes[0], &g_sub_lut_p1_nodes[1],
-    &g_sub_lut_p1_nodes[2], &g_sub_lut_p1_nodes[3]
+    &g_sub_lut_p1_nodes[2], &g_sub_lut_p1_nodes[3],
+    &g_sub_lut_p1_nodes[4]
 };
 static struct cmn_setting_node g_sub_lut_pages[2];
 static void *g_sub_lut_page_ptrs[2] = { &g_sub_lut_pages[0], &g_sub_lut_pages[1] };
@@ -984,6 +1066,7 @@ static struct cmn_setting_node g_lutdet_hi_row;
 
 static struct cmn_setting_node g_sub_lut_detail_root;
 static struct cmn_setting_node g_sub_lut_detail_adj_root;
+static struct cmn_setting_node g_sub_fb_root; /* R3 v3.1 focus-bracket submenu root */
 static struct cmn_setting_node g_sub_lut_detail_page;
 static struct cmn_setting_node g_sub_lut_detail_adj_page;
 static void *g_sub_lut_detail_page_ptrs[2] = { &g_sub_lut_detail_page, &g_sub_lut_detail_adj_page };
@@ -1008,6 +1091,8 @@ static void *g_lutv_sideopt_ptrs[2];
 
 static struct cmn_setting_node g_lutv_s1_nodes[2];
 static void *g_lutv_s1_ptrs[2] = { &g_lutv_s1_nodes[0], &g_lutv_s1_nodes[1] };
+static struct cmn_setting_node g_lut_nameopt_nodes[2];
+static void *g_lut_nameopt_ptrs[2] = { &g_lut_nameopt_nodes[0], &g_lut_nameopt_nodes[1] };
 
 /* stable names used by the popup hook */
 #define NODE_SFX_SEL   (&g_sub_sfx_nodes[1])
@@ -1017,7 +1102,7 @@ static void *g_lutv_s1_ptrs[2] = { &g_lutv_s1_nodes[0], &g_lutv_s1_nodes[1] };
 #define NODE_LUT_SCAN  (&g_p3_nodes[3])
 
 static struct cmn_setting_node g_page_nodes[4];
-static void *g_p4_ptrs[1] = { &g_sub_lut_detail_root };
+static void *g_p4_ptrs[2] = { &g_sub_lut_detail_root, &g_sub_fb_root };
 static void *g_tab7_page_ptrs[4] = {
     &g_page_nodes[0], &g_page_nodes[1], &g_page_nodes[2], &g_page_nodes[3]
 };
@@ -1230,6 +1315,13 @@ static void build_native_tree_nodes(unsigned node_vptr)
     init_seq_opt_table(node_vptr, g_ev_hold_opt_recs, g_ev_hold_opt_props,
                        g_ev_hold_opt_nodes, g_ev_hold_opt_ptrs,
                        9u, STR_SYN_EV_HOLD_BASE, STR_SYN_EV_HOLD_G);
+    /* R3 v3.1 focus-bracket option tables (A7R3A IDs; opt-in module). */
+    init_seq_opt_table(node_vptr, g_fb_shots_opt_recs, g_fb_shots_opt_props,
+                       g_fb_shots_opt_nodes, g_fb_shots_ptrs,
+                       A7R3_FB_SHOTS_COUNT, STR_SYN_FB_SHOTS_BASE, STR_SYN_FB_SHOTS_G);
+    init_seq_opt_table(node_vptr, g_fb_step_opt_recs, g_fb_step_opt_props,
+                       g_fb_step_opt_nodes, g_fb_step_ptrs,
+                       A7R3_FB_STEP_COUNT, STR_SYN_FB_STEP_BASE, STR_SYN_FB_STEP_G);
 
     /* page 1 */
     zero_node(&g_p1_nodes[0], node_vptr, g_ev_opt_ptrs,     2, &g_p1_ev_props);
@@ -1320,16 +1412,35 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_lut_detail_adj_page, node_vptr, g_sub_lut_detail_field_ptrs, 3, &g_subpage_props);
     zero_node(&g_sub_lut_detail_adj_root, node_vptr, g_sub_lut_detail_adj_page_ptrs, 1, &g_sub_lut_detail_adj_root_props);
     zero_node(&g_sub_lut_detail_root, node_vptr, g_sub_lut_detail_page_ptrs, 2, &g_sub_lut_detail_root_props);
-    zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 1, &g_page4_props);
+
+    /* R3 v3.1 focus-bracket submenu (second row on page 4, module opt-in). */
+    zero_node(&g_fb_dir_nodes[0], node_vptr, NULL, 0, &g_opt_fb_dir_far_props);
+    zero_node(&g_fb_dir_nodes[1], node_vptr, NULL, 0, &g_opt_fb_dir_near_props);
+    zero_node(&g_fb_ret_nodes[0], node_vptr, NULL, 0, &g_opt_on_fb_ret_props);
+    zero_node(&g_fb_ret_nodes[1], node_vptr, NULL, 0, &g_opt_off_fb_ret_props);
+    zero_node(&g_fb_grp_nodes[0], node_vptr, NULL, 0, &g_opt_on_fb_grp_props);
+    zero_node(&g_fb_grp_nodes[1], node_vptr, NULL, 0, &g_opt_off_fb_grp_props);
+    zero_node(&g_sub_fb_p1_nodes[0], node_vptr, NULL,              0,                   &g_fb_start_props);
+    zero_node(&g_sub_fb_p1_nodes[1], node_vptr, g_fb_shots_ptrs,   A7R3_FB_SHOTS_COUNT, &g_fb_shots_props);
+    zero_node(&g_sub_fb_p1_nodes[2], node_vptr, g_fb_step_ptrs,    A7R3_FB_STEP_COUNT,  &g_fb_step_props);
+    zero_node(&g_sub_fb_p1_nodes[3], node_vptr, g_fb_dir_ptrs,     2,                   &g_fb_dir_props);
+    zero_node(&g_sub_fb_p1_nodes[4], node_vptr, g_fb_ret_opt_ptrs, 2,                   &g_fb_ret_props);
+    zero_node(&g_sub_fb_p1_nodes[5], node_vptr, g_fb_grp_opt_ptrs, 2,                   &g_fb_grp_props);
+    zero_node(&g_sub_fb_pages[0], node_vptr, g_sub_fb_p1_ptrs, 6, &g_subpage_props);
+    zero_node(&g_sub_fb_root, node_vptr, g_sub_fb_page_ptrs, 1, &g_sub_fb_root_props);
+    zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 2, &g_page4_props);
 
     /* V1.50: sub-menu page 1 — live-view sidebar settings */
     zero_node(&g_lutv_s1_nodes[0], node_vptr, NULL, 0, &g_opt_on_lutv_s1_props);
     zero_node(&g_lutv_s1_nodes[1], node_vptr, NULL, 0, &g_opt_off_lutv_s1_props);
+    zero_node(&g_lut_nameopt_nodes[0], node_vptr, NULL, 0, &g_opt_lut_name_orig_props);
+    zero_node(&g_lut_nameopt_nodes[1], node_vptr, NULL, 0, &g_opt_lut_name_zh_props);
     zero_node(&g_sub_lut_p1_nodes[0], node_vptr, NULL,                  0, &g_lutv_open_props);
     zero_node(&g_sub_lut_p1_nodes[1], node_vptr, g_lutv_keyopt_ptrs,    7, &g_lutv_key_props);
     zero_node(&g_sub_lut_p1_nodes[2], node_vptr, g_lutv_sideopt_ptrs,   2, &g_lutv_side_props);
     zero_node(&g_sub_lut_p1_nodes[3], node_vptr, g_lutv_s1_ptrs,        2, &g_lutv_s1_props);
-    zero_node(&g_sub_lut_pages[0], node_vptr, g_sub_lut_p1_ptrs, 4, &g_subpage_props);
+    zero_node(&g_sub_lut_p1_nodes[4], node_vptr, g_lut_nameopt_ptrs,    2, &g_lutv_name_props);
+    zero_node(&g_sub_lut_pages[0], node_vptr, g_sub_lut_p1_ptrs, 5, &g_subpage_props);
 
     zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 6, &g_page1_props);
     zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 6, &g_page2_props);
@@ -1441,6 +1552,13 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     static const char *const lut_fade_labels[10] = {
         "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
     };
+    static const char *const fb_shots_labels[A7R3_FB_SHOTS_COUNT] = {
+        "3张", "5张", "10张", "15张", "20张", "30张", "50张", "99张"
+    };
+    static const char *const fb_step_labels[A7R3_FB_STEP_COUNT] = {
+        "1 步", "2 步", "3 步", "4 步", "5 步",
+        "6 步", "7 步", "8 步", "9 步", "10 步"
+    };
 
     if (res_id >= STR_SYN_SFX_ITEM_BASE &&
         res_id < STR_SYN_SFX_ITEM_BASE + A7R3_SFX_MAX_TOTAL) {
@@ -1452,7 +1570,7 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         int idx = (int)(res_id - STR_SYN_LUT_ITEM_BASE);
         if (idx >= a7r3_lut_count())
             return a7r3_lut_pack_count() > 1 ? "" : "未找到LUT(点此重扫)";
-        return a7r3_lut_get_name(idx);
+        return a7r3_lut_get_menu_name(idx);
     }
     if (res_id >= STR_SYN_LUT_PACK_BASE &&
         res_id < STR_SYN_LUT_PACK_BASE + A7R3_LUT_MAX_PACKS + 1u)
@@ -1463,6 +1581,12 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         return lut_lvl_labels[res_id - STR_SYN_LUT_LVL_BASE];
     if (res_id >= STR_SYN_LUT_FADE_BASE && res_id < STR_SYN_LUT_FADE_BASE + 10u)
         return lut_fade_labels[res_id - STR_SYN_LUT_FADE_BASE];
+    if (res_id >= STR_SYN_FB_SHOTS_BASE &&
+        res_id < STR_SYN_FB_SHOTS_BASE + (unsigned)A7R3_FB_SHOTS_COUNT)
+        return fb_shots_labels[res_id - STR_SYN_FB_SHOTS_BASE];
+    if (res_id >= STR_SYN_FB_STEP_BASE &&
+        res_id < STR_SYN_FB_STEP_BASE + (unsigned)A7R3_FB_STEP_COUNT)
+        return fb_step_labels[res_id - STR_SYN_FB_STEP_BASE];
     if (res_id >= STR_SYN_DCAL_PRESET_BASE && res_id < STR_SYN_DCAL_PRESET_BASE + A7R3_DCAL_PRESET_COUNT)
         return g_dcal_preset_labels[res_id - STR_SYN_DCAL_PRESET_BASE];
     if (res_id >= STR_SYN_DCAL_LVL_BASE && res_id < STR_SYN_DCAL_LVL_BASE + A7R3_DCAL_SLIDER_STEPS)
@@ -1581,6 +1705,31 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_LUTVIEW_S1_T:   return "半按快门退出浮窗";
     case STR_SYN_LUTVIEW_S1_G:
         return a7r3_lut_view_is_ready() ? "开启后半按快门关闭浮窗，对焦事件照常透传" : "浮窗模块未就绪，当前不可用";
+    /* V1.83: LUT 名称语言（原生菜单与实时浮窗都跟随）。 */
+    case STR_SYN_LUT_NAME_T:    return "LUT 名称语言";
+    case STR_SYN_LUT_NAME_G:
+        return "选择 LUT 包名和风格名的显示语言（原生菜单与实时浮窗同时切换）";
+    case STR_SYN_LUT_NAME_ORIG: return "原版";
+    case STR_SYN_LUT_NAME_ZH:   return "纯中文";
+    /* R3 v3.1 focus-bracket submenu strings. */
+    case STR_SYN_FB_SUB_T:    return "包围对焦设置";
+    case STR_SYN_FB_SUB_G:    return "进入二级菜单设置包围对焦张数、步幅、方向，并启动拍摄";
+    case STR_SYN_FB_START_T:
+        return a7r3_focus_bracket_is_running() ? "停止包围对焦" : "开始包围对焦";
+    case STR_SYN_FB_START_G:
+        return "返回取景页并提示等待按快门，对好焦点按快门后自动开始包围对焦";
+    case STR_SYN_FB_SHOTS_T:  return "拍摄张数";
+    case STR_SYN_FB_SHOTS_G:  return "设置包围对焦序列的最大拍摄张数 (到限位自动停机)";
+    case STR_SYN_FB_STEP_T:   return "对焦步幅";
+    case STR_SYN_FB_STEP_G:   return "设置每两张照片之间步进马达移动的步数 (1 至 10 步)";
+    case STR_SYN_FB_DIR_T:    return "步进方向";
+    case STR_SYN_FB_DIR_G:    return "设置对焦点移动方向：由近到远或由远到近";
+    case STR_SYN_FB_DIR_FAR:  return "近 -> 远";
+    case STR_SYN_FB_DIR_NEAR: return "远 -> 近";
+    case STR_SYN_FB_RET_T:    return "拍完回原点";
+    case STR_SYN_FB_RET_G:    return "拍摄结束后自动退回起始焦点并恢复原对焦模式";
+    case STR_SYN_FB_GRP_T:    return "照片以组显示";
+    case STR_SYN_FB_GRP_G:    return "将同一次包围对焦拍摄的照片合并为原生连拍组（需开启相机连拍组显示）";
     case STR_SYN_LUTVIEW_KEY_BASE + 0u: return "关闭";
     case STR_SYN_LUTVIEW_KEY_BASE + 1u: return "长按 Fn";
     case STR_SYN_LUTVIEW_KEY_BASE + 2u: return "长按 MENU";
@@ -1924,6 +2073,11 @@ static int is_lut_proc(int proc_id)
            proc_id == PROC_ID_EXT_LUT_HI || proc_id == PROC_ID_EXT_LUT_SH;
 }
 
+static int is_fb_proc(int proc_id)
+{
+    return proc_id >= PROC_ID_EXT_FB_SUBMENU && proc_id <= PROC_ID_EXT_FB_GROUP;
+}
+
 static int is_lut_detail_proc(int proc_id)
 {
     return proc_id >= PROC_ID_EXT_LUTDETAIL_SUBMENU &&
@@ -2050,6 +2204,24 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
             return 1;
         case PROC_ID_EXT_LUTVIEW_OPEN:
             *out_val = 0;
+            return 1;
+        case PROC_ID_EXT_LUT_NAME_LANG:
+            *out_val = a7r3_lut_get_name_lang();
+            return 1;
+        case PROC_ID_EXT_FB_SHOTS:
+            *out_val = a7r3_focus_bracket_get_shots_idx();
+            return 1;
+        case PROC_ID_EXT_FB_STEP:
+            *out_val = a7r3_focus_bracket_get_step_idx();
+            return 1;
+        case PROC_ID_EXT_FB_DIR:
+            *out_val = a7r3_focus_bracket_get_dir();
+            return 1;
+        case PROC_ID_EXT_FB_RETURN:
+            *out_val = a7r3_focus_bracket_get_auto_return() ? 0 : 1;
+            return 1;
+        case PROC_ID_EXT_FB_GROUP:
+            *out_val = a7r3_focus_bracket_get_group_photos() ? 0 : 1;
             return 1;
         case PROC_ID_EXT_LUTVIEW_KEY:
             *out_val = a7r3_lut_view_get_shortcut();
@@ -2236,6 +2408,24 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
             return 1;
         case PROC_ID_EXT_LUTVIEW_OPEN:
             return 1;
+        case PROC_ID_EXT_LUT_NAME_LANG:
+            a7r3_lut_set_name_lang(val);
+            return 1;
+        case PROC_ID_EXT_FB_SHOTS:
+            a7r3_focus_bracket_set_shots_idx(val);
+            return 1;
+        case PROC_ID_EXT_FB_STEP:
+            a7r3_focus_bracket_set_step_idx(val);
+            return 1;
+        case PROC_ID_EXT_FB_DIR:
+            a7r3_focus_bracket_set_dir(val);
+            return 1;
+        case PROC_ID_EXT_FB_RETURN:
+            a7r3_focus_bracket_set_auto_return(val == 0 ? 1 : 0);
+            return 1;
+        case PROC_ID_EXT_FB_GROUP:
+            a7r3_focus_bracket_set_group_photos(val == 0 ? 1 : 0);
+            return 1;
         case PROC_ID_EXT_LUTVIEW_KEY:
             if (val >= 1 && val <= 6 && a7r3_ev_dial_get_hold_key() == val)
                 a7r3_ev_dial_set_hold_key(0);
@@ -2323,6 +2513,8 @@ static int mgr_is_grayout_hook(void *mgr, int proc_id)
         return 1;
     if (is_lut_proc(proc_id) && !a7r3_lut_is_ready())
         return 1;
+    if (is_fb_proc(proc_id) && !a7r3_focus_bracket_is_ready())
+        return 1;
     /* V1.82: LUT Detail is usable only while a LUT is selected, the userland
      * gate is on and the loaded kernel ABI is >= 3. */
     if (is_lut_detail_proc(proc_id) && !lut_detail_is_available())
@@ -2356,6 +2548,8 @@ static int mgr_is_grayout_val_hook(void *mgr, int proc_id, int val)
     if (proc_id == PROC_ID_EXT_DUAL_HUD && !a7r3_dual_hud_has_payload())
         return 1;
     if (is_lut_proc(proc_id) && !a7r3_lut_is_ready())
+        return 1;
+    if (is_fb_proc(proc_id) && !a7r3_focus_bracket_is_ready())
         return 1;
     /* V1.82: LUT Detail is usable only while a LUT is selected, the userland
      * gate is on and the loaded kernel ABI is >= 3. */
@@ -2426,6 +2620,7 @@ static void do_reset_all(void)
     a7r3_frame_mask_set_style(0);
     a7r3_lut_reset();
     a7r3_lut_view_reset();
+    a7r3_focus_bracket_reset();
     a7r3_bulb14_reset();
     a7r3_staple_track_reset();
     a7r3_shutter_sfx_reset();
@@ -2459,6 +2654,9 @@ static int mgr_exec_hook(void *mgr, int proc_id)
             return 1;
         case PROC_ID_EXT_SFX_RESCAN:
             a7r3_shutter_sfx_rescan_sd();
+            return 1;
+        case PROC_ID_EXT_FB_START:
+            a7r3_focus_bracket_start_or_stop();
             return 1;
         case PROC_ID_EXT_RESET_ALL:
             do_reset_all();

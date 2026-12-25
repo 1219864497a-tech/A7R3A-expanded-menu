@@ -53,6 +53,9 @@ WEAK void a7r3_display_cal_view_force_close(int save_cfg) { (void)save_cfg; }
 WEAK int  a7r3_config_install(void) { return -1; }
 WEAK void a7r3_config_remove(void) {}
 WEAK void a7r3_config_tick(void) {}
+WEAK int  a7r3_lutname_install(void) { return -1; }
+WEAK void a7r3_lutname_tick(void) {}
+WEAK void a7r3_lutname_remove(void) {}
 
 /* ---- EV hold-key exposure dial (opt-in; full build real module) -------- */
 WEAK int  a7r3_ev_dial_install(void) { return -1; }
@@ -75,6 +78,9 @@ WEAK void a7r3_lut_reset(void) {}
 WEAK int  a7r3_lut_is_ready(void) { return 0; }
 WEAK int  a7r3_lut_count(void) { return 0; }
 WEAK const char *a7r3_lut_get_name(int idx) { (void)idx; return (const char *)0; }
+WEAK const char *a7r3_lut_get_menu_name(int idx) { (void)idx; return (const char *)0; }
+WEAK int  a7r3_lut_get_name_lang(void) { return 0; }
+WEAK void a7r3_lut_set_name_lang(int lang) { (void)lang; }
 WEAK int  a7r3_lut_get_selected(void) { return 0; }
 WEAK void a7r3_lut_select(int idx) { (void)idx; }
 WEAK int  a7r3_lut_get_strength(void) { return 0; }
@@ -196,3 +202,21 @@ WEAK unsigned a7r3_wifi5g_get_channel(void) { return 0u; }
 WEAK int  a7r3_wifi5g_get_enabled(void) { return 0; }
 WEAK void a7r3_wifi5g_set_enabled(int on) { (void)on; }
 WEAK void a7r3_wifi5g_reset(void) {}
+
+/* ---- focus bracket core (R3 v3.1 port; opt-in, full build only) -------- */
+WEAK int  a7r3_focus_bracket_install(void) { return -1; }
+WEAK void a7r3_focus_bracket_remove(void) {}
+WEAK void a7r3_focus_bracket_reset(void) {}
+WEAK int  a7r3_focus_bracket_is_ready(void) { return 0; }
+WEAK int  a7r3_focus_bracket_is_running(void) { return 0; }
+WEAK void a7r3_focus_bracket_start_or_stop(void) {}
+WEAK int  a7r3_focus_bracket_get_shots_idx(void) { return 0; }
+WEAK void a7r3_focus_bracket_set_shots_idx(int idx) { (void)idx; }
+WEAK int  a7r3_focus_bracket_get_step_idx(void) { return 0; }
+WEAK void a7r3_focus_bracket_set_step_idx(int idx) { (void)idx; }
+WEAK int  a7r3_focus_bracket_get_dir(void) { return 0; }
+WEAK void a7r3_focus_bracket_set_dir(int dir) { (void)dir; }
+WEAK int  a7r3_focus_bracket_get_auto_return(void) { return 0; }
+WEAK void a7r3_focus_bracket_set_auto_return(int on) { (void)on; }
+WEAK int  a7r3_focus_bracket_get_group_photos(void) { return 0; }
+WEAK void a7r3_focus_bracket_set_group_photos(int on) { (void)on; }

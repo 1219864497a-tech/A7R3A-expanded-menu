@@ -8,4 +8,11 @@ int  a7r3_config_install(void);
 void a7r3_config_remove(void);
 void a7r3_config_tick(void);
 
+/* Always-on tiny preference store (only when addon_config is not enabled):
+ * persists A7R3EXT\LUTNAME.CFG with lut.name_lang.  Uses the same SD-only
+ * Fsys path as config and is ticked/removed through a7r3_config_tick/remove. */
+int  a7r3_lutname_install(void);
+void a7r3_lutname_tick(void);
+void a7r3_lutname_remove(void);
+
 #endif

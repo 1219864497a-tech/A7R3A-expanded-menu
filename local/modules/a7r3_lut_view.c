@@ -1,5 +1,6 @@
 #include "a7r3_lut_view.h"
 #include "a7r3_lut_view_font.h"
+#include "a7r3_lut_view_zh_names_font.h"
 #include "a7r3_lut.h"
 #include "a7r3_menu_touch.h"
 #include "a7r3_display_cal.h"
@@ -332,6 +333,88 @@ static void draw_text_ascii(int x, int y, const char *s, uint16_t color, int sca
                            x, y, s, color, scale);
 }
 
+/* Decode one UTF-8 codepoint from the generated pure-Chinese name text.
+ * Returns the byte count, or 0 for an invalid/truncated sequence. */
+static int zh_name_utf8(const unsigned char *p, uint32_t *out)
+{
+    unsigned c = p[0];
+    uint32_t cp;
+
+    if (c < 0x80u) {
+        *out = c;
+        return 1;
+    }
+    if (c >= 0xc2u && c <= 0xdfu && p[1] && (p[1] & 0xc0u) == 0x80u) {
+        *out = ((uint32_t)(c & 0x1fu) << 6) | (uint32_t)(p[1] & 0x3fu);
+        return 2;
+    }
+    if (c >= 0xe0u && c <= 0xefu && p[1] && p[2] &&
+        (p[1] & 0xc0u) == 0x80u && (p[2] & 0xc0u) == 0x80u) {
+        cp = ((uint32_t)(c & 0x0fu) << 12) |
+             ((uint32_t)(p[1] & 0x3fu) << 6) | (uint32_t)(p[2] & 0x3fu);
+        if (cp >= 0x800u && (cp < 0xd800u || cp > 0xdfffu)) {
+            *out = cp;
+            return 3;
+        }
+    }
+    return 0;
+}
+
+static const struct lv_zh_name_glyph *zh_name_find_glyph(uint32_t cp)
+{
+    int lo = 0;
+    int hi = (int)(sizeof(g_lv_zh_name_glyphs) / sizeof(g_lv_zh_name_glyphs[0])) - 1;
+
+    while (lo <= hi) {
+        int mid = (lo + hi) >> 1;
+        uint32_t v = g_lv_zh_name_glyphs[mid].codepoint;
+        if (v == cp)
+            return &g_lv_zh_name_glyphs[mid];
+        if (v < cp)
+            lo = mid + 1;
+        else
+            hi = mid - 1;
+    }
+    return NULL;
+}
+
+/* Draw a generated pure-Chinese look name.  Validate the whole string first
+ * so an unknown name never leaves a half-drawn row; caller then falls back
+ * to the original ASCII renderer.  Return 0 when fully drawn. */
+static int draw_text_zh_name(int x, int y, const char *s, uint16_t color)
+{
+    const unsigned char *p = (const unsigned char *)s;
+    uint32_t cp;
+    int n;
+
+    while (*p) {
+        n = zh_name_utf8(p, &cp);
+        if (n == 0 || !zh_name_find_glyph(cp))
+            return -1;
+        p += n;
+    }
+    p = (const unsigned char *)s;
+    while (*p) {
+        const struct lv_zh_name_glyph *entry;
+        n = zh_name_utf8(p, &cp);
+        entry = zh_name_find_glyph(cp);
+        draw_glyph(x, y, entry->glyph, color);
+        x += (int)entry->glyph->w;
+        p += n;
+    }
+    return 0;
+}
+
+static int str_is_ascii_only(const char *s)
+{
+    while (*s) {
+        if ((unsigned char)*s >= 0x80u)
+            return 0;
+        s++;
+    }
+    return 1;
+}
+
 static void draw_right_ascii(int right_x, int y, const char *s, uint16_t color, int scale)
 {
     int len = str_len_max(s, 32);
@@ -422,18 +505,27 @@ static void render_lut_row(void)
         draw_glyph(rx + 6, ry + 26, &LV_GLYPH_LUT_OFF, sel ? COL_TEXT : COL_DIM);
     } else {
         const char *name = a7r3_lut_get_name(g_cur_lut);
-        int len = str_len_max(name, 28);
-        if (!name || len == 0)
-            name = "LUT";
-        if (len <= 12) {
-            draw_text_ascii(rx + 6, ry + 27, name, COL_TEXT, 2);
-        } else {
-            char clipped[25];
-            int i;
-            for (i = 0; i < 24 && name[i]; i++)
-                clipped[i] = name[i];
-            clipped[i] = '\0';
-            draw_text_ascii(rx + 6, ry + 31, clipped, COL_TEXT, 1);
+        int drew_zh = 0;
+        if (a7r3_lut_get_name_lang() == A7R3_LUT_NAME_LANG_PURE_ZH) {
+            const char *zh_name = a7r3_lut_get_menu_name(g_cur_lut);
+            if (zh_name && zh_name[0] && !str_is_ascii_only(zh_name) &&
+                draw_text_zh_name(rx + 6, ry + 27, zh_name, COL_TEXT) == 0)
+                drew_zh = 1;
+        }
+        if (!drew_zh) {
+            int len = str_len_max(name, 28);
+            if (!name || len == 0)
+                name = "LUT";
+            if (len <= 12) {
+                draw_text_ascii(rx + 6, ry + 27, name, COL_TEXT, 2);
+            } else {
+                char clipped[25];
+                int i;
+                for (i = 0; i < 24 && name[i]; i++)
+                    clipped[i] = name[i];
+                clipped[i] = '\0';
+                draw_text_ascii(rx + 6, ry + 31, clipped, COL_TEXT, 1);
+            }
         }
     }
 }

@@ -247,6 +247,10 @@ static volatile int g_logged_efcs_val = -1;
  * a7r3_dsb() before g_trigger_seq++; the worker loads it once into a local
  * and unpacks that copy, so a snapshot can never be seen half-updated. */
 static volatile uint32_t g_trigger_state;
+/* A7R3A: unconditional shot-start counter for focus-bracket confirmation.
+ * R3's parser increments this even when the SFX mode is OFF.  It is read by
+ * a7r3_shot_event_seq() wrapper below and does not affect SFX playback. */
+static volatile unsigned g_shot_event_seq;
 static volatile int g_selected_idx;
 static volatile int g_vol_level = 1;
 static volatile int g_loaded_sd_idx = -1;
@@ -396,10 +400,14 @@ __attribute__((noinline))
 static int parse_reccnt_hook(void *self, void *msg)
 {
     int mode = g_sfx_mode;
-    if (mode != A7R3_SFX_MODE_OFF && msg && g_msg_get_id && g_msg_get_prm) {
-        if (g_msg_get_id(msg) == 0x1003u) {
-            const void *sub = g_msg_get_prm(msg, 0x1003u, 0x29u);
-            if (sub && a7r3_pm_readable(sub, 4u) && g_msg_get_id(sub) == 0x1003u) {
+    if (msg && g_msg_get_id && g_msg_get_prm && g_msg_get_id(msg) == 0x1003u) {
+        const void *sub = g_msg_get_prm(msg, 0x1003u, 0x29u);
+        if (sub && a7r3_pm_readable(sub, 4u) && g_msg_get_id(sub) == 0x1003u) {
+            /* R3-compatible shot event: count every shot-start notification
+             * before the SFX mode gate (focus-bracket runs with SFX off). */
+            g_shot_event_seq++;
+            a7r3_dsb();
+            if (mode != A7R3_SFX_MODE_OFF) {
                 /* v2.2: re-read Silent Shooting for THIS shot; the periodic
                  * poll alone can be stale after a shutter-mode change. */
                 refresh_eshutter_state();
@@ -1715,4 +1723,9 @@ void a7r3_shutter_sfx_reset(void)
     g_selected_idx = 0;
     g_vol_level = 1;
     a7r3_dsb();
+}
+
+unsigned a7r3_shutter_sfx_get_shot_seq(void)
+{
+    return g_shot_event_seq;
 }

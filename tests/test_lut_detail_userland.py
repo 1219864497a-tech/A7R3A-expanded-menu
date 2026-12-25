@@ -622,7 +622,9 @@ class NativeDetailMenu(unittest.TestCase):
         self.assertEqual(values["PROC_ID_EXT_LUTDETAIL_ADJ_SUBMENU"], 0x7F40)
         # P1-1 (V1.83) appended dcal ids 0x7f41..0x7f48 and moved MAX up; the
         # LUT Detail block itself is unchanged at 0x7f38..0x7f40.
-        self.assertEqual(define_int(TAB7, "PROC_ID_EXT_MAX"), 0x7F48)
+        # 0x7f49 (LUT name language) and 0x7f4a..0x7f50 (focus bracket) were
+        # appended later; 0x7f38..0x7f40 LUT Detail block is unchanged.
+        self.assertEqual(define_int(TAB7, "PROC_ID_EXT_MAX"), 0x7F50)
         existing = {}
         for m in re.finditer(
             r"#define\s+(PROC_ID_EXT_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+)", TAB7
@@ -670,20 +672,21 @@ class NativeDetailMenu(unittest.TestCase):
         self.assertIn("res_id <= 0x7f0103ffu", TAB7)
 
     def test_independent_two_page_submenu_not_nested_in_lut_params(self) -> None:
-        lut_page = TAB7.split("static struct cmn_setting_node g_sub_lut_p1_nodes[4];", 1)[1]
+        lut_page = TAB7.split("static struct cmn_setting_node g_sub_lut_p1_nodes[5];", 1)[1]
         lut_page = lut_page.split("static struct cmn_setting_node g_sub_lut_pages[2];", 1)[0]
         self.assertNotIn("g_sub_lut_detail", lut_page)
-        # Page 3 stays exactly as before (no LUT Detail row); the dedicated
-        # submenu is the only child of the new Tab7 page 4.
+        # Page 3 stays exactly as before (no LUT Detail row).  The dedicated
+        # LUT Detail submenu is the first child of Tab7 page 4; the opt-in
+        # focus-bracket submenu is appended as the second row.
         self.assertIn("static struct cmn_setting_node g_p3_nodes[6];", TAB7)
         self.assertNotIn(
             "zero_node(&g_p3_nodes[6],", TAB7
         )
         self.assertIn(
-            "static void *g_p4_ptrs[1] = { &g_sub_lut_detail_root };", TAB7
+            "static void *g_p4_ptrs[2] = { &g_sub_lut_detail_root, &g_sub_fb_root };", TAB7
         )
         self.assertIn(
-            "zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 1, &g_page4_props);",
+            "zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 2, &g_page4_props);",
             TAB7,
         )
         self.assertIn(
@@ -708,7 +711,7 @@ class NativeDetailMenu(unittest.TestCase):
             TAB7.index(
                 "zero_node(&g_sub_lut_detail_root, node_vptr, g_sub_lut_detail_page_ptrs, 2,"
             ),
-            TAB7.index("zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 1,"),
+            TAB7.index("zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 2,"),
         )
         self.assertIn(
             "zero_node(&g_sub_lut_detail_page, node_vptr, g_sub_lut_detail_row_ptrs, 4,"
