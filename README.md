@@ -62,6 +62,8 @@
 右下角触摸返回；Fn 上下滑唤出/关闭需 `/tmp_bt/addon_fnswipe`（默认关闭）。
 
 功能细节见 [docs/FEATURE-MATRIX.md](docs/FEATURE-MATRIX.md)、LUT 见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)。
+把 `.cube` 一键转成相机 LUT 包：双击 `一键转换LUT.cmd`，说明见
+[docs/LUT-CONVERSION.md](docs/LUT-CONVERSION.md)。
 
 ---
 

@@ -1,0 +1,48 @@
+{
+  "model": "ILCE-7RM3 v3.10",
+  "valid_blocks": 397,
+  "space": "limited601",
+  "grid_scale": 256.0,
+  "uv_swap": false,
+  "R_grid": [
+    [
+      1.00392,
+      0.0,
+      0.46988
+    ],
+    [
+      1.00392,
+      -0.11507,
+      -0.23934
+    ],
+    [
+      1.00392,
+      0.59252,
+      0.0
+    ]
+  ],
+  "ycc_grid_gains": [
+    1.00392,
+    0.33438,
+    0.33515
+  ],
+  "spatial_mse": {
+    "limited601_noswap": 14.9291,
+    "full601_noswap": 18.2164,
+    "full601_swap": 100.1116,
+    "limited601_swap": 104.7979
+  },
+  "cc1_gain_swap": false,
+  "cc1_mix_swap": false,
+  "cc1_mix_signs": [
+    1.0,
+    1.0
+  ],
+  "cc1_gain_scale": 0.9763,
+  "cc1_mix_scale": 0.9611,
+  "pp_stock_coef": {
+    "slog2": [-60, -24, -60, -24, 64, 64, 64, 64],
+    "slog3": [-60, -24, -60, -24, 64, 64, 64, 64],
+    "hlg": [-98, -10, -14, -13, 73, 62, 90, 74]
+  }
+}
