@@ -346,6 +346,24 @@ def apply_sd_plan(persist_dir: Path, plan: dict, plugin: bytes, fl4: bytes) -> N
         raise Refuse("SD 写后校验失败：槽内容与安装包不一致")
 
 
+def preferred_sd_candidate(candidates: list[tuple[Path, bool]]) -> tuple[Path | None, bool]:
+    """Pick the SD root without prompting when one is unambiguous.
+
+    A camera in native USB Mass Storage mode can expose its SD card together
+    with other removable volumes (PMHOME, empty slots, card readers, ...).
+    ``A7R3EXT\\PERSIST`` is the stable marker: prefer the sole candidate that
+    already has the persistent layout.  A lone blank candidate is still used
+    for first-time setup.  More than one plausible root returns None so the
+    caller asks instead of guessing.
+    """
+    with_layout = [root for root, has_layout in candidates if has_layout]
+    if len(with_layout) == 1:
+        return with_layout[0], True
+    if len(candidates) == 1:
+        return candidates[0][0], False
+    return None, False
+
+
 def select_sd(explicit: str | None) -> Path:
     if explicit:
         p = Path(explicit).expanduser()
@@ -367,9 +385,14 @@ def select_sd(explicit: str | None) -> Path:
             continue
         candidates.append((root, (root / PERSIST_DIR).is_dir()))
     if not candidates:
-        raise Refuse("没有检测到可移动磁盘。请把 SD 卡插入读卡器（不是相机模式），再运行；也可用 --sd E:\\ 指定。")
-    if len(candidates) == 1:
-        return candidates[0][0]
+        raise Refuse(
+            "没有检测到可移动磁盘。请把 SD 卡插入电脑读卡器，或让相机以原生"
+            "大容量存储模式连接（Windows 需能分配盘符），再运行；也可用 --sd E:\\ 指定。")
+    preferred, by_layout = preferred_sd_candidate(candidates)
+    if preferred is not None:
+        if by_layout:
+            print(f"[*] 自动选择含 {PERSIST_DIR} 的 SD: {preferred}")
+        return preferred
     print("检测到多个可移动磁盘：")
     for i, (root, has_layout) in enumerate(candidates, 1):
         print(f"  {i}. {root}  {'(已有 A7R3EXT\\PERSIST)' if has_layout else ''}")
@@ -957,7 +980,8 @@ def main(argv=None) -> int:
     print("A7R3A 一键固化  (fw1.00; 支持首次 / 重复固化 / 修复 / 恢复)")
     print("相机侧仅改 /etc/A7R3PRE.*、/etc/ld.so.preload*；缺失时可能新建空 /tmp_bt 目录")
     print("=" * 70)
-    print("准备：1) SD 卡插电脑读卡器  2) 相机开机并用数据线连电脑  3) 相机 USB=大容量存储")
+    print("准备：相机开机并用数据线连电脑，USB=大容量存储；SD 卡可在电脑读卡器，")
+    print("      也可留在相机里——Windows 给相机内 SD 分配盘符时脚本会自动使用。")
     print("需要：Windows 10/11、Python 3.8+、管理员权限（一键固化.cmd 会自动申请）")
     if not args.yes:
         if not sys.stdin.isatty():
@@ -1012,7 +1036,7 @@ def main(argv=None) -> int:
         print("""
 ================ 一键固化成功 ================
 下一步（照做即可）：
- 1. 拔掉 USB 线，把 SD 卡插回相机。
+ 1. 关闭相机并拔掉 USB 线（SD 卡若在读卡器，把它插回相机；一直在相机里则不用）。
  2. 拔相机电池等 10 秒再装回（必须冷启动，不能只按开机/软重启）。
  3. 开机等约 30 秒；进入 MENU → 设置 → 第 7 页，选择「一键固化」按确定执行一次。
  4. 等待约 20–40 秒，再按 MENU，出现第 7 类「拓展菜单」即成功。

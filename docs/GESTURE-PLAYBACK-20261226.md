@@ -59,7 +59,12 @@
 - 全量 Python 回归：645 项测试 OK；重建插件 `2,132,592 B`，强未定义符号 0
   （弱引用 3）；构建日志 `build/addon_gesturefix_build.log`、测试日志
   `build/gesturefix_full_tests.log`。
-- **没有连接真机**：本次是静态根因定位 + 离线构建。实机复测应在一键固化/升级到
-  新默认插件并冷启动后，进相册单张回放：未放大时左右滑应 `SDK_GES_CTX=2` 并切到
-  上一张/下一张；`addon.log` 不应出现 `SDK_PB_HOOKS=1`（本次未启用 `pb_focus`）。
+- 本次修复的根因定位和构建是离线完成的。随后相机以 Windows 原生 `USBSTOR / USB Mass Storage`
+  连接时，系统枚举出相机内 SD 为 `F:`（同时有 `I:`、`J:` 等卷），脚本的固定目录标记
+  正确选中了 `F:\A7R3EXT\PERSIST`。已用一键脚本只更新 SD（`--skip-camera`）把修复版写入
+  B 槽 `seq=6`；只读校验 B 的 `PLUGIN_B.SO` 为 2,132,592 B、SHA-256 `5c80f41a…c8aaea`，
+  `STATE.BIN` 仍是旧 A 槽 `seq=5 / OK`，A 槽保持 2,132,428 B 旧插件作回滚保险。
+- **实机行为仍待冷启动复测**：拔 USB、拔电池 10 秒后开机，执行一次「一键固化」加载，进相册
+  单张回放：未放大时左右滑应 `SDK_GES_CTX=2` 并切到上一张/下一张；`addon.log` 不应出现
+  `SDK_PB_HOOKS=1`（本次未启用 `pb_focus`）。loader 校验 B 新槽后 `STATE` 应切换到 B/seq6。
   若日志仍是 `SDK_GES_CTX=0`，需再查触摸是否被原厂消耗/上报。

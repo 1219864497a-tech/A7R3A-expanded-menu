@@ -232,6 +232,27 @@ class OneClickPersistOffline(unittest.TestCase):
         # direct resource-id comparison is compiled into the native tab7 hook.
         self.assertIn("一键固化".encode(), plugin)
 
+    def test_sd_auto_selection_prefers_the_single_persistent_layout_volume(self) -> None:
+        # Reproduce this PC with the camera in native USB Mass Storage mode:
+        # F: is the SD (has A7R3EXT\PERSIST), while I:/J: are other removable
+        # volumes exposed by the camera.  The fixed layout folder must pick F:.
+        f, i, j = (Path("F:\\"), Path("I:\\"), Path("J:\\"))
+        self.assertEqual(
+            O.preferred_sd_candidate([(i, False), (j, False), (f, True)]),
+            (f, True),
+        )
+        # A lone blank card is still eligible for first-time setup.
+        blank = Path("H:\\")
+        self.assertEqual(O.preferred_sd_candidate([(blank, False)]), (blank, False))
+        # Ambiguous cases must never guess a disk to write.
+        self.assertEqual(
+            O.preferred_sd_candidate([(f, True), (blank, True)]), (None, False)
+        )
+        self.assertEqual(
+            O.preferred_sd_candidate([(i, False), (j, False)]), (None, False)
+        )
+        self.assertEqual(O.preferred_sd_candidate([]), (None, False))
+
     # ---- repeat-safe camera-side planning (pure, no USB) --------------------
     def test_camera_classification_covers_fresh_same_old_partial_and_foreign(self) -> None:
         target = "a" * 32
