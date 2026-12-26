@@ -105,6 +105,9 @@
 双击运行的默认包为 `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`：它由原特性源码重建，
 在正常工作的 TextSprite 钩子里按原生字符串 id `0x0204ECBA` 直接调用 cstr 入口，把原
 `认证标识` 显示成 `一键固化`（loader 的 getString 文字探测只作为可选尝试，不依赖它）。
+2026-12-26 又修复了相册手势的上下文读取：持久化默认不安装可选的 `pb_focus` 钩子，但
+`gesture` 的左/右滑翻页和双指缩放仍直接读取 `viewUnified2` 的只读状态，不再因
+`pb_focus` 未安装而被误判为“不在回放”，详见 `docs/GESTURE-PLAYBACK-20261226.md`。
 若要换一个已构建好的插件，
 在管理员 PowerShell 中运行：
 
@@ -183,7 +186,7 @@ python -u host\oneclick_persist_a7r3a.py --dry-run --yes --sd E:\
 
 | 文件 | 大小 | SHA-256 |
 |---|---:|---|
-| `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`（默认、按原生 ID 改名） | 2,132,428 | `2b2b6b2228638cee61fa62c8c660c63eca9a4ced3a5a8c5fa65bec1edd7a97e6` |
+| `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`（默认、按原生 ID 改名 + 相册滑动手势修复） | 2,132,592 | `5c80f41a321cea40c6f06d6393f99cc8e935655eed8e6edf4b652ad9d6c8aaea` |
 | `prebuilt\oneclick-a7r3a-20261226\a7r3_fl4_r3a.ko` | 34,620 | `b8dc9419048b5939cdc1adde2e287e31a3a8589571fdd61ba40f589a665d78d7` |
 | `prebuilt\oneclick-a7r3a-20261226\a7r3_persist_preload_worker_port_armed_smoke.so` | 228,652 | `31b2145a4e0ca22e4937767eca225dbdb58d0dfb27f007129c2f5eb10a6baecf` |
 

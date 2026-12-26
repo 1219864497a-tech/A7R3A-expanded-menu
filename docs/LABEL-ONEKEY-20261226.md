@@ -33,7 +33,7 @@
      依赖它，改为插件侧按原生 resource id 直接替换（见下）。
    - host 编译时该逻辑不编入，原有 EXEC 状态机和测试不受影响。
 
-2. **带直接 resource-id 改名的插件**（`addon_lut_zh_label.so`，2,132,428 B）
+2. **带直接 resource-id 改名的插件**（`addon_lut_zh_label.so`，最初 2,132,428 B；2026-12-26 相册手势修复后重建为 2,132,592 B，见 `docs/GESTURE-PLAYBACK-20261226.md`）
    - 以特性源码 `5eaae44`（中文 LUT 名、持久保存、默认关闭的包围对焦）为基重建。
    - **最终生效修法**：`tab7_text_setstr_hook` 在入口直接判断
      `res_id == 0x0204ECBA`（Sony 设置页 CertificationLogo 标题的原生字符串 id；与 R3
@@ -56,7 +56,7 @@
 | 文件 | 大小 | SHA-256 |
 |---|---:|---|
 | `a7r3_persist_preload_worker_port_armed_smoke.so` | 228,652 | `31b2145a4e0ca22e4937767eca225dbdb58d0dfb27f007129c2f5eb10a6baecf` |
-| `addon_lut_zh_label.so` | 2,132,428 | `2b2b6b2228638cee61fa62c8c660c63eca9a4ced3a5a8c5fa65bec1edd7a97e6` |
+| `addon_lut_zh_label.so`（含相册手势修复） | 2,132,592 | `5c80f41a321cea40c6f06d6393f99cc8e935655eed8e6edf4b652ad9d6c8aaea` |
 | `a7r3_fl4_r3a.ko` | 34,620 | `b8dc9419048b5939cdc1adde2e287e31a3a8589571fdd61ba40f589a665d78d7` |
 | `SHA256SUMS.txt` | 287 | 三个文件的 SHA-256 列表 |
 

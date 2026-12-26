@@ -342,19 +342,62 @@ class GestureCoreQueriesIntegrationTests(unittest.TestCase):
         self.assertIn("return fn_view_valid(&fn);", touch)
         self.assertIn("return (g_wb_hooked && g_cur_wb_view != NULL) ? 1 : 0;", touch)
 
-    def test_pb_focus_liveview_helper_works_with_pb_focus_disabled(self):
+    def test_pb_focus_context_helpers_work_with_pb_focus_disabled(self):
         focus = (ROOT / "local" / "modules" / "a7r3_pb_focus.c").read_text(encoding="utf-8")
         focus_h = (ROOT / "local" / "modules" / "a7r3_pb_focus.h").read_text(encoding="utf-8")
         self.assertIn("int  a7r3_pb_focus_is_liveview(void);", focus_h)
-        start = focus.index("int a7r3_pb_focus_is_liveview(void)")
-        end = focus.index("int a7r3_pb_focus_in_enlarge(void)", start)
-        body = focus[start:end]
-        self.assertIn('base = a7r3_mod_base("/viewUnified2.so");', body)
-        self.assertNotIn("g_pb_installed", body)
-        self.assertNotIn("g_pb_enabled", body)
-        self.assertIn("(st & VU2_PB_BASE_MASK) != 0u", body)
-        self.assertIn("(st & VU2_OVERLAY_HIDE_MASK) != 0u", body)
-        self.assertIn("enl != 0u || mov != 0u", body)
+
+        # The persistent/no-gate configuration installs gesture but deliberately
+        # skips pb_focus, leaving g_pb_installed=0 and g_vu2_base=0.  The shared
+        # read-only flag reader used by playback/enlarge/liveview queries must
+        # therefore resolve viewUnified2 itself, with a readability check before
+        # dereferencing it.
+        start = focus.index("static int read_pb_flags(")
+        end = focus.index("int a7r3_pb_focus_in_playback(void)", start)
+        helper = _strip_comments(focus[start:end])
+        self.assertIn('base = a7r3_mod_base("/viewUnified2.so");', helper)
+        self.assertIn("a7r3_pm_readable((const void *)(base + VU2_CUR_PB_BASE_OFF), 0x30u)", helper)
+        self.assertIn("*(const volatile unsigned *)(base + VU2_CUR_PB_BASE_OFF)", helper)
+        self.assertIn("*(const volatile uint8_t *)(base + VU2_ENLARGE_OPEN_OFF)", helper)
+        self.assertIn("*(const volatile uint8_t *)(base + VU2_MOVIE_PB_OFF)", helper)
+        self.assertNotIn("g_pb_installed", helper)
+        self.assertNotIn("g_pb_enabled", helper)
+
+        # All three gesture context queries must go through that fallback.
+        slices = (
+            ("a7r3_pb_focus_in_playback", "a7r3_pb_focus_is_liveview"),
+            ("a7r3_pb_focus_is_liveview", "a7r3_pb_focus_in_enlarge"),
+            ("a7r3_pb_focus_in_enlarge", "a7r3_pb_focus_in_group_cover"),
+        )
+        for name, next_name in slices:
+            start = focus.index(f"int {name}(void)")
+            end = focus.index(f"int {next_name}(void)", start)
+            body = _squash(_strip_comments(focus[start:end]))
+            self.assertIn("if (!read_pb_flags(&st, &enl, &mov)) return 0;", body, name)
+            self.assertNotIn("g_pb_installed", body, name)
+            self.assertNotIn("g_pb_enabled", body, name)
+
+        # The pb_focus hooks themselves remain opt-in; only the read-only
+        # gesture queries gained the fallback.
+        install = focus[focus.index("int a7r3_pb_focus_install(void)"):]
+        self.assertIn("g_vu2_base = vu2_base;", install)
+        self.assertIn("g_pb_installed = 1;", install)
+
+    def test_playback_swipe_and_pinch_use_the_installed_gesture_queries(self):
+        gesture = _strip_comments(GESTURE.read_text(encoding="utf-8"))
+        swipe = gesture[gesture.index("static void fire_swipe("):
+                         gesture.index("static void fire_vertical_swipe(",
+                                       gesture.index("static void fire_swipe("))]
+        self.assertIn("else if (a7r3_pb_focus_in_playback()) {", swipe)
+        self.assertIn("key = (dx > 0) ? A7R3_KEY_LEFT : A7R3_KEY_RIGHT;", swipe)
+        self.assertIn("a7r3_input_send_key_click(key, 20u);", swipe)
+
+        pinch = gesture[gesture.index("static int fire_pinch("):
+                        gesture.index("static void enter_pinch(", gesture.index("static int fire_pinch("))]
+        self.assertIn("in_enl = a7r3_pb_focus_in_enlarge();", pinch)
+        self.assertIn("in_pb  = a7r3_pb_focus_in_playback();", pinch)
+        self.assertIn("key = A7R3_KEY_TELE;", pinch)
+        self.assertIn("key = A7R3_KEY_WIDE;", pinch)
 
 
 if __name__ == "__main__":

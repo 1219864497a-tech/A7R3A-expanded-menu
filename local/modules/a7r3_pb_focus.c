@@ -951,15 +951,24 @@ int a7r3_pb_focus_allow_stamp(void)
     return 1;
 }
 
+/* Read-only playback context used by the gesture module.  pb_focus hooks are
+ * deliberately skipped in the normal no-gate/persistent configuration, so
+ * these queries must not require g_pb_installed (g_vu2_base stays zero then).
+ * Resolve viewUnified2 directly and validate the mapping before every read.
+ * This does not install or enable any pb_focus hook. */
 static int read_pb_flags(unsigned *out_st, uint8_t *out_enl, uint8_t *out_mov)
 {
-    if (!g_pb_installed || !g_vu2_base)
+    unsigned long base = g_vu2_base;
+
+    if (!base)
+        base = a7r3_mod_base("/viewUnified2.so");
+    if (!base)
         return 0;
-    if (!a7r3_pm_readable((const void *)(g_vu2_base + VU2_CUR_PB_BASE_OFF), 0x30u))
+    if (!a7r3_pm_readable((const void *)(base + VU2_CUR_PB_BASE_OFF), 0x30u))
         return 0;
-    *out_st  = *(const volatile unsigned *)(g_vu2_base + VU2_CUR_PB_BASE_OFF);
-    *out_enl = *(const volatile uint8_t *)(g_vu2_base + VU2_ENLARGE_OPEN_OFF);
-    *out_mov = *(const volatile uint8_t *)(g_vu2_base + VU2_MOVIE_PB_OFF);
+    *out_st  = *(const volatile unsigned *)(base + VU2_CUR_PB_BASE_OFF);
+    *out_enl = *(const volatile uint8_t *)(base + VU2_ENLARGE_OPEN_OFF);
+    *out_mov = *(const volatile uint8_t *)(base + VU2_MOVIE_PB_OFF);
     return 1;
 }
 
@@ -978,24 +987,16 @@ int a7r3_pb_focus_in_playback(void)
     return 1;
 }
 
-/* Query for gesture module. Unlike read_pb_flags(), this must work while the
- * optional pb_focus module is disabled (the default): fall back to resolving
- * viewUnified2 directly instead of relying on g_vu2_base set by our install. */
+/* Query for gesture module. Works while the optional pb_focus module is
+ * disabled (the default): read_pb_flags() resolves viewUnified2 directly
+ * instead of relying on g_vu2_base set by our install. */
 int a7r3_pb_focus_is_liveview(void)
 {
-    unsigned long base = g_vu2_base;
     unsigned st;
     uint8_t enl, mov;
 
-    if (!base)
-        base = a7r3_mod_base("/viewUnified2.so");
-    if (!base)
+    if (!read_pb_flags(&st, &enl, &mov))
         return 0;
-    if (!a7r3_pm_readable((const void *)(base + VU2_CUR_PB_BASE_OFF), 0x30u))
-        return 0;
-    st  = *(const volatile unsigned *)(base + VU2_CUR_PB_BASE_OFF);
-    enl = *(const volatile uint8_t *)(base + VU2_ENLARGE_OPEN_OFF);
-    mov = *(const volatile uint8_t *)(base + VU2_MOVIE_PB_OFF);
     if ((st & VU2_PB_BASE_MASK) != 0u)
         return 0;
     if ((st & VU2_OVERLAY_HIDE_MASK) != 0u)
