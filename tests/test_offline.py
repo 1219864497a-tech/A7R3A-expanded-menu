@@ -270,6 +270,35 @@ class DriverOwnershipTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             wud.verify_bundled_binary(wud.ZADIG_EXE, "0" * 64, "zadig")
 
+    def test_fresh_libusb_probe_uses_a_new_python_process(self):
+        # After pnputil binds the driver, the first open in the installing
+        # process can fail with Access denied and libusb caches that failure.
+        # The final probe must therefore run in a fresh child process.
+        with mock.patch.object(wud.subprocess, "run",
+                               return_value=_Proc(0, "bus 2 / addr 45\n")) as run:
+            ok, why = wud.probe_libusb_device_fresh(0x0D99)
+        self.assertTrue(ok)
+        self.assertEqual(why, "bus 2 / addr 45")
+        cmd = run.call_args[0][0]
+        self.assertEqual(cmd[:3], [sys.executable, "-B", "-c"])
+        self.assertIn("W.probe_libusb_device", cmd[3])
+        self.assertEqual(cmd[4:], [str(wud.TOOLS_DIR), str(0x0D99)])
+        self.assertEqual(run.call_args[1]["cwd"], str(wud.SDK_DIR))
+
+    def test_fresh_libusb_probe_reports_child_failure(self):
+        with mock.patch.object(wud.subprocess, "run",
+                               return_value=_Proc(1, "Access denied")) as _run:
+            ok, why = wud.probe_libusb_device_fresh(0x0D99)
+        self.assertFalse(ok)
+        self.assertEqual(why, "Access denied")
+
+    def test_auto_bind_probes_with_fresh_process_not_stale_parent_context(self):
+        import inspect
+        source = inspect.getsource(wud.install_libusb_1273)
+        self.assertIn("probe_libusb_device_fresh(pid)", source)
+        self.assertNotIn("probe_libusb_device(pid)", source)
+        self.assertIn("probe_deadline = time.time() + 30.0", source)
+
 
 class HardenedBinaryGateTests(unittest.TestCase):
     def test_marker_gate_rejects_old_artifacts(self):

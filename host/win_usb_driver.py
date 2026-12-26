@@ -284,6 +284,42 @@ def probe_libusb_device(pid: int, vid: int = SONY_VID) -> tuple[bool, str]:
     return True, f"bus {dev.bus} / addr {dev.address}"
 
 
+def probe_libusb_device_fresh(pid: int, timeout: float = 15.0) -> tuple[bool, str]:
+    """Probe in a new Python process.
+
+    Right after pnputil binds the bundled driver, the first open in the
+    process that installed it can fail with errno 13 Access denied.  libusb's
+    context then caches that failed state: retrying in the same process keeps
+    failing, while a fresh process opens the device immediately.  Use a child
+    process for the final probe so automatic binding does not depend on that
+    stale in-process cache.  This is read-only and installs no driver.
+    """
+    code = (
+        "import sys; "
+        "sys.path.insert(0, sys.argv[1]); "
+        "import win_usb_driver as W; "
+        "ok, why = W.probe_libusb_device(int(sys.argv[2])); "
+        "print(why); "
+        "raise SystemExit(0 if ok else 1)"
+    )
+    try:
+        res = subprocess.run(
+            [sys.executable, "-B", "-c", code, str(TOOLS_DIR), str(pid)],
+            cwd=str(SDK_DIR),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            **_HIDDEN_SUBPROCESS_KW,
+        )
+    except subprocess.TimeoutExpired:
+        return False, f"fresh-process probe timed out after {timeout:g}s"
+    lines = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+    why = lines[-1] if lines else (res.stderr.strip() or f"probe exit={res.returncode}")
+    return res.returncode == 0, why
+
+
 def install_libusb_1273(pid: int = A7R3A_MSC_PID, timeout: int = 180) -> None:
     """安装随包的 libusb-win32 1.2.7.3（Zadig 2.8 同款），并确认 libusb 真的能打开设备。"""
     require_admin("安装临时 libusb-win32 1.2.7.3 驱动")
@@ -337,12 +373,28 @@ def install_libusb_1273(pid: int = A7R3A_MSC_PID, timeout: int = 180) -> None:
             "拔插一次相机或跑 test.ps1 -Status 看当前状态。"
         )
 
-    ok, why = probe_libusb_device(pid)
-    if not ok:
-        raise RuntimeError(
-            f"驱动已绑定，但 libusb 打不开 0x{pid:04X}：{why}\n"
-            "这通常说明绑上去的不是 1.2.7.3。用随包 Zadig 2.8 手动 Replace Driver 一次即可。"
-        )
+    # The first open in this process can fail with errno 13 Access denied (the
+    # failed libusb context is cached in-process). Probe in fresh child
+    # processes; on this machine the first fresh probe succeeds right away.
+    # Retry only the read-only probe (no reinstall, no extra driver package).
+    probe_deadline = time.time() + 30.0
+    attempts = 0
+    while True:
+        attempts += 1
+        ok, why = probe_libusb_device_fresh(pid)
+        if ok:
+            break
+        if time.time() >= probe_deadline:
+            raise RuntimeError(
+                f"驱动已绑定，但 libusb 在 30 秒内仍打不开 0x{pid:04X}：{why}\n"
+                f"已尝试 {attempts} 次。若仍提示 Access denied，请拔插一次相机后重试；"
+                "若提示的不是 1.2.7.3，用随包 Zadig 2.8 手动 Replace Driver 一次。"
+            )
+        if attempts == 1:
+            print("[*] 驱动已绑定，libusb 接口尚未就绪，等待后自动重试...")
+        time.sleep(0.5)
+    if attempts > 1:
+        print(f"[*] libusb 接口重试 {attempts} 次后就绪")
     print(f"[+] 0x{SONY_VID:04X}:0x{pid:04X} 已绑定 libusb-win32 {LIBUSB1273_VERSION}（{why}）")
 
 

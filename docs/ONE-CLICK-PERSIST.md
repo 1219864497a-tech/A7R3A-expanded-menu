@@ -193,6 +193,9 @@ python -u host\oneclick_persist_a7r3a.py --uninstall
 | SD 处于 `TRYING` / STATE 无效 | 不要格式化；按《A7R3A-PERSIST-OPERATIONS.md》的恢复记录处理 |
 | 相机 USB 不识别 | 确认数据线、相机开机；相机驱动未绑/未还原时运行 `python -u host\win_usb_driver.py status`（管理员） |
 | 提示 `0x054C:0x0336` 当前驱动为“无驱动”/ libusb 绑定失败 | 这是上一次失败后还原驱动的残留 Service Mode 节点。**拔掉 USB，关机并拔电池等 10 秒再装回**，开机让它回到正常大容量存储模式（`0x054C:0x0D99`），再重新双击一键固化；不要停在 0336 反复重试 |
+| 提示 `pnputil 安装 libusb-win32 1.2.7.3 失败`，错误码 `0x800B0109`（`2148204809`） | 随包 `.cat` 是 libwdi 的自签名目录文件，需要它的签名证书在本机 **Root / TrustedPublisher**。新机器按提示用随包 Zadig 2.8 手动绑一次；本机已修复证书信任（`Get-AuthenticodeSignature host\win_driver\drv\libusb-win32-1.2.7.3\ILCE-7RM3A.cat` 应为 `Valid`） |
+| 提示“驱动已绑定，但 libusb 打不开 … Access denied” | 绑好后第一次打开失败会被同进程的 libusb 上下文缓存；不是装错版本。脚本现在改为每次在一个**全新的 Python 子进程**里只读探测，最多等 30 秒；不要再在同一进程里重装或用旧脚本重试 |
+| 相机在等待 Service Mode 时枚举成 `0x054C:0x0994`、流程卡住 | 这是相机休眠/充电 HID 节点，不是相机损坏；终止等待并还原临时驱动后，拔 USB、关机重新上电，再开一次相机后重试 |
 | 想要详细日志 | 整个流程的控制台输出可复制保存；每次实际备份目录在 `build\oneclick-backup-*` |
 
 只检查、不写 SD 也不改驱动：
