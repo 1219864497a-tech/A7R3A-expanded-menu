@@ -62,7 +62,8 @@ python -u host\oneclick_persist_a7r3a.py --sd F:\ --skip-camera --yes
 占用（`0D99 / libusb0`），不是卡坏了；先在管理员 PowerShell 还原原生驱动。SD 卡留在相机内时
 不要在脚本刚写完 SD 就拔线，等所有写入返回并让系统刷新后，再关闭相机、拔掉 USB，拔电池 10 秒
 冷启动验证新槽。本机实测本次只写了 `F:\A7R3EXT\PERSIST` 的 B 槽 `seq=6`，A 槽和 `STATE.BIN`
-原内容（仍指向 A 槽 `seq=5`）未改，等待下一次冷启动由 loader 校验后切换。
+原内容（仍指向 A 槽 `seq=5`）未改；用户随后拔电池冷启动成功，并确认相册左右滑动修复生效，
+即不拔卡暂存的新槽已被 loader 校验启用。
 
 ## 3. 重复固化：再次运行会发生什么
 
