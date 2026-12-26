@@ -159,6 +159,7 @@ python -u host\oneclick_persist_a7r3a.py --uninstall
 | 提示 `剩余空间不足` / `无法确认剩余空间` | 未写入；脚本已自动试过多种 `busybox df` 输出格式。若仍失败，查看并发送 `build\oneclick-last-df.txt` 的诊断，不要擅自删系统文件 |
 | SD 处于 `TRYING` / STATE 无效 | 不要格式化；按《A7R3A-PERSIST-OPERATIONS.md》的恢复记录处理 |
 | 相机 USB 不识别 | 确认数据线、相机开机；相机驱动未绑/未还原时运行 `python -u host\win_usb_driver.py status`（管理员） |
+| 提示 `0x054C:0x0336` 当前驱动为“无驱动”/ libusb 绑定失败 | 这是上一次失败后还原驱动的残留 Service Mode 节点。**拔掉 USB，关机并拔电池等 10 秒再装回**，开机让它回到正常大容量存储模式（`0x054C:0x0D99`），再重新双击一键固化；不要停在 0336 反复重试 |
 | 想要详细日志 | 整个流程的控制台输出可复制保存；每次实际备份目录在 `build\oneclick-backup-*` |
 
 只检查、不写 SD 也不改驱动：

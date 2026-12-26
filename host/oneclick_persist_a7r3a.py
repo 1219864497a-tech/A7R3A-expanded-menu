@@ -712,8 +712,15 @@ def check_camera_driver_flow(args, plugin: Path, fl4: Path) -> int:
     result = 1
     try:
         touched = True
-        _run([python, "-u", str(ROOT / "host" / "win_usb_driver.py"), "auto-bind"],
-             "自动绑定/确认相机 USB 驱动")
+        try:
+            _run([python, "-u", str(ROOT / "host" / "win_usb_driver.py"), "auto-bind"],
+                 "自动绑定/确认相机 USB 驱动")
+        except Refuse as exc:
+            raise Refuse(
+                f"{exc}\n\n恢复提示：如果上面显示相机停在 Service Mode (0x0336) 且"
+                "无驱动/libusb 绑定失败，这是上一次失败后还原驱动的残留状态。请拔掉 USB，"
+                "把相机关机并拔电池等 10 秒再装回，开机回到正常大容量存储模式（设备应为 "
+                "0x054C:0x0D99），然后重新双击 一键固化.cmd。不要在 0336 无驱动状态反复重试。")
         plan = inspect_camera_etc()
         print(f"[*] 相机 /etc 判定: {plan['action']} — {plan['reason']}")
         if plan["action"] == "refuse":
