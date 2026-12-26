@@ -160,17 +160,57 @@ def classify_camera_state(dso_md5: str | None, preload_state: str,
             "reason": "loader 已是目标版本，但 ld.so.preload 缺失/为空；将只修复 preload"}
 
 
-def parse_df_available_kb(text: str) -> int | None:
-    """Best-effort parse of `busybox df -k /etc`; None when format is unknown."""
+def parse_df_available_kb(text: str, mountpoint: str = "/etc") -> int | None:
+    """Best-effort parse of BusyBox df output for /etc.
+
+    Accepts the usual 1K-block table (percent column present or absent),
+    header/units differences and extra trailing mount columns.  Returns None
+    when no row for the requested mountpoint can be identified.
+    """
     for line in reversed(text.strip().splitlines()):
         parts = line.split()
+        if mountpoint and mountpoint not in parts:
+            continue
+        # Same layout deploy_ram.py already parses on this camera:
+        # Filesystem  1K-blocks  Used  Available  Use%  Mounted on
+        # This deliberately does not require a literal '%' on the usage column.
+        if len(parts) >= 5 and parts[3].isdigit():
+            return int(parts[3])
         pct = next((i for i, p in enumerate(parts) if p.endswith("%")), None)
         if pct is not None and pct >= 1:
             try:
                 return int(parts[pct - 1])
             except (ValueError, IndexError):
-                continue
+                pass
+        # Old BusyBox builds differ in whether Use% carries a literal '%'.
+        # Match the three block counts directly followed (optionally) by a
+        # usage column and the mount point.
+        m = re.search(
+            r"(?:^|\s)(\d+)\s+(\d+)\s+(\d+)(?:\s+\d+%?)?\s+"
+            + re.escape(mountpoint) + r"\s*$", line)
+        if m:
+            try:
+                return int(m.group(3))
+            except ValueError:
+                pass
     return None
+
+
+def camera_free_kb(sh) -> tuple[int | None, list[tuple[str, str]]]:
+    """Try several BusyBox df invocations and return the first parsed /etc row."""
+    attempts: list[tuple[str, str]] = []
+    for cmd in ("/bin/busybox df -k /etc", "/bin/busybox df -k",
+                "/bin/busybox df /etc", "/bin/busybox df"):
+        try:
+            out = sh(cmd)
+        except Exception as exc:  # transport error: record for diagnostics
+            attempts.append((cmd, f"<exception: {exc!r}>"))
+            continue
+        attempts.append((cmd, out))
+        avail = parse_df_available_kb(out, "/etc")
+        if avail is not None:
+            return avail, attempts
+    return None, attempts
 
 
 def assess_sd(persist_dir: Path, plugin: bytes, fl4: bytes) -> dict:
@@ -454,6 +494,28 @@ def prepare_ram_tmpfs() -> None:
         print("[OK] /tmp_bt 已是 RAM tmpfs")
 
 
+def preflight_camera_free_space() -> int:
+    """Read-only df probe BEFORE the long backup; fail fast with diagnostics."""
+    with _camera_sh() as (_D, _dev, sh):
+        avail, attempts = camera_free_kb(sh)
+    if avail is None:
+        try:
+            (ROOT / "build").mkdir(parents=True, exist_ok=True)
+            diag = ROOT / "build" / "oneclick-last-df.txt"
+            diag.write_text("\n\n".join(
+                f"=== {cmd} ===\n{out}" for cmd, out in attempts),
+                encoding="utf-8", errors="replace")
+            print(f"[!] df 原始输出已保存: {diag}")
+        except OSError as exc:
+            print(f"[!] 无法保存 df 诊断: {exc!r}")
+        for cmd, out in attempts:
+            print(f"  {cmd}: {out[:800]!r}")
+        raise Refuse("无法确认 /etc 剩余空间（df 无法解析），已在备份前停止；"
+                     "请把 build\\oneclick-last-df.txt 发给维护者")
+    print(f"[OK] /etc 剩余空间约 {avail} KB（写前预检）")
+    return avail
+
+
 def write_camera_loader(data: bytes, expected: dict | None = None) -> bool:
     """Repeat-safe transactional update of the two boot-entry files.
 
@@ -531,9 +593,21 @@ def write_camera_loader(data: bytes, expected: dict | None = None) -> bool:
         # and /etc/A7R3PRE.PREV when replacing a previous loader.
         copies = (1 if need_loader else 0) + (1 if (need_loader and had_dso) else 0)
         need_kb = (copies * LOADER_SIZE + 64 * 1024 + 1023) // 1024
-        avail = parse_df_available_kb(sh("/bin/busybox df -k /etc"))
+        avail, df_attempts = camera_free_kb(sh)
         if avail is None:
-            raise Refuse("无法确认 /etc 剩余空间（df 输出无法解析），为安全拒绝写入")
+            try:
+                (ROOT / "build").mkdir(parents=True, exist_ok=True)
+                diag = ROOT / "build" / "oneclick-last-df.txt"
+                diag.write_text("\n\n".join(
+                    f"=== {cmd} ===\n{out}" for cmd, out in df_attempts),
+                    encoding="utf-8", errors="replace")
+                print(f"[!] df 原始输出已保存: {diag}")
+            except OSError as exc:
+                print(f"[!] 无法保存 df 诊断: {exc!r}")
+            for cmd, out in df_attempts:
+                print(f"  {cmd}: {out[:800]!r}")
+            raise Refuse("无法确认 /etc 剩余空间（多种 BusyBox df 输出均无法解析），为安全拒绝写入；"
+                         "诊断已保存到 build\\oneclick-last-df.txt")
         if avail < need_kb:
             raise Refuse(f"/etc 剩余空间不足：{avail} KB < 需要 {need_kb} KB，拒绝写入")
         print(f"[OK] 写前检查：/etc=nflasha10 vfat rw，/tmp_bt=tmpfs rw，剩余 {avail} KB")
@@ -650,6 +724,7 @@ def check_camera_driver_flow(args, plugin: Path, fl4: Path) -> int:
         else:
             print(f"[*] 将要执行：{plan['action']}（会先完整备份，再原子更新，保留旧 loader 备份）")
             prepare_ram_tmpfs()
+            preflight_camera_free_space()
             backup_dir = next_backup_dir()
             print("[*] 先做只读全量备份 /dev/nflasha10（10–60 分钟，请保持 USB 连接、不要断电）")
             _run([python, "-u", str(ROOT / "tools" / "nf10_backup_a7r3a.py"),

@@ -250,6 +250,30 @@ class OneClickPersistOffline(unittest.TestCase):
         self.assertIsNone(O.parse_df_available_kb("unknown format"))
         # Must use the Available column, never total/used.
         self.assertEqual(O.parse_df_available_kb("/dev/x 12288 4800 7488 39% /etc"), 7488)
+        # BusyBox variants without a literal % or without a Use% column.
+        self.assertEqual(O.parse_df_available_kb("/dev/x 12288 4800 7488 39 /etc"), 7488)
+        self.assertEqual(O.parse_df_available_kb("/dev/x 12288 4800 7488 /etc"), 7488)
+        # Plain multi-mount df: only the /etc row counts, never a later row.
+        multi = ("/dev/root 50000 49999 1 99% /\n"
+                 "/dev/nflasha10 12288 4800 7488 39% /etc\n"
+                 "/dev/mmcblk0 60000 50000 10000 83% /media/x\n")
+        self.assertEqual(O.parse_df_available_kb(multi), 7488)
+        self.assertIsNone(O.parse_df_available_kb("/dev/root 50000 49999 1 99% /\n"))
+
+    def test_df_fallback_tries_plain_busybox_df_when_path_form_unparsed(self) -> None:
+        calls = []
+        def fake_sh(cmd):
+            calls.append(cmd)
+            if cmd.endswith("/etc"):
+                return "df: /etc: No such file or directory\n"
+            if cmd == "/bin/busybox df -k":
+                return ("Filesystem 1K-blocks Used Available Use% Mounted on\n"
+                        "/dev/nflasha10 12288 4800 7488 39% /etc\n")
+            return ""
+        avail, attempts = O.camera_free_kb(fake_sh)
+        self.assertEqual(avail, 7488)
+        self.assertEqual(calls[:2], ["/bin/busybox df -k /etc", "/bin/busybox df -k"])
+        self.assertEqual(len(attempts), 2)
 
     def test_transaction_uses_staged_rename_and_keeps_prev_backup(self) -> None:
         src = (ROOT / "host" / "oneclick_persist_a7r3a.py").read_text(encoding="utf-8")

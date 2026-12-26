@@ -77,9 +77,12 @@
 
 实际写相机前严格按这个顺序：
 
-1. 用独立进程做只读**全量 `nflasha10` 备份**（失败则完全停止）。
-2. 再确认真实的 `/proc/mounts`：`/etc = /dev/nflasha10 vfat rw`、`/tmp_bt = tmpfs rw`。
-3. 用 `busybox df -k /etc` 检查剩余空间；不足（至少需要约 500 KB）就停止。
+1. 先做挂载校验和 `/etc` 剩余空间**预检**：`/etc = /dev/nflasha10 vfat rw`、
+   `/tmp_bt = tmpfs rw`；`df -k /etc` 不适用时自动尝试无 `-k`、整盘 `df -k`、
+   整盘 `df` 等 BusyBox 兼容格式。解析失败会在长时间备份**之前**停止，并把多种命令的原始
+   输出保存到 `build\oneclick-last-df.txt`。
+2. 用独立进程做只读**全量 `nflasha10` 备份**（失败则完全停止）。
+3. 写前再确认真实 `/proc/mounts` 和 `df` 的 Available 列；不足（约需 500 KB）就停止。
 4. 把新 loader 上传到 **RAM** `/tmp_bt/A7R3PRE.UP`，校验 MD5；校验失败不写 `/etc`。
 5. 旧 loader 先复制到 `/etc/A7R3PRE.PREV.NEW`，校验 MD5 后才改名成 `/etc/A7R3PRE.PREV`。
 6. 新 loader 复制到 `/etc/A7R3PRE.NEW`，**再次校验 MD5**，然后才改名替换
@@ -153,7 +156,7 @@ python -u host\oneclick_persist_a7r3a.py --uninstall
 | 双击后提示找不到 Python | 安装 Python 3.11（`winget install Python.Python.3.11`）后重试 |
 | 提示 `已停止：... ld.so.preload 含有未知内容` | 没有改文件；该文件可能装载了其他组件，先保留现场并按操作手册人工核对 |
 | 提示 `备份后相机 /etc 状态发生变化` | 备份期间状态被其他操作改动，重新运行脚本让其重新检查 |
-| 提示 `剩余空间不足` / `无法确认剩余空间` | 未写入；备份并检查 `/etc`，不要擅自删系统文件 |
+| 提示 `剩余空间不足` / `无法确认剩余空间` | 未写入；脚本已自动试过多种 `busybox df` 输出格式。若仍失败，查看并发送 `build\oneclick-last-df.txt` 的诊断，不要擅自删系统文件 |
 | SD 处于 `TRYING` / STATE 无效 | 不要格式化；按《A7R3A-PERSIST-OPERATIONS.md》的恢复记录处理 |
 | 相机 USB 不识别 | 确认数据线、相机开机；相机驱动未绑/未还原时运行 `python -u host\win_usb_driver.py status`（管理员） |
 | 想要详细日志 | 整个流程的控制台输出可复制保存；每次实际备份目录在 `build\oneclick-backup-*` |
