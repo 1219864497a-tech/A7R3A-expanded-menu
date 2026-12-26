@@ -198,8 +198,8 @@ class OneClickPersistOffline(unittest.TestCase):
         self.assertEqual(O.LOADER_SIZE, 228652)
         self.assertTrue(O.LOADER_SHA256.startswith("31b2145a"))
         self.assertEqual(O.LOADER_MD5, "7038141014f5e53e17db63472002158a")
-        self.assertEqual(O.PLUGIN_SIZE, 2131900)
-        self.assertTrue(O.PLUGIN_SHA256.startswith("336f962f"))
+        self.assertEqual(O.PLUGIN_SIZE, 2132428)
+        self.assertTrue(O.PLUGIN_SHA256.startswith("2b2b6b22"))
         self.assertEqual(O.PLUGIN_DEFAULT.parent, O.ONECLICK_PACK)
         self.assertEqual(O.LOADER.parent, O.ONECLICK_PACK)
         self.assertEqual(O.FL4_DEFAULT.parent, O.ONECLICK_PACK)
@@ -214,6 +214,23 @@ class OneClickPersistOffline(unittest.TestCase):
         self.assertIn('host\\oneclick_persist_a7r3a.py', cmd)
         self.assertIn("net session", cmd)
         self.assertIn("where python", cmd)
+
+    def test_packaged_prebuilt_artifacts_match_pins_and_loader_has_label_literals(self) -> None:
+        for path, size, sha in (
+            (O.LOADER, O.LOADER_SIZE, O.LOADER_SHA256),
+            (O.PLUGIN_DEFAULT, O.PLUGIN_SIZE, O.PLUGIN_SHA256),
+            (O.FL4_DEFAULT, O.FL4_SIZE, O.FL4_SHA256),
+        ):
+            with self.subTest(path=path.name):
+                self.assertEqual(path.stat().st_size, size)
+                self.assertEqual(O.sha256_file(path), sha)
+        loader = O.LOADER.read_bytes()
+        plugin = O.PLUGIN_DEFAULT.read_bytes()
+        self.assertIn("认证标识".encode(), loader)
+        self.assertIn("一键固化".encode(), loader)
+        # The decisive plugin-side path stores the replacement literal and the
+        # direct resource-id comparison is compiled into the native tab7 hook.
+        self.assertIn("一键固化".encode(), plugin)
 
     # ---- repeat-safe camera-side planning (pure, no USB) --------------------
     def test_camera_classification_covers_fresh_same_old_partial_and_foreign(self) -> None:

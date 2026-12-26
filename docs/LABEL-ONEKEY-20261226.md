@@ -5,7 +5,8 @@
 冷启动后第 7 页原厂 `认证标识` 菜单项的标题，显示为 **`一键固化`**。功能不变：点它仍是触发
 持久化 loader，从 SD 自动加载 FL4 与扩展插件菜单。
 
-这次标签显示需要**两件套都更新**，缺一不可：
+当前**决定性改名路径在插件侧**（按 R3 同款原生 resource id 直接替换）；loader 的 getString
+文字探测保留作选做尝试，但不再依赖它。
 
 1. **新 ARMED loader**（`31b2145a…`，228,652 B；修复首版 `a9a164fb…` 的 GOT 等待门槛）
    - 以实机验证成功的最终 d6ed0491 loader 源码（git commit `cefbad7`）为基。
@@ -24,17 +25,27 @@
      不阻断原 EXEC 触发/只读 arm/armed 流程。
    - **首版 `a9a164fb…` 实测未改字**：boot 早期 `libObj` 已映射但 GOT 尚未完成重定位，
      `cur==0`/raw addend 被首版误判为“别人已挂钩”并永久放弃。现已恢复 R3 的等待语义：
-     GOT 为 `0`、raw `0x005DBE89` 或 raw `0x000FC450` 时返回 0 继续轮询；只有 relocated
+    GOT 为 `0`、raw `0x005DBE89` 或 raw `0x000FC450` 时返回 0 继续轮询；只有 relocated
      `base+真实入口` 或 `base+PLT0` 才装钩。修法只影响标签钩子，不改变触发状态机。
+   - **但装好 `31b2145a…` 后用户仍看到原文字**。说明 loader 侧的 `getString()` 对象/文字
+     假设或钩子实际生效情况还不能依赖；仅凭离线测试不能证明该可选路径生效。因此 v3 不再
+     依赖它，改为插件侧按原生 resource id 直接替换（见下）。
    - host 编译时该逻辑不编入，原有 EXEC 状态机和测试不受影响。
 
-2. **带标签钩子链的插件**（`addon_lut_zh_label.so`，2,131,900 B）
+2. **带直接 resource-id 改名的插件**（`addon_lut_zh_label.so`，2,132,428 B）
    - 以特性源码 `5eaae44`（中文 LUT 名、持久保存、默认关闭的包围对焦）为基重建。
+   - **最终生效修法**：`tab7_text_setstr_hook` 在入口直接判断
+     `res_id == 0x0204ECBA`（Sony 设置页 CertificationLogo 标题的原生字符串 id；与 R3
+     `a7r3_entry_cert.c` 中 `STR_ID_CERT_LOGO` 相同），随即调用已验证可用的真实
+     `TextSprite::setString(const char*)` 入口写入 `一键固化` 的 UTF-8 文本并返回。
+   - 这个 TextSprite 钩子本来就在正常工作（中文名称、原生 LUT 名等均靠它显示），因此不需要
+     猜测 loader 的 `getString()` 返回对象布局，也不受 loader 侧 GOT 安装时序影响。
    - `local/modules/a7r3_native_tab7.c` 的 `tab7_text_setstr_hook` 对普通（非合成）资源 id
      不再直接调用原厂真实函数，而是**先调用安装前 GOT 中的前一个钩子**（如果它不是 PLT0）。
    - 这样 addon 的 TextSprite 钩子不会绕过 loader 的标题钩子；其合成菜单 ID 仍走自己的
      UTF-8 表并直接调用真实 cstr。
-   - 如果换回旧版 `addon_lut_zh.so`，旧插件会覆盖 loader 的 TextSprite GOT 且直接调用原厂
+   - 如果换回旧版 `addon_lut_zh.so`，旧插件既会覆盖 loader 的 TextSprite GOT，又不含上述
+     `0x0204ECBA` 的原生 string id 替换分支，标题会重新显示成 `认证标识`。请用本次随包的 label 插件。
      函数，标题会重新显示成 `认证标识`。这是预期的：**请用本次随包的 label 插件**。
 
 ## 产物与校验值
@@ -44,7 +55,7 @@
 | 文件 | 大小 | SHA-256 |
 |---|---:|---|
 | `a7r3_persist_preload_worker_port_armed_smoke.so` | 228,652 | `31b2145a4e0ca22e4937767eca225dbdb58d0dfb27f007129c2f5eb10a6baecf` |
-| `addon_lut_zh_label.so` | 2,131,900 | `336f962fdca3ce70a524f085264ceed85fe0ca3d572ba0fcd3306b01aa1d51cb` |
+| `addon_lut_zh_label.so` | 2,132,428 | `2b2b6b2228638cee61fa62c8c660c63eca9a4ced3a5a8c5fa65bec1edd7a97e6` |
 | `a7r3_fl4_r3a.ko` | 34,620 | `b8dc9419048b5939cdc1adde2e287e31a3a8589571fdd61ba40f589a665d78d7` |
 | `SHA256SUMS.txt` | 287 | 三个文件的 SHA-256 列表 |
 

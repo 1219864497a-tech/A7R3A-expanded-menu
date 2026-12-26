@@ -100,8 +100,10 @@
 
 ## 4. 升级/更换插件包（高级用户）
 
-双击运行的默认包为 `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`：它由原特性源码加入 TextSprite 钩子链式调用
-后重建，配合新 loader 把原 `认证标识` 显示成 `一键固化`。若要换一个已构建好的插件，
+双击运行的默认包为 `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`：它由原特性源码重建，
+在正常工作的 TextSprite 钩子里按原生字符串 id `0x0204ECBA` 直接调用 cstr 入口，把原
+`认证标识` 显示成 `一键固化`（loader 的 getString 文字探测只作为可选尝试，不依赖它）。
+若要换一个已构建好的插件，
 在管理员 PowerShell 中运行：
 
 ```powershell
@@ -112,7 +114,7 @@ python -u host\oneclick_persist_a7r3a.py --plugin build\你的新插件.so
 - 新插件的 ELF 形状和大小会检查；默认包还会按固定 SHA-256 校验。
 - **不要随便退回到没有链式兼容的旧插件**：原生 TextSprite 钩子会替换 loader 的钩子，
   若旧插件自己直接调用原厂函数，标题会重新显示为 `认证标识`。默认 `addon_lut_zh_label.so`
-  已改为先调用前一个钩子，再用真实原厂函数处理自己需要的文字。
+  已改为先调用前一个钩子，并在入口直接识别 `0x0204ECBA` 写入新标题。
 - SD 的 A/B 更新规则见第 3 节：旧正常槽保持不动，新槽由下一次冷启动验证。
 - **不要把它当成“回滚”用**：要回滚 loader 看下一节；要让旧插件重新生效，请保留旧 SD 槽/备份。
 
@@ -179,7 +181,7 @@ python -u host\oneclick_persist_a7r3a.py --dry-run --yes --sd E:\
 
 | 文件 | 大小 | SHA-256 |
 |---|---:|---|
-| `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`（默认、带标签钩子链） | 2,131,900 | `336f962fdca3ce70a524f085264ceed85fe0ca3d572ba0fcd3306b01aa1d51cb` |
+| `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`（默认、按原生 ID 改名） | 2,132,428 | `2b2b6b2228638cee61fa62c8c660c63eca9a4ced3a5a8c5fa65bec1edd7a97e6` |
 | `prebuilt\oneclick-a7r3a-20261226\a7r3_fl4_r3a.ko` | 34,620 | `b8dc9419048b5939cdc1adde2e287e31a3a8589571fdd61ba40f589a665d78d7` |
 | `prebuilt\oneclick-a7r3a-20261226\a7r3_persist_preload_worker_port_armed_smoke.so` | 228,652 | `31b2145a4e0ca22e4937767eca225dbdb58d0dfb27f007129c2f5eb10a6baecf` |
 

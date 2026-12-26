@@ -46,8 +46,8 @@ import persist_sd_layout as L  # noqa: E402
 # workflow never needs it.
 ONECLICK_PACK = ROOT / "prebuilt" / "oneclick-a7r3a-20261226"
 PLUGIN_DEFAULT = ONECLICK_PACK / "addon_lut_zh_label.so"
-PLUGIN_SIZE = 2131900
-PLUGIN_SHA256 = "336f962fdca3ce70a524f085264ceed85fe0ca3d572ba0fcd3306b01aa1d51cb"
+PLUGIN_SIZE = 2132428
+PLUGIN_SHA256 = "2b2b6b2228638cee61fa62c8c660c63eca9a4ced3a5a8c5fa65bec1edd7a97e6"
 
 FL4_DEFAULT = ONECLICK_PACK / "a7r3_fl4_r3a.ko"
 FL4_SIZE = 34620
