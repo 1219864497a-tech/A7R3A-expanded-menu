@@ -275,6 +275,22 @@ class OneClickPersistOffline(unittest.TestCase):
         self.assertEqual(calls[:2], ["/bin/busybox df -k /etc", "/bin/busybox df -k"])
         self.assertEqual(len(attempts), 2)
 
+    def test_missing_df_applet_is_not_a_hard_failure_and_stops_trying(self) -> None:
+        calls = []
+        def no_df(sh_cmd):
+            calls.append(sh_cmd)
+            return "df: applet not found\n"
+        avail, attempts = O.camera_free_kb(no_df)
+        self.assertIsNone(avail)
+        # One probe is enough: the same BusyBox lacks df for every spelling.
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(attempts), 1)
+        # None is advisory-unavailable, not "zero bytes": actual protection is
+        # the verified .NEW/.PREV copy-rename transaction.
+        self.assertTrue(O.free_space_allows(None, 10**9))
+        self.assertFalse(O.free_space_allows(100, 101))
+        self.assertTrue(O.free_space_allows(101, 101))
+
     def test_transaction_uses_staged_rename_and_keeps_prev_backup(self) -> None:
         src = (ROOT / "host" / "oneclick_persist_a7r3a.py").read_text(encoding="utf-8")
         # No direct in-place copy onto the active DSO / preload.

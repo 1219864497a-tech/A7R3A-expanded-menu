@@ -207,10 +207,20 @@ def camera_free_kb(sh) -> tuple[int | None, list[tuple[str, str]]]:
             attempts.append((cmd, f"<exception: {exc!r}>"))
             continue
         attempts.append((cmd, out))
+        if "applet not found" in out:
+            # This A7R3A BusyBox has no df applet; the other synonyms would
+            # fail identically, so skip quickly.  Free space is enforced by
+            # the verified .NEW copy below instead (old active files untouched).
+            break
         avail = parse_df_available_kb(out, "/etc")
         if avail is not None:
             return avail, attempts
     return None, attempts
+
+
+def free_space_allows(avail_kb: int | None, need_kb: int) -> bool:
+    """df is advisory on this firmware; None means rely on verified writes."""
+    return avail_kb is None or avail_kb >= need_kb
 
 
 def assess_sd(persist_dir: Path, plugin: bytes, fl4: bytes) -> dict:
@@ -494,11 +504,15 @@ def prepare_ram_tmpfs() -> None:
         print("[OK] /tmp_bt 已是 RAM tmpfs")
 
 
-def preflight_camera_free_space() -> int:
+def preflight_camera_free_space() -> int | None:
     """Read-only df probe BEFORE the long backup; fail fast with diagnostics."""
     with _camera_sh() as (_D, _dev, sh):
         avail, attempts = camera_free_kb(sh)
     if avail is None:
+        if any("applet not found" in out for _cmd, out in attempts):
+            print("[*] 相机的 BusyBox 未编入 df applet（applet not found）；跳过剩余空间预检。"
+                  "写盘前会靠 .NEW 临时文件复制+MD5 校验保护活动文件，容量不足时会在改名旧文件前失败。")
+            return None
         try:
             (ROOT / "build").mkdir(parents=True, exist_ok=True)
             diag = ROOT / "build" / "oneclick-last-df.txt"
@@ -510,8 +524,8 @@ def preflight_camera_free_space() -> int:
             print(f"[!] 无法保存 df 诊断: {exc!r}")
         for cmd, out in attempts:
             print(f"  {cmd}: {out[:800]!r}")
-        raise Refuse("无法确认 /etc 剩余空间（df 无法解析），已在备份前停止；"
-                     "请把 build\\oneclick-last-df.txt 发给维护者")
+        print("[!] df 不可用/输出未知，但不阻断流程；实际写入仍由临时文件校验保护。")
+        return None
     print(f"[OK] /etc 剩余空间约 {avail} KB（写前预检）")
     return avail
 
@@ -595,22 +609,20 @@ def write_camera_loader(data: bytes, expected: dict | None = None) -> bool:
         need_kb = (copies * LOADER_SIZE + 64 * 1024 + 1023) // 1024
         avail, df_attempts = camera_free_kb(sh)
         if avail is None:
-            try:
-                (ROOT / "build").mkdir(parents=True, exist_ok=True)
-                diag = ROOT / "build" / "oneclick-last-df.txt"
-                diag.write_text("\n\n".join(
-                    f"=== {cmd} ===\n{out}" for cmd, out in df_attempts),
-                    encoding="utf-8", errors="replace")
-                print(f"[!] df 原始输出已保存: {diag}")
-            except OSError as exc:
-                print(f"[!] 无法保存 df 诊断: {exc!r}")
-            for cmd, out in df_attempts:
-                print(f"  {cmd}: {out[:800]!r}")
-            raise Refuse("无法确认 /etc 剩余空间（多种 BusyBox df 输出均无法解析），为安全拒绝写入；"
-                         "诊断已保存到 build\\oneclick-last-df.txt")
-        if avail < need_kb:
+            if any("applet not found" in out for _cmd, out in df_attempts):
+                print("[*] 相机 BusyBox 没有 df applet；跳过数值阈值。空间不足会在写 "
+                      "/etc/A7R3PRE.NEW 或 .PREV 时失败，活动文件保持原样。")
+            else:
+                for cmd, out in df_attempts:
+                    print(f"  {cmd}: {out[:800]!r}")
+                print("[!] df 输出不可用，跳过数值阈值；由临时文件写入+MD5 校验保护活动文件。")
+        if not free_space_allows(avail, need_kb):
             raise Refuse(f"/etc 剩余空间不足：{avail} KB < 需要 {need_kb} KB，拒绝写入")
-        print(f"[OK] 写前检查：/etc=nflasha10 vfat rw，/tmp_bt=tmpfs rw，剩余 {avail} KB")
+        if avail is None:
+            print("[OK] 写前检查：/etc=nflasha10 vfat rw，/tmp_bt=tmpfs rw；df 不可用，"
+                  "改为写入时校验 / 失败不改活动文件")
+        else:
+            print(f"[OK] 写前检查：/etc=nflasha10 vfat rw，/tmp_bt=tmpfs rw，剩余 {avail} KB")
 
         uploaded = False
         try:
