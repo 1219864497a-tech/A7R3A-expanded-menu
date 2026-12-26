@@ -1,55 +1,179 @@
-# A7R3A 一键固化（小白流程）
+# A7R3A 一键固化使用与安全指南（小白版）
 
-> 双击仓库根目录的 **`一键固化.cmd`** 即可；它会自己申请管理员权限。
-> 适用：A7R3A fw1.00，Windows 10/11，Python 3.8+，SD 卡已插入电脑读卡器，相机开机并用数据线连接电脑。
-> 写入范围：只写相机 nflasha10 的 `/etc/A7R3PRE.SO`、`/etc/ld.so.preload`，以及 SD 卡
-> `A7R3EXT\PERSIST`。不碰 nflashB0/B1、nflasha5、分区表、`/usr`、`/setting`。
+> 适用：Sony **ILCE-7RM3A（A7R3A）fw1.00**、Windows 10/11、Python 3.8+。
+> 双击仓库根目录的 **`一键固化.cmd`**；它会自己申请管理员权限。
+> 本流程可以反复运行：首次安装、同版本重跑、升级旧 loader、修复残缺状态都用同一个入口。
 
-## 操作（照抄即可）
+## 1. 准备清单
 
-1. 相机 **USB 连接方式 = 大容量存储**，开机，用数据线连电脑；SD 卡同时插在电脑读卡器里。
-2. 完整解压压缩包后，双击根目录的 **`一键固化.cmd`**。
-   - 一定要在解压后的目录里运行，不要在压缩软件里直接双击。
-   - 缺 Python 时窗口会提示 `winget install Python.Python.3.11`；装好后再双击。
-3. 看到风险提示，输入大写 **`AGREE`**。
-4. 脚本会先写 SD 卡；如果是全新相机，会先自动备份 `/dev/nflasha10`（只读，约 **10–60 分钟**，保持 USB 连接、不要断电）。备份完成后按提示输入大写 **`YES`**，才会真正写 `/etc`。
-   - 已经是当前版本的相机/SD，脚本会自动跳过对应写入；重复运行是安全的。
-5. 看到 `一键固化成功` 后：
-   1. 拔掉 USB 线，把 SD 卡插回相机。
-   2. **拔相机电池，等 10 秒再装回**（彻底冷启动，不要用软重启）。
-   3. 开机等约 30 秒；进入 `MENU → 设置 → 第 7 页`，点 **`认证标识`** 执行一次。
-   4. 等约 20–40 秒，再按 `MENU`，出现第 7 类 **`拓展菜单`** 即成功。
-6. 以后每次冷启动，开机后执行一次 `认证标识` 就会从 SD 加载扩展插件和 FL4。不点则只保留原厂功能。
+- 相机开机，用**数据线直连电脑**，相机 `MENU → 设置 → USB连接 = 大容量存储`。
+- SD 卡插在**电脑读卡器**里（不是相机里）。
+- `build\` 中要有本包三个已校验的二进制（见第 7 节），不要删除它们。
+- 不要在压缩包里直接双击，先把整个包完整解压。
 
-## 会拒绝/停止的情况（不要绕过）
+一键流程只操作这些位置：
 
-- `SD 处于 TRYING`、`STATE.BIN` 损坏、SD 上有旧版/不完整槽：不会自动覆盖，保护现场。
-- 相机 `/etc` 已有未知文件，或只存在两个目标文件中的一个：不会覆盖，先查《A7R3A-PERSIST-OPERATIONS.md》。
-- `/tmp_bt` 不能挂成 RAM tmpfs、备份失败、备份后哈希不符：不会写 `/etc`。
-- `恢复驱动失败`：脚本退出码 70；在管理员 PowerShell 里运行
-  `python -u host\win_usb_driver.py restore`，然后重新运行一键固化。
+| 位置 | 用途 |
+|---|---|
+| `/etc/A7R3PRE.SO` | 持久化 loader（核心文件） |
+| `/etc/ld.so.preload` | 指向 `/etc/A7R3PRE.SO` 的一行入口 |
+| `/etc/A7R3PRE.NEW`、`/etc/ld.so.preload.NEW`、`/etc/A7R3PRE.PREV` 等 | 升级/修复时的临时文件和上一版回滚备份，只有升级/残缺修复才会使用 |
+| `/tmp_bt`（若相机上缺少这个空目录，会创建；随后挂为 16 MB RAM tmpfs） | 只放 RAM 上传的临时文件，断电即消失 |
+| SD 卡 `A7R3EXT\PERSIST` | A/B 槽清单、插件、FL4；不碰 SD 其他文件 |
 
-## 默认使用哪个插件？
+**绝对不会操作**：`nflashB0`、`nflashB1`、`nflasha5`、分区表、`/usr`、`/setting`，也不会调用 `erase`、`format`、`mount B..Z`。
 
-- 默认：`build\addon_lut_zh.so`，2,038,912 B，SHA-256
-  `01b758a1ab7ba44a0b354c4db5f8e6ce76b3662f2e7624d8c4ac42ff4cc3424a`
-  —— 上一轮实机确认显示正常的“LUT 中文名”稳定版。
-- FL4：`build\a7r3_fl4_r3a.ko`，34,620 B，SHA-256
-  `b8dc9419048b5939cdc1adde2e287e31a3a8589571fdd61ba40f589a665d78d7`
-- 持久化 loader：`build\persist-loader\pin-d6ed0491-drivescan-20261223\a7r3_persist_preload_worker_port_armed_smoke.so`，
-  223,436 B，SHA-256
-  `d6ed04913e9d0ef962e6e473e8a036aaa596eefb3da11aac86d3c3b1c9ff24d1`
-  —— 已实机验证成功（不接 USB 时 EXEC 触发自动加载）的最终版。
-- 高级用户要装别的插件：
-  `python host\oneclick_persist_a7r3a.py --plugin build\addon_lut_zh_persist.so`
-  （需自担该候选版本的风险；只接受 ELF32 ARM DSO）。
+## 2. 首次固化（照做即可）
 
-> 注意：当前工作树处于 `rollback-6b337ad` 分支，旧提交的跟踪文件已回退；上述三个最终
-> 二进制仍保存在 `build\`（未跟踪）。直接把脚本发给别人时，请连同完整 `build\` 目录和
-> `host\` / `persist\` / `tools\` 打包；仅从本分支 Git 克隆不含 `build` 二进制的环境会明确
-> 提示缺少文件并停止。
->
-> 排查：所有写入前都会回读校验并打印。日志为控制台输出；也可在 PowerShell 里运行
-> `python -B host\oneclick_persist_a7r3a.py --dry-run --yes --sd E:\` 只检查、不写 SD 和相机。
-> 只准备 SD（不接相机）：加 `--skip-camera`。只读/恢复旧状态请使用
-> `docs\A7R3A-PERSIST-OPERATIONS.md`（当前回退分支的教程对应旧 loader，最终状态以本文为准）。
+1. 双击 **`一键固化.cmd`**。
+2. 看风险提示，输入大写 **`AGREE`**。
+3. 脚本先检查 SD：空卡会写槽 A `seq=1`，写前再输入一次大写 **`YES`**。
+4. 自动绑定相机 USB 驱动 → 只读检查 `/etc` → 把 `/tmp_bt` 确认为 RAM tmpfs。
+5. 对全新相机，自动只读全量备份 `/dev/nflasha10`（约 **10–60 分钟**，请保持 USB 连接、不要断电/拔卡）。
+   备份保存在 `build\oneclick-backup-<日期-时间>\`；建议复制一份到别的磁盘。
+6. 备份完成后输入大写 **`YES`**，才会真正写 `/etc`。
+7. 看到 `一键固化成功` 后：
+   1. 拔掉 USB，把 SD 卡插回相机。
+   2. **拔相机电池，等 10 秒再装回**（彻底冷启动，不要只按开机键/软重启）。
+   3. 开机等约 30 秒；`MENU → 设置 → 第 7 页`，选中 **`认证标识`** 执行一次。
+   4. 等约 20–40 秒，再按 `MENU`；出现第 7 类 **`拓展菜单`** 即成功。
+8. 以后每次冷启动：开机后点一次 `认证标识` 就会从 SD 加载扩展插件和 FL4；不点则只保留原厂功能。
+
+## 3. 重复固化：再次运行会发生什么
+
+直接再双击 `一键固化.cmd` 即可，**不需要先卸载**。
+
+### 相机 `/etc` 的判定
+
+| 相机当前状态 | 脚本动作 | 是否写相机 |
+|---|---|---|
+| loader 就是本包版本，`ld.so.preload` 内容正确 | 同版本重跑：报告已安装并结束 | **否**（不重复刷写、不做无谓等待） |
+| `/etc/A7R3PRE.SO` 和 `/etc/ld.so.preload` 都不存在 | 首次安装 | 是：先全量备份，再传 RAM、校验、原子改名 |
+| 已有旧版/其他版本的 A7R3A loader（路径还是 `/etc/A7R3PRE.SO`） | 升级：旧 DSO 先另存为 `/etc/A7R3PRE.PREV`，再替换为目标版 | 是：先全量备份 |
+| 目标 loader 正常，但 `ld.so.preload` 缺失/为空 | 修复入口：只把 preload 补好 | 是：先全量备份 |
+| `ld.so.preload` 已指向本工具，但 loader 文件丢失 | 修复 loader：重新上传、校验、替换 | 是：先全量备份 |
+| `/etc/ld.so.preload` 内容不是本工具的路径，或含其他内容 | **拒绝**；不改任何 `/etc` 文件 | 否 |
+| `/etc/A7R3PRE.SO` 或 `/etc/ld.so.preload` 不是普通文件 | **拒绝** | 否 |
+
+> 文件名 `/etc/A7R3PRE.SO` 是本工具保留的。即使旧内容是旧版/损坏版，也会先做完整的
+> `nflasha10` 备份并另存 `.PREV`，再尝试修复；**不会**把未知内容当成普通文件直接覆盖。
+> `ld.so.preload` 不同：它可能同时被其他组件使用，内容不认识时只拒绝，绝不覆盖。
+
+### SD 卡的判定
+
+- **空卡**：写槽 A `seq=1`。
+- **同包重跑**：检测到已有有效槽与目标插件/FL4 完全一致 → 跳过写入。
+- **已有 `STATE=OK` 但插件/FL4 不同**：保留当前正常槽和 `STATE.BIN` 不动，把新包写到**另一槽**，
+  并把序号加一（例如 A 正常，则写 B 的更高 `seq`）。下次冷启动由 loader 验证新槽后才更新 STATE；
+  旧槽保留作回滚保险。**升级后第一次冷启动务必等待、不要中途拔电池。**
+- **新槽已暂存同包、还没冷启动验证**：识别为“待验证”，再次双击不会重复写第三份。
+- **另一槽有未验证内容但和本次包不同**：拒绝；先冷启动让 loader 完成一次验证。
+- **`STATE=TRYING`、STATE 损坏、清单/载荷校验失败、或有效旧槽没有 STATE 且内容不同**：
+  一律停止并保护现场，不自动覆盖。按《A7R3A-PERSIST-OPERATIONS.md》处理，不要格式化整张卡。
+- **存在 `DISABLE` 标记**：一键固化视为“用户要重新启用”，会仅删除该标记（这是写入 SD 的动作）。
+
+### 升级/修复时怎么避免中途断电变砖
+
+实际写相机前严格按这个顺序：
+
+1. 用独立进程做只读**全量 `nflasha10` 备份**（失败则完全停止）。
+2. 再确认真实的 `/proc/mounts`：`/etc = /dev/nflasha10 vfat rw`、`/tmp_bt = tmpfs rw`。
+3. 用 `busybox df -k /etc` 检查剩余空间；不足（至少需要约 500 KB）就停止。
+4. 把新 loader 上传到 **RAM** `/tmp_bt/A7R3PRE.UP`，校验 MD5；校验失败不写 `/etc`。
+5. 旧 loader 先复制到 `/etc/A7R3PRE.PREV.NEW`，校验 MD5 后才改名成 `/etc/A7R3PRE.PREV`。
+6. 新 loader 复制到 `/etc/A7R3PRE.NEW`，**再次校验 MD5**，然后才改名替换
+   `/etc/A7R3PRE.SO`。**不直接覆盖正在使用的文件**；`.NEW` 和 `.PREV` 都不被 preload 引用。
+7. 只有确实需要才更新 `/etc/ld.so.preload`：先写 `.NEW`、校验内容与字节数，再改名。
+8. 每次关键写入后 `sync`；最后回读 `md5sum` 和 preload 内容，必须与目标完全一致才算成功。
+9. 替换后校验失败会自动尝试用 `.PREV` 恢复旧 loader（首次安装没有旧版则回到空状态）。
+10. 失败/状态变化/空间不足时不做后续写入；驱动在离开流程时总会尝试还给 Windows。
+
+中途断电最多留下不被引用的 `.NEW`、`.PREV` 临时文件；下一次运行会先重新检查状态，再
+覆盖我们自己的临时文件。**不要手动删除 `/etc/ld.so.preload` 之外的未知文件。**
+
+## 4. 升级/更换插件包（高级用户）
+
+双击运行的默认包是上次实机确认显示正常的稳定版。若要换一个已构建好的插件（例如较新的候选版），
+在管理员 PowerShell 中运行：
+
+```powershell
+cd D:\opencode\A7R3A-expanded-menu
+python -u host\oneclick_persist_a7r3a.py --plugin build\addon_lut_zh_persist.so
+```
+
+- 新插件的 ELF 形状和大小会检查；默认包还会按固定 SHA-256 校验。
+- SD 的 A/B 更新规则见第 3 节：旧正常槽保持不动，新槽由下一次冷启动验证。
+- **不要把它当成“回滚”用**：要回滚 loader 看下一节；要让旧插件重新生效，请保留旧 SD 槽/备份。
+
+## 5. 回滚 / 卸载（出问题时先看这里）
+
+所有恢复操作都**不会自动修改不认识的 preload 内容**；开始前仍会先做一次 `nflasha10` 全量备份。
+
+### 5.1 恢复升级前的 loader（`--restore-prev`）
+
+只对**成功执行过一次升级**的机器有效；升级时保存了 `/etc/A7R3PRE.PREV`。
+
+在管理员 PowerShell 中运行：
+
+```powershell
+python -u host\oneclick_persist_a7r3a.py --restore-prev
+```
+
+它会把 `.PREV` 再复制成 `.NEW`、校验后改名回 `/etc/A7R3PRE.SO`，并确保 `ld.so.preload` 指向它。
+成功后拔 USB、插回 SD，**拔电池 10 秒冷启动**验证。
+
+### 5.2 完全卸载固化入口（`--uninstall`）
+
+```powershell
+python -u host\oneclick_persist_a7r3a.py --uninstall
+```
+
+只删除本工具在 `/etc` 的保留文件（`A7R3PRE.SO`、`ld.so.preload` 及其 `.NEW`/`.PREV` 临时文件）；
+之后相机回到原厂启动方式。`ld.so.preload` 含有陌生内容时会拒绝；遇到这种情况不要强行删，
+先查 `docs/A7R3A-PERSIST-OPERATIONS.md` 并保留完整备份。
+
+### 5.3 其他情况
+
+- 如果新 loader 后相机行为异常：先拔 USB 再拔电池冷启动；**能重新进入 Service Mode/USB 时**，
+  优先用 `--restore-prev`，没有 `.PREV` 再用 `--uninstall`。
+- 驱动还原失败（退出码 70）：在**管理员** PowerShell 运行
+  `python -u host\win_usb_driver.py restore`。
+- 完整 `nflasha10` 备份不是自动恢复工具；不要在没有确认恢复方案前用其他分区镜像工具乱刷。
+- 回滚/卸载也会自动耗时备份 10–60 分钟，请保持供电和 USB 连接。
+
+## 6. 常见问题
+
+| 现象 | 处理 |
+|---|---|
+| 双击后提示找不到 Python | 安装 Python 3.11（`winget install Python.Python.3.11`）后重试 |
+| 提示 `已停止：... ld.so.preload 含有未知内容` | 没有改文件；该文件可能装载了其他组件，先保留现场并按操作手册人工核对 |
+| 提示 `备份后相机 /etc 状态发生变化` | 备份期间状态被其他操作改动，重新运行脚本让其重新检查 |
+| 提示 `剩余空间不足` / `无法确认剩余空间` | 未写入；备份并检查 `/etc`，不要擅自删系统文件 |
+| SD 处于 `TRYING` / STATE 无效 | 不要格式化；按《A7R3A-PERSIST-OPERATIONS.md》的恢复记录处理 |
+| 相机 USB 不识别 | 确认数据线、相机开机；相机驱动未绑/未还原时运行 `python -u host\win_usb_driver.py status`（管理员） |
+| 想要详细日志 | 整个流程的控制台输出可复制保存；每次实际备份目录在 `build\oneclick-backup-*` |
+
+只检查、不写 SD 也不改驱动：
+
+```powershell
+python -u host\oneclick_persist_a7r3a.py --dry-run --yes --sd E:\
+```
+
+只准备 SD、不接相机：加 `--skip-camera`。`--yes` 只适合你已读懂本指南后的自动化；普通用户
+双击时请手动输入提示的 `AGREE`/`YES`。
+
+## 7. 固定产物与校验值（防装错东西）
+
+| 文件 | 大小 | SHA-256 |
+|---|---:|---|
+| `build\addon_lut_zh.so`（默认稳定插件） | 2,038,912 | `01b758a1ab7ba44a0b354c4db5f8e6ce76b3662f2e7624d8c4ac42ff4cc3424a` |
+| `build\a7r3_fl4_r3a.ko` | 34,620 | `b8dc9419048b5939cdc1adde2e287e31a3a8589571fdd61ba40f589a665d78d7` |
+| `build\persist-loader\pin-d6ed0491-drivescan-20261223\a7r3_persist_preload_worker_port_armed_smoke.so` | 223,436 | `d6ed04913e9d0ef962e6e473e8a036aaa596eefb3da11aac86d3c3b1c9ff24d1` |
+
+- loader 的 MD5：`f496f6272c87cd4eb4499449824aab4d`（相机侧回读用）。
+- 三个产物任一大小/SHA-256 不符：脚本在写 SD 或相机之前就停止。
+- 这些二进制保存在未跟踪的 `build\` 目录。把一键流程发给别人时，请把完整 `host\`、`persist\`、
+  `tools\`、`build\` 一起打包；只复制一个 `.cmd` 或只做 Git 克隆没有这些成品，脚本会明确报缺文件。
+- 参考：`docs\A7R3A-PERSIST-OPERATIONS.md`（旧实验记录/手工恢复背景）、
+  `docs\A7R3A-AUTOLOADER-DESIGN.md`（loader 设计）、`docs\PERSISTENCE-LESSONS-LEARNED.md`
+  （若当前分支保留）。本指南优先描述一键流程的当前行为。

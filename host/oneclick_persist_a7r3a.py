@@ -7,18 +7,21 @@ confirmed plugin.  Advanced users can supply another plugin with --plugin;
 its ELF shape is still checked by persist_sd_layout.write_slot validation.
 
 Steps:
-  1. verify local artifacts (loader against install_preload_a7r3a.py pin)
+  1. verify local artifacts (final dynamic-scan ARMED loader pin)
   2. auto-detect/stage the SD card's A7R3EXT\\PERSIST slot (no camera USB needed)
   3. auto-bind the camera USB driver to libusb-win32
-  4. read /etc state: already-installed target is idempotent; unknown files abort
-  5. on a fresh camera, mount a 16M RAM tmpfs, require a full nflasha10 backup,
-     then call the reviewed install_preload_a7r3a.py installer
+  4. inspect /etc: same target is a safe no-op; free/partial/older A7R3A
+     loader at our reserved path goes through staged atomic rewrite
+  5. before ANY camera-side write, mount a 16M RAM tmpfs and require a fresh
+     full nflasha10 backup; never touch an unrelated ld.so.preload
   6. restore the native Windows camera driver
 
-Only the two reviewed nflasha10 files are written by the installer:
-/etc/A7R3PRE.SO and /etc/ld.so.preload.  Never writes nflashB0/B1, nflasha5,
-a partition table, /usr, or /setting.  The SD staging writes only under
-A7R3EXT\\PERSIST and never handles STATE=TRYING automatically.
+The normal files are /etc/A7R3PRE.SO and /etc/ld.so.preload.  During an
+upgrade/repair a non-referenced temp (/etc/A7R3PRE.NEW, /etc/ld.so.preload.NEW)
+and the previous loader (/etc/A7R3PRE.PREV) are also used for rollback.
+Never writes nflashB0/B1, nflasha5, a partition table, /usr, or /setting.  The
+SD staging writes only under A7R3EXT\\PERSIST and never handles STATE=TRYING
+automatically.
 """
 from __future__ import annotations
 
@@ -26,6 +29,7 @@ import argparse
 import ctypes
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import time
@@ -114,6 +118,60 @@ def _same_payload(m: dict, plugin: bytes, fl4: bytes) -> bool:
             and m.get("fl4_sha256") == hashlib.sha256(fl4).digest())
 
 
+def classify_camera_state(dso_md5: str | None, preload_state: str,
+                          target_md5: str) -> dict:
+    """Classify read-only camera findings into a repeat-safe write plan.
+
+    The reserved file names are ours.  A previous/older or damaged loader at
+    /etc/A7R3PRE.SO is recoverable (full backup + .PREV, staged rename); the
+    one condition we never auto-edit is a non-empty foreign /etc/ld.so.preload,
+    because that file may also be preloading someone else's libraries.
+    """
+    if preload_state not in ("missing", "empty", "ours", "foreign"):
+        raise ValueError("bad preload state")
+    if preload_state == "foreign":
+        return {"action": "refuse", "reason":
+                "/etc/ld.so.preload 含有未知内容（可能装载了其他组件）。为防破坏，"
+                "一键固化不会改这个文件；请先备份并人工检查。"}
+    if dso_md5 is None:
+        if preload_state == "ours":
+            return {"action": "repair", "dso_md5": None,
+                    "need_loader": True, "need_preload": False, "had_dso": False,
+                    "reason": "ld.so.preload 已指向 A7R3PRE.SO，但主文件缺失；将补回 loader"}
+        return {"action": "fresh", "dso_md5": None,
+                "need_loader": True, "need_preload": True, "had_dso": False,
+                "reason": "相机 /etc 尚无固化入口，将首次安装 loader"}
+    dso_md5 = dso_md5.lower()
+    if not re.fullmatch(r"[0-9a-f]{32}", dso_md5):
+        raise ValueError("bad dso md5")
+    need_loader = dso_md5 != target_md5.lower()
+    need_preload = preload_state != "ours"
+    if not need_loader and not need_preload:
+        return {"action": "installed", "dso_md5": dso_md5,
+                "need_loader": False, "need_preload": False, "had_dso": True,
+                "reason": "相机 /etc 已是本安装包的 loader 与 ld.so.preload"}
+    if need_loader:
+        return {"action": "upgrade", "dso_md5": dso_md5,
+                "need_loader": True, "need_preload": need_preload, "had_dso": True,
+                "reason": "检测到已有 A7R3A loader 但版本/内容不同；将备份旧文件后原子更新"}
+    return {"action": "repair", "dso_md5": dso_md5,
+            "need_loader": False, "need_preload": True, "had_dso": True,
+            "reason": "loader 已是目标版本，但 ld.so.preload 缺失/为空；将只修复 preload"}
+
+
+def parse_df_available_kb(text: str) -> int | None:
+    """Best-effort parse of `busybox df -k /etc`; None when format is unknown."""
+    for line in reversed(text.strip().splitlines()):
+        parts = line.split()
+        pct = next((i for i, p in enumerate(parts) if p.endswith("%")), None)
+        if pct is not None and pct >= 1:
+            try:
+                return int(parts[pct - 1])
+            except (ValueError, IndexError):
+                continue
+    return None
+
+
 def assess_sd(persist_dir: Path, plugin: bytes, fl4: bytes) -> dict:
     """Classify the SD state without writing.  Returns a plan dictionary.
 
@@ -138,12 +196,38 @@ def assess_sd(persist_dir: Path, plugin: bytes, fl4: bytes) -> dict:
             return {"action": "refuse", "reason": "STATE=OK 指向的槽不完整/校验失败；先保留现场"}
         if m["seq"] != state["seq"] or m["digest"] != state["manifest_digest"]:
             return {"action": "refuse", "reason": "STATE 与槽清单不一致；先保留现场"}
-        if not _same_payload(m, plugin, fl4):
-            return {"action": "refuse", "reason":
-                    "SD 已有正常运行的旧版内容，但与本安装包不同。为保护当前可用槽，不自动覆盖；请按升级指南处理。"}
-        return {"action": "ready", "reason":
-                f"SD 已有本包内容在槽 {state['slot']} seq={state['seq']}",
-                "clear_disable": disabled}
+        selected = L.pick_clean_slot(pdir)
+        # A previous run may have staged the other slot with a higher seq and
+        # stopped before the cold boot that validates it.  Never pretend the
+        # old STATE slot is current when the loader would actually pick the
+        # pending slot next boot.
+        if selected != sid:
+            pm = valid.get(selected)
+            if pm is not None and pm["seq"] > state["seq"]:
+                if _same_payload(pm, plugin, fl4):
+                    return {"action": "ready", "reason":
+                            f"另一槽 {L.SLOT_NAMES[selected]} seq={pm['seq']} 已暂存本包内容，"
+                            "等待下次冷启动验证；不重复改 SD", "clear_disable": disabled}
+                return {"action": "refuse", "reason":
+                        "另一槽有待验证的新版内容，与本次安装包不同；先拔 USB 冷启动让它完成/报错，"
+                        "不要在一键流程里盲目覆盖。"}
+        if _same_payload(m, plugin, fl4):
+            return {"action": "ready", "reason":
+                    f"SD 已有本包内容在槽 {state['slot']} seq={state['seq']}",
+                    "clear_disable": disabled}
+        # Safe A/B update: keep the STATE=OK active slot intact and stage the
+        # new payload into the other slot with a strictly higher seq.  The
+        # loader validates that new slot on the next boot before updating STATE.
+        other = 1 - sid
+        new_seq = max([m2["seq"] for m2 in valid.values()] + [state["seq"]]) + 1
+        occupied = any((pdir / n).exists() for n in (
+            L.PLUGIN_NAMES[other], L.FL4_NAMES[other], L.MANIFEST_NAMES[other]))
+        return {"action": "update", "slot": L.SLOT_NAMES[other], "seq": new_seq,
+                "force": occupied, "base_slot": state["slot"],
+                "base_seq": state["seq"], "base_digest": m["digest"],
+                "clear_disable": disabled,
+                "reason": f"保留当前 OK 槽 {state['slot']}（回滚保险），把新包写入另一槽 "
+                          f"{L.SLOT_NAMES[other]} seq={new_seq}，下次冷启动验证后生效"}
     if valid:
         sid = L.pick_clean_slot(pdir)
         m = valid[sid]
@@ -172,12 +256,32 @@ def apply_sd_plan(persist_dir: Path, plan: dict, plugin: bytes, fl4: bytes) -> N
     if plan.get("clear_disable"):
         L.clear_disable(pdir)
         print("[*] 已清除 SD DISABLE 标记（之前被手动禁用）")
+    before_state = None
+    if action == "update":
+        before_state = (pdir / L.STATE_NAME).read_bytes()
     if action == "fresh":
         # write_slot is payload-first, manifest-last and refuses occupied
         # slots / non-increasing seq.  It creates A7R3EXT\PERSIST as needed.
         mf = L.write_slot(pdir, plan["slot"], int(plan["seq"]), plugin, fl4)
         m = L.decode_manifest(mf)
         print(f"[OK] SD 已写入槽 {m['slot']} seq={m['seq']} manifest={m['digest'].hex()[:16]}")
+    elif action == "update":
+        # write_slot writes payloads first and the manifest last (= commit
+        # marker).  We only ever target the non-active slot; the STATE=OK slot
+        # stays untouched as the fallback.
+        mf = L.write_slot(pdir, plan["slot"], int(plan["seq"]), plugin, fl4,
+                          force=bool(plan.get("force")))
+        m = L.decode_manifest(mf)
+        after_state = (pdir / L.STATE_NAME).read_bytes()
+        if after_state != before_state:
+            raise Refuse("SD 更新过程中 STATE.BIN 发生变化；停止并保留现场")
+        still_active = L.valid_slots(pdir).get(L.SLOT_IDS[plan["base_slot"]])
+        if (still_active is None or still_active["seq"] != plan["base_seq"] or
+                still_active["digest"] != plan["base_digest"]):
+            raise Refuse("SD 更新后原 OK 槽/STATE 回滚保险不再一致；停止并保留现场")
+        print(f"[OK] SD 已写入非当前槽 {m['slot']} seq={m['seq']} "
+              f"manifest={m['digest'].hex()[:16]}；原槽 {plan['base_slot']} 未改动，"
+              "下次冷启动会验证新槽")
     elif action == "ready":
         print("[OK] SD 已是本安装包内容，无需重复写入")
     else:
@@ -236,6 +340,24 @@ def _run(cmd: list[str], what: str) -> None:
         raise Refuse(f"{what} 失败 (exit={rc})")
 
 
+def next_backup_dir() -> Path:
+    """Return a new, unused build/oneclick-backup-<timestamp>[-N] path."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    base = ROOT / "build" / ("oneclick-backup-" + stamp)
+    path, n = base, 1
+    while path.exists():
+        path = ROOT / "build" / ("oneclick-backup-" + stamp + f"-{n}")
+        n += 1
+    return path
+
+
+def _restore_driver_or_fail(python: str) -> int:
+    print("[*] 还原 Windows 相机驱动...")
+    return subprocess.run(
+        [python, "-u", str(ROOT / "host" / "win_usb_driver.py"), "restore"],
+        cwd=str(ROOT)).returncode
+
+
 def _is_admin() -> bool:
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
@@ -255,24 +377,75 @@ def _camera_sh():
         yield D, dev, sh
 
 
-def read_camera_etc() -> str:
-    """Return 'free', 'installed' or 'unknown' (read-only)."""
+_CAM_MISSING = "__A7R3_MISSING__"
+_CAM_NOTREG = "__A7R3_NOTREG__"
+
+
+def _inspect_camera_with_sh(sh) -> dict:
+    dso_raw = sh(
+        "if [ -e /etc/A7R3PRE.SO ]; then "
+        "if [ -f /etc/A7R3PRE.SO ]; then /bin/busybox md5sum /etc/A7R3PRE.SO; "
+        f"else echo {_CAM_NOTREG}; fi; else echo {_CAM_MISSING}; fi").strip()
+    pre_raw = sh(
+        "if [ -e /etc/ld.so.preload ]; then "
+        "if [ -f /etc/ld.so.preload ]; then /bin/busybox cat /etc/ld.so.preload; "
+        f"else echo {_CAM_NOTREG}; fi; else echo {_CAM_MISSING}; fi")
+    if dso_raw == _CAM_NOTREG:
+        return {"action": "refuse", "reason": "/etc/A7R3PRE.SO 不是普通文件；不改动"}
+    dso_md5 = None
+    if dso_raw != _CAM_MISSING:
+        m = re.search(r"(?im)^\s*([0-9a-f]{32})\b", dso_raw)
+        if not m:
+            return {"action": "refuse", "reason": "/etc/A7R3PRE.SO 的 md5 无法解析；不改动"}
+        dso_md5 = m.group(1).lower()
+    pre_stripped = pre_raw.strip()
+    if pre_stripped == _CAM_NOTREG:
+        return {"action": "refuse", "reason": "/etc/ld.so.preload 不是普通文件；不改动"}
+    if pre_stripped == _CAM_MISSING:
+        pre_state = "missing"
+    elif pre_stripped == "":
+        pre_state = "empty"
+    elif pre_stripped == PRELOAD_TEXT.strip():
+        pre_state = "ours"
+    else:
+        pre_state = "foreign"
+    plan = classify_camera_state(dso_md5, pre_state, LOADER_MD5)
+    plan.update({"preload_state": pre_state,
+                 "preload_preview": (pre_stripped[:160] if pre_state == "foreign" else "")})
+    return plan
+
+
+def inspect_camera_etc() -> dict:
+    """Read-only camera-side classification for repeat-safe installation."""
     with _camera_sh() as (_D, _dev, sh):
-        dso = sh("if [ -e /etc/A7R3PRE.SO ]; then /bin/busybox md5sum /etc/A7R3PRE.SO; else echo MISSING; fi").strip()
-        pre = sh("if [ -e /etc/ld.so.preload ]; then /bin/busybox cat /etc/ld.so.preload; else echo MISSING; fi").strip()
-        if dso == "MISSING" and pre == "MISSING":
-            return "free"
-        dso_parts = dso.split()
-        if dso_parts and dso_parts[0].lower() == LOADER_MD5 and pre == PRELOAD_TEXT.strip():
-            return "installed"
-        print("  现有 /etc 状态:", repr(dso), repr(pre))
-        return "unknown"
+        return _inspect_camera_with_sh(sh)
+
+
+def read_camera_etc() -> str:
+    """Compatibility summary: installed / free / repair / upgrade / unknown."""
+    plan = inspect_camera_etc()
+    if plan["action"] == "installed":
+        return "installed"
+    if plan["action"] == "fresh":
+        return "free"
+    return plan["action"]
 
 
 def prepare_ram_tmpfs() -> None:
     """Ensure /tmp_bt is a RAM tmpfs (needed for backup/install staging)."""
     with _camera_sh() as (_D, _dev, sh):
-        out = sh("/bin/busybox mkdir -p /tmp_bt; (/bin/busybox grep ' /tmp_bt ' /proc/mounts || /bin/busybox mount -t tmpfs -o size=16M tmpfs /tmp_bt); /bin/busybox grep ' /tmp_bt ' /proc/mounts")
+        kind = sh("if [ -d /tmp_bt ]; then echo DIR; elif [ -e /tmp_bt ]; then echo OTHER; else echo MISSING; fi").strip()
+        if kind == "OTHER":
+            raise Refuse("/tmp_bt 已存在但不是目录；拒绝挂载覆盖")
+        if kind == "MISSING":
+            # One tiny empty directory may be created on nflasha10 if this
+            # pristine camera never had the RAM staging mount point.  The
+            # loader's ensure_tmp_bt also only mounts a pre-existing directory.
+            out_mk = sh("/bin/busybox mkdir /tmp_bt; echo RC_$?")
+            if "RC_0" not in out_mk:
+                raise Refuse("无法创建 /tmp_bt 目录；停止（未写 /etc）")
+            print("[*] 相机原来没有 /tmp_bt，已创建一个空目录作 RAM 临时盘挂载点")
+        out = sh("(/bin/busybox grep ' /tmp_bt ' /proc/mounts || /bin/busybox mount -t tmpfs -o size=16M tmpfs /tmp_bt); /bin/busybox grep ' /tmp_bt ' /proc/mounts")
         ok = any(len(parts) >= 3 and parts[1] == "/tmp_bt" and parts[2] == "tmpfs"
                  for parts in (line.split() for line in out.strip().splitlines()))
         if not ok:
@@ -280,20 +453,31 @@ def prepare_ram_tmpfs() -> None:
         print("[OK] /tmp_bt 已是 RAM tmpfs")
 
 
-def install_camera_loader(data: bytes) -> None:
-    """Write exactly /etc/A7R3PRE.SO and /etc/ld.so.preload on a confirmed-free /etc.
+def write_camera_loader(data: bytes, expected: dict | None = None) -> bool:
+    """Repeat-safe transactional update of the two boot-entry files.
 
-    This embeds the reviewed final loader installer sequence so it does not
-    depend on the older install_preload_a7r3a.py on the rollback baseline.
-    Refuses to overwrite any existing /etc target; callers check idempotence
-    first via read_camera_etc().
+    Order:
+      - verify mount / target state / free space first
+      - upload the new loader into /tmp_bt and verify MD5
+      - save the current DSO (if any) as /etc/A7R3PRE.PREV, verified
+      - copy into /etc/A7R3PRE.NEW, verify, then rename over the DSO
+      - only if needed, write /etc/ld.so.preload.NEW, verify, then rename
+      - verify the final two-file state; on DSO verification failure try
+        to restore the previous DSO
+
+    Nothing is written before a full nflasha10 backup has succeeded (the
+    caller does that).  Returns False when an already-current installation is
+    found and no camera write was needed.
     """
     if len(data) != LOADER_SIZE or hashlib.sha256(data).hexdigest().lower() != LOADER_SHA256:
         raise Refuse("持久化 loader 本地 pin 不匹配")
     md5 = hashlib.md5(data).hexdigest()
-    tmp = "/tmp_bt/A7R3PRE.SO"
+    tmp = "/tmp_bt/A7R3PRE.UP"
     dst = "/etc/A7R3PRE.SO"
+    new = "/etc/A7R3PRE.NEW"
+    prev = "/etc/A7R3PRE.PREV"
     pre = "/etc/ld.so.preload"
+    pre_new = "/etc/ld.so.preload.NEW"
     with _camera_sh() as (D, dev, sh):
         def rc_of(out: str):
             for line in reversed(out.strip().splitlines()):
@@ -304,40 +488,142 @@ def install_camera_loader(data: bytes) -> None:
                         return None
             return None
 
-        mountline = sh("/bin/busybox grep ' /etc ' /proc/mounts").strip()
-        if "/dev/nflasha10" not in mountline or " vfat " not in mountline:
-            raise Refuse("/etc 不是 /dev/nflasha10 vfat；拒绝写入: " + mountline)
-        tmount = sh("/bin/busybox cat /proc/mounts").strip().splitlines()
-        ents = [x.split() for x in tmount if len(x.split()) >= 3 and x.split()[1] == "/tmp_bt"]
-        if not ents or ents[-1][2] != "tmpfs":
-            raise Refuse("/tmp_bt 不是最后的 tmpfs；拒绝写入")
-        exist = sh(f"if [ -e {dst} ] || [ -e {pre} ]; then echo TARGET_EXISTS; else echo TARGET_FREE; fi").strip()
-        if exist != "TARGET_FREE":
-            raise Refuse("目标已存在或状态不明，拒绝自动覆盖: " + exist)
-        if sh("/bin/busybox ls -ld /tmp_bt /etc").strip().count("\n") < 1:
-            raise Refuse("缺少 /tmp_bt 或 /etc")
-        backend = D.SenserPlatformBackend(D.SonySenserCamera(dev))
-        D.upload_tmpbt(backend, sh, tmp, data, executable=False)
-        got_tmp = sh(f"/bin/busybox md5sum {tmp}").strip()
-        if not got_tmp.startswith(md5 + " "):
-            raise Refuse("RAM 上传后 md5 不匹配: " + got_tmp)
-        out = sh(f"/bin/busybox cp {tmp} {dst}; echo RC_$?")
-        if rc_of(out) != 0:
-            raise Refuse("复制到 /etc 失败: " + out)
-        got_dst = sh(f"/bin/busybox md5sum {dst}").strip()
-        if not got_dst.startswith(md5 + " "):
-            sh(f"/bin/busybox rm -f {dst}")
-            raise Refuse("/etc/A7R3PRE.SO 复制后 md5 不匹配；已删除新文件")
-        out = sh(f"echo {PRELOAD_TEXT.strip()} > {pre}; echo RC_$?")
-        if rc_of(out) != 0:
-            sh(f"/bin/busybox rm -f {dst} {pre}")
-            raise Refuse("ld.so.preload 写入失败；已清除两个新文件")
-        sh("/bin/busybox sync")
-        got_pre = sh(f"/bin/busybox cat {pre}").strip()
-        if got_pre != PRELOAD_TEXT.strip():
-            raise Refuse("ld.so.preload 内容不匹配: " + repr(got_pre))
-        sh(f"/bin/busybox rm -f {tmp}")
-        print("[OK] 已写入 /etc/A7R3PRE.SO 与 /etc/ld.so.preload，读回摘要完成")
+        def fs_md5(path: str):
+            raw = sh(f"/bin/busybox md5sum {path} 2>/dev/null").strip()
+            m = re.match(r"(?i)^([0-9a-f]{32})\s", raw)
+            return m.group(1).lower() if m else None
+
+        def run_rc(command: str) -> int | None:
+            return rc_of(sh(command + "; echo RC_$?"))
+
+        mounts = sh("/bin/busybox cat /proc/mounts").strip().splitlines()
+        etc_entry = None
+        for line in mounts:
+            p = line.split()
+            if len(p) >= 4 and p[1] == "/etc":
+                etc_entry = p
+        if not etc_entry:
+            raise Refuse("找不到 /etc 挂载，拒绝写入")
+        if (etc_entry[0] != "/dev/nflasha10" or etc_entry[2] != "vfat" or
+                "rw" not in etc_entry[3].split(",")):
+            raise Refuse("/etc 不是可写的 /dev/nflasha10 vfat，拒绝写入: " + " ".join(etc_entry[:4]))
+        tmps = [line.split() for line in mounts
+                if len(line.split()) >= 4 and line.split()[1] == "/tmp_bt"]
+        if not tmps or tmps[-1][2] != "tmpfs" or "rw" not in tmps[-1][3].split(","):
+            raise Refuse("/tmp_bt 不是可写的 RAM tmpfs，拒绝写入")
+
+        plan = _inspect_camera_with_sh(sh)
+        if plan["action"] == "refuse":
+            raise Refuse(plan["reason"])
+        if plan["action"] == "installed":
+            print("[OK] 写前复核：相机 /etc 已是目标版本，无需写入")
+            return False
+        if expected is not None:
+            for key in ("action", "dso_md5", "preload_state"):
+                if plan.get(key) != expected.get(key):
+                    raise Refuse("备份后相机 /etc 状态发生变化，已停止；请重新运行检查。")
+        need_loader = bool(plan["need_loader"])
+        need_preload = bool(plan["need_preload"])
+        had_dso = bool(plan["had_dso"])
+        old_dso_md5 = plan.get("dso_md5")
+        # Peak extra space: new RAM staging (not on /etc), /etc/A7R3PRE.NEW,
+        # and /etc/A7R3PRE.PREV when replacing a previous loader.
+        copies = (1 if need_loader else 0) + (1 if (need_loader and had_dso) else 0)
+        need_kb = (copies * LOADER_SIZE + 64 * 1024 + 1023) // 1024
+        avail = parse_df_available_kb(sh("/bin/busybox df -k /etc"))
+        if avail is None:
+            raise Refuse("无法确认 /etc 剩余空间（df 输出无法解析），为安全拒绝写入")
+        if avail < need_kb:
+            raise Refuse(f"/etc 剩余空间不足：{avail} KB < 需要 {need_kb} KB，拒绝写入")
+        print(f"[OK] 写前检查：/etc=nflasha10 vfat rw，/tmp_bt=tmpfs rw，剩余 {avail} KB")
+
+        uploaded = False
+        try:
+            if need_loader:
+                backend = D.SenserPlatformBackend(D.SonySenserCamera(dev))
+                sh(f"/bin/busybox rm -f {tmp}")
+                uploaded = True
+                D.upload_tmpbt(backend, sh, tmp, data, executable=False)
+                if fs_md5(tmp) != md5:
+                    raise Refuse("RAM 上传后 loader md5 不匹配，未写 /etc")
+
+            # Keep the previous loader as an explicit rollback copy.  Stage it
+            # first and only then rename so an interrupted copy cannot destroy
+            # the older PREV.  This happens before touching the active DSO.
+            if need_loader and had_dso:
+                prev_new = prev + ".NEW"
+                run_rc(f"/bin/busybox rm -f {prev_new}")
+                if run_rc(f"/bin/busybox cp {dst} {prev_new}") != 0:
+                    raise Refuse("保存旧 loader 备份失败，未改动 /etc/A7R3PRE.SO")
+                if fs_md5(prev_new) != old_dso_md5:
+                    sh(f"/bin/busybox rm -f {prev_new}")
+                    raise Refuse("旧 loader 备份校验失败，未改动 /etc/A7R3PRE.SO")
+                if run_rc(f"/bin/busybox mv -f {prev_new} {prev}") != 0 or fs_md5(prev) != old_dso_md5:
+                    sh(f"/bin/busybox rm -f {prev_new}")
+                    raise Refuse("旧 loader 备份落盘失败，未改动 /etc/A7R3PRE.SO")
+                sh("/bin/busybox sync")
+                print("[OK] 旧 loader 已保存为 /etc/A7R3PRE.PREV（可用于回滚）")
+
+            if need_loader:
+                # Remove only our own unreferenced temp names (left over from
+                # a previous interrupted run).  The active files are untouched.
+                sh(f"/bin/busybox rm -f {new}")
+                if run_rc(f"/bin/busybox cp {tmp} {new}") != 0:
+                    raise Refuse("写 /etc/A7R3PRE.NEW 失败；活动文件未改动")
+                if fs_md5(new) != md5:
+                    sh(f"/bin/busybox rm -f {new}")
+                    raise Refuse("新 loader 的 /etc 临时文件校验失败；活动文件未改动")
+                sh("/bin/busybox sync")
+                mvrc = run_rc(f"/bin/busybox mv -f {new} {dst}")
+                sh("/bin/busybox sync")
+                got_dso = fs_md5(dst)
+                if mvrc != 0 or got_dso != md5:
+                    # Best-effort recovery: restore the verified old DSO.
+                    if had_dso:
+                        # If old dst is still intact, nothing more is needed.
+                        if fs_md5(dst) != old_dso_md5:
+                            sh(f"/bin/busybox rm -f {new}")
+                            run_rc(f"/bin/busybox cp {prev} {new}")
+                            run_rc(f"/bin/busybox mv -f {new} {dst}")
+                            sh("/bin/busybox sync")
+                        if fs_md5(dst) == old_dso_md5:
+                            raise Refuse("新 loader 替换失败，已恢复并使用旧 loader；未继续改 preload")
+                        raise Refuse("新 loader 替换失败且旧 loader 恢复未确认；请停止，使用完整备份/服务模式恢复")
+                    # Fresh install: removing the unverified file returns to
+                    # the original free state (preload was missing/empty).
+                    if fs_md5(dst) != md5:
+                        sh(f"/bin/busybox rm -f {dst}")
+                    raise Refuse("新 loader 替换校验失败，已移除未验证的文件；preload 未写入")
+                print("[OK] /etc/A7R3PRE.SO 已通过 .NEW 改名替换并读回校验")
+
+            if need_preload:
+                sh(f"/bin/busybox rm -f {pre_new}")
+                if run_rc(f"echo {PRELOAD_TEXT.strip()} > {pre_new}") != 0:
+                    sh(f"/bin/busybox rm -f {pre_new}")
+                    raise Refuse("写 /etc/ld.so.preload.NEW 失败；原 preload 未改动")
+                got_new_pre = sh(f"/bin/busybox cat {pre_new}").strip()
+                if got_new_pre != PRELOAD_TEXT.strip():
+                    sh(f"/bin/busybox rm -f {pre_new}")
+                    raise Refuse("preload 临时文件校验失败；原 preload 未改动")
+                sh("/bin/busybox sync")
+                if run_rc(f"/bin/busybox mv -f {pre_new} {pre}") != 0:
+                    sh(f"/bin/busybox rm -f {pre_new}")
+                    raise Refuse("启用 ld.so.preload 的改名失败；loader 已写入但尚未启用，可重新运行修复")
+                sh("/bin/busybox sync")
+                if sh(f"/bin/busybox cat {pre}").strip() != PRELOAD_TEXT.strip():
+                    raise Refuse("ld.so.preload 读回不一致；请勿重启，先保留现场")
+                print("[OK] /etc/ld.so.preload 已通过临时文件改名启用并读回校验")
+
+            final_plan = _inspect_camera_with_sh(sh)
+            if final_plan["action"] != "installed":
+                raise Refuse("写后最终状态不是 installed，请停止并保留现场: " + final_plan.get("reason", ""))
+            return True
+        finally:
+            if uploaded:
+                try:
+                    sh(f"/bin/busybox rm -f {tmp}")
+                except Exception:
+                    pass
 
 
 def check_camera_driver_flow(args, plugin: Path, fl4: Path) -> int:
@@ -353,27 +639,32 @@ def check_camera_driver_flow(args, plugin: Path, fl4: Path) -> int:
         touched = True
         _run([python, "-u", str(ROOT / "host" / "win_usb_driver.py"), "auto-bind"],
              "自动绑定/确认相机 USB 驱动")
-        status = read_camera_etc()
-        if status == "installed":
-            print("[OK] 相机 /etc 已有当前版本固化加载器，无需重复写 nflasha10")
+        plan = inspect_camera_etc()
+        print(f"[*] 相机 /etc 判定: {plan['action']} — {plan['reason']}")
+        if plan["action"] == "refuse":
+            raise Refuse(plan["reason"])
+        if plan["action"] == "installed":
+            print("[OK] 已是当前版本（可重复运行）；无需写 nflasha10")
             result = 0
-        elif status == "free":
-            print("[*] 相机 /etc 目标为空，将安装新的固化加载器")
+        else:
+            print(f"[*] 将要执行：{plan['action']}（会先完整备份，再原子更新，保留旧 loader 备份）")
             prepare_ram_tmpfs()
-            backup_dir = ROOT / "build" / ("oneclick-backup-" + time.strftime("%Y%m%d-%H%M%S"))
+            backup_dir = next_backup_dir()
             print("[*] 先做只读全量备份 /dev/nflasha10（10–60 分钟，请保持 USB 连接、不要断电）")
             _run([python, "-u", str(ROOT / "tools" / "nf10_backup_a7r3a.py"),
                   "--backup", str(backup_dir), "--confirm-a7r3a"], "只读备份 nflasha10")
             if not args.yes:
                 print(f"[OK] 备份完成: {backup_dir}")
-                ask_token("即将写入 /etc/A7R3PRE.SO 和 /etc/ld.so.preload（只写这两个 nflasha10 文件）。", "YES")
-            install_camera_loader(LOADER.read_bytes())
-            if read_camera_etc() != "installed":
-                raise Refuse("写入后复读 /etc 校验未通过；请保留现场并参考 docs/A7R3A-PERSIST-OPERATIONS.md")
-            print("[OK] 相机 /etc 固化加载器已安装并回读校验通过")
+                ask_token(
+                    "即将原子写入 /etc/A7R3PRE.SO（如为升级会有 /etc/A7R3PRE.PREV 旧版备份，"
+                    "临时文件改名前会校验），并按需更新 /etc/ld.so.preload。", "YES")
+            changed = write_camera_loader(LOADER.read_bytes(), expected=plan)
+            after = inspect_camera_etc()
+            if after["action"] != "installed":
+                raise Refuse("写入后复读 /etc 校验未通过；请保留现场并参考 docs/ONE-CLICK-PERSIST.md")
+            if changed:
+                print("[OK] 相机 /etc 固化加载器已安装/更新并回读校验通过")
             result = 0
-        else:
-            raise Refuse("相机 /etc 已有未知文件（或仅有一个），拒绝自动写入；请先参考 docs/A7R3A-PERSIST-OPERATIONS.md")
     finally:
         if touched:
             print("[*] 还原 Windows 相机驱动...")
@@ -387,6 +678,171 @@ def check_camera_driver_flow(args, plugin: Path, fl4: Path) -> int:
     return result
 
 
+def restore_previous_loader(args) -> int:
+    """Restore /etc/A7R3PRE.PREV saved by an earlier upgrade (repeat-safe recovery)."""
+    if os.name != "nt":
+        raise Refuse("回滚 loader 仅支持 Windows")
+    if not _is_admin():
+        raise Refuse("需要管理员权限：请通过 一键固化.cmd 启动")
+    python = sys.executable
+    touched = False
+    result = 1
+    try:
+        touched = True
+        _run([python, "-u", str(ROOT / "host" / "win_usb_driver.py"), "auto-bind"],
+             "自动绑定/确认相机 USB 驱动")
+        before = inspect_camera_etc()
+        if before["action"] == "refuse":
+            raise Refuse(before["reason"])
+        print(f"[*] 当前 /etc: {before['action']}（{before['reason']}）")
+        # Need the backup copy's md5 before asking the user to wait.
+        with _camera_sh() as (_D, _dev, sh):
+            prev_md5_raw = sh("/bin/busybox md5sum /etc/A7R3PRE.PREV 2>/dev/null").strip()
+        mprev = re.match(r"(?i)^([0-9a-f]{32})\s", prev_md5_raw)
+        if not mprev:
+            raise Refuse("没有找到有效的旧版备份 /etc/A7R3PRE.PREV（只有升级过的机器才有）")
+        prev_md5 = mprev.group(1).lower()
+        print(f"[*] 将恢复到升级前保存的 loader: md5={prev_md5}")
+        prepare_ram_tmpfs()
+        backup_dir = next_backup_dir()
+        _run([python, "-u", str(ROOT / "tools" / "nf10_backup_a7r3a.py"),
+              "--backup", str(backup_dir), "--confirm-a7r3a"], "回滚前只读备份 nflasha10")
+        if not args.yes:
+            print(f"[OK] 备份完成: {backup_dir}")
+            ask_token("即将用 /etc/A7R3PRE.PREV 原子替换 /etc/A7R3PRE.SO，并确保 preload 指向它。", "YES")
+        with _camera_sh() as (_D, _dev, sh):
+            mounts = sh("/bin/busybox cat /proc/mounts").strip().splitlines()
+            etc_entry = None
+            for line in mounts:
+                p = line.split()
+                if len(p) >= 4 and p[1] == "/etc":
+                    etc_entry = p
+            if (not etc_entry or etc_entry[0] != "/dev/nflasha10" or
+                    etc_entry[2] != "vfat" or "rw" not in etc_entry[3].split(",")):
+                raise Refuse("回滚前 /etc 挂载校验失败；未写")
+            tmps = [line.split() for line in mounts
+                    if len(line.split()) >= 4 and line.split()[1] == "/tmp_bt"]
+            if not tmps or tmps[-1][2] != "tmpfs":
+                raise Refuse("回滚前 /tmp_bt 不是 tmpfs；未写")
+            def rc_of(out: str):
+                for line in reversed(out.strip().splitlines()):
+                    if line.startswith("RC_"):
+                        try:
+                            return int(line[3:].strip())
+                        except ValueError:
+                            return None
+                return None
+            def md5_of(path: str):
+                raw = sh(f"/bin/busybox md5sum {path} 2>/dev/null").strip()
+                m = re.match(r"(?i)^([0-9a-f]{32})\s", raw)
+                return m.group(1).lower() if m else None
+            # Re-check that a foreign preload did not appear during backup.
+            state_now = _inspect_camera_with_sh(sh)
+            if state_now["action"] == "refuse":
+                raise Refuse(state_now["reason"])
+            if md5_of("/etc/A7R3PRE.PREV") != prev_md5:
+                raise Refuse("备份期间 /etc/A7R3PRE.PREV 发生变化；停止回滚")
+            sh("/bin/busybox rm -f /etc/A7R3PRE.NEW")
+            if rc_of(sh("/bin/busybox cp /etc/A7R3PRE.PREV /etc/A7R3PRE.NEW; echo RC_$?")) != 0:
+                raise Refuse("复制旧 loader 到 .NEW 失败；当前 /etc/A7R3PRE.SO 未改动")
+            if md5_of("/etc/A7R3PRE.NEW") != prev_md5:
+                sh("/bin/busybox rm -f /etc/A7R3PRE.NEW")
+                raise Refuse("旧 loader 临时文件校验失败；未替换")
+            if rc_of(sh("/bin/busybox mv -f /etc/A7R3PRE.NEW /etc/A7R3PRE.SO; echo RC_$?")) != 0:
+                raise Refuse("旧 loader 改名替换失败；请保留现场")
+            if md5_of("/etc/A7R3PRE.SO") != prev_md5:
+                raise Refuse("回滚后 /etc/A7R3PRE.SO 校验失败；请用完整备份恢复")
+            if state_now.get("preload_state") != "ours":
+                sh("/bin/busybox rm -f /etc/ld.so.preload.NEW")
+                if rc_of(sh(f"echo {PRELOAD_TEXT.strip()} > /etc/ld.so.preload.NEW; echo RC_$?")) != 0:
+                    raise Refuse("回滚时写 preload 临时文件失败；loader 已恢复，但入口尚未启用")
+                if sh("/bin/busybox cat /etc/ld.so.preload.NEW").strip() != PRELOAD_TEXT.strip():
+                    raise Refuse("回滚时 preload 临时内容校验失败")
+                if rc_of(sh("/bin/busybox mv -f /etc/ld.so.preload.NEW /etc/ld.so.preload; echo RC_$?")) != 0:
+                    raise Refuse("回滚时启用 preload 失败；loader 已恢复，但入口尚未启用")
+            sh("/bin/busybox sync")
+        after = inspect_camera_etc()
+        if after.get("dso_md5") != prev_md5 or after.get("preload_state") != "ours":
+            raise Refuse("回滚后复读校验失败；请保留现场")
+        print("[OK] 已恢复到 /etc/A7R3PRE.PREV 保存的旧版 loader；请拔 USB、插回 SD 并冷启动验证")
+        result = 0
+    finally:
+        if touched:
+            restore_rc = _restore_driver_or_fail(python)
+            if restore_rc != 0:
+                print("[!] 驱动还原未完成。请在管理员 PowerShell 运行：")
+                print(f"      python \"{ROOT / 'host' / 'win_usb_driver.py'}\" restore")
+                if result == 0:
+                    result = 70
+    return result
+
+
+def uninstall_camera_entry(args) -> int:
+    """Remove all files owned by one-click from /etc; never edits foreign preload."""
+    if os.name != "nt":
+        raise Refuse("卸载仅支持 Windows")
+    if not _is_admin():
+        raise Refuse("需要管理员权限：请通过 一键固化.cmd 启动")
+    python = sys.executable
+    touched = False
+    result = 1
+    try:
+        touched = True
+        _run([python, "-u", str(ROOT / "host" / "win_usb_driver.py"), "auto-bind"],
+             "自动绑定/确认相机 USB 驱动")
+        before = inspect_camera_etc()
+        if before["action"] == "refuse":
+            raise Refuse(before["reason"])
+        print(f"[*] 当前 /etc: {before['action']}（{before['reason']}）")
+        if before["action"] == "fresh":
+            print("[OK] 相机 /etc 没有固化入口；无需卸载（不改写任何文件）")
+            result = 0
+        else:
+            prepare_ram_tmpfs()
+            backup_dir = next_backup_dir()
+            _run([python, "-u", str(ROOT / "tools" / "nf10_backup_a7r3a.py"),
+                  "--backup", str(backup_dir), "--confirm-a7r3a"], "卸载前只读备份 nflasha10")
+            if not args.yes:
+                print(f"[OK] 备份完成: {backup_dir}")
+                ask_token(
+                    "即将删除本工具在 /etc 的文件：/etc/ld.so.preload、/etc/A7R3PRE.SO、"
+                    "/etc/A7R3PRE.NEW、/etc/A7R3PRE.PREV、相关 .NEW 临时文件。", "YES")
+            with _camera_sh() as (_D, _dev, sh):
+                mounts = sh("/bin/busybox cat /proc/mounts").strip().splitlines()
+                etc_entry = None
+                for line in mounts:
+                    p = line.split()
+                    if len(p) >= 4 and p[1] == "/etc":
+                        etc_entry = p
+                if (not etc_entry or etc_entry[0] != "/dev/nflasha10" or
+                        etc_entry[2] != "vfat" or "rw" not in etc_entry[3].split(",")):
+                    raise Refuse("卸载前 /etc 挂载校验失败；未写")
+                now = _inspect_camera_with_sh(sh)
+                if now["action"] == "refuse":
+                    raise Refuse(now["reason"])
+                # Only reserved names owned by this tool.  Never wildcard-remove.
+                names = ["/etc/ld.so.preload", "/etc/A7R3PRE.SO", "/etc/A7R3PRE.NEW",
+                         "/etc/A7R3PRE.PREV", "/etc/A7R3PRE.PREV.NEW",
+                         "/etc/ld.so.preload.NEW"]
+                for path in names:
+                    sh(f"/bin/busybox rm -f {path}")
+                sh("/bin/busybox sync")
+            after = inspect_camera_etc()
+            if after["action"] != "fresh":
+                raise Refuse("卸载后仍检测到固化入口文件；请保留现场")
+            print("[OK] 已移除本工具在 /etc 的固化文件；请拔 USB 并冷启动确认恢复原厂启动")
+            result = 0
+    finally:
+        if touched:
+            restore_rc = _restore_driver_or_fail(python)
+            if restore_rc != 0:
+                print("[!] 驱动还原未完成。请在管理员 PowerShell 运行：")
+                print(f"      python \"{ROOT / 'host' / 'win_usb_driver.py'}\" restore")
+                if result == 0:
+                    result = 70
+    return result
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="A7R3A 一键固化（小白默认流程）")
     ap.add_argument("--sd", help="SD 卡根目录（例如 E:\\）；默认自动检测可移动盘")
@@ -394,10 +850,15 @@ def main(argv=None) -> int:
     ap.add_argument("--yes", action="store_true", help="高级：跳过确认提示（自动化；普通用户勿用）")
     ap.add_argument("--dry-run", action="store_true", help="只检查和说明，不写 SD、不改 USB 驱动")
     ap.add_argument("--skip-camera", action="store_true", help="只准备 SD，不连接相机")
+    ap.add_argument("--restore-prev", action="store_true",
+                    help="恢复升级前的 /etc/A7R3PRE.PREV 旧 loader（需要先做完整备份）")
+    ap.add_argument("--uninstall", action="store_true",
+                    help="移除本工具在 /etc 的固化文件，恢复原厂启动（先自动完整备份）")
     args = ap.parse_args(argv)
 
     print("=" * 70)
-    print("A7R3A 一键固化  (fw1.00; only writes /etc/A7R3PRE.SO + /etc/ld.so.preload)")
+    print("A7R3A 一键固化  (fw1.00; 支持首次 / 重复固化 / 修复 / 恢复)")
+    print("相机侧仅改 /etc/A7R3PRE.*、/etc/ld.so.preload*；缺失时可能新建空 /tmp_bt 目录")
     print("=" * 70)
     print("准备：1) SD 卡插电脑读卡器  2) 相机开机并用数据线连电脑  3) 相机 USB=大容量存储")
     print("需要：Windows 10/11、Python 3.8+、管理员权限（一键固化.cmd 会自动申请）")
@@ -405,9 +866,21 @@ def main(argv=None) -> int:
         if not sys.stdin.isatty():
             raise Refuse("非交互终端；请双击 一键固化.cmd，或高级用户加 --yes")
         ask_token(
-            "风险提示：本流程会在相机 nflasha10 的 /etc 写入加载器（刷写有风险，需已有备份；"
-            "首次会自动做 nflasha10 备份）。不碰 nflashB0/B1、nflasha5、分区表。",
+            "风险提示：本流程会在相机 nflasha10 的 /etc 写入/更新加载器（刷写有风险；"
+            "每次实际写入前都会自动做 nflasha10 全量备份）。不碰 nflashB0/B1、nflasha5、分区表。",
             "AGREE")
+    if args.restore_prev and args.uninstall:
+        raise Refuse("--restore-prev 与 --uninstall 不能同时使用")
+    if args.restore_prev:
+        if args.dry_run:
+            print("[DRY-RUN] --restore-prev 会先完整备份，再用 /etc/A7R3PRE.PREV 替换；未执行。")
+            return 0
+        return restore_previous_loader(args)
+    if args.uninstall:
+        if args.dry_run:
+            print("[DRY-RUN] --uninstall 会先完整备份，再删除本工具在 /etc 的保留文件；未执行。")
+            return 0
+        return uninstall_camera_entry(args)
     plugin = Path(args.plugin).expanduser() if args.plugin else PLUGIN_DEFAULT
     fl4 = FL4_DEFAULT
     pb, fb = verify_artifacts(plugin, fl4)
@@ -426,8 +899,13 @@ def main(argv=None) -> int:
             return 0
         print("[DRY-RUN] 完整流程接下来会：绑定 USB 驱动 → 检查或安装 /etc 加载器 → 还原驱动。")
         return 0
-    if plan["action"] == "fresh" and not args.yes:
-        ask_token("即将写 SD 槽 A（payload 先写，manifest 最后写）。", "YES")
+    if plan["action"] in ("fresh", "update") and not args.yes:
+        if plan["action"] == "fresh":
+            ask_token("即将写 SD 槽 A（payload 先写，manifest 最后写）。", "YES")
+        else:
+            ask_token(
+                f"即将把新包写入 SD 的另一槽 {plan['slot']} seq={plan['seq']}；"
+                f"当前正常槽 {plan['base_slot']} 与 STATE.BIN 不动，作为回滚保险。", "YES")
     apply_sd_plan(pdir, plan, pb, fb)
     if args.skip_camera:
         print("[OK] 仅完成 SD 准备（--skip-camera），未连接相机。")
@@ -442,7 +920,8 @@ def main(argv=None) -> int:
  3. 开机等约 30 秒；进入 MENU → 设置 → 第 7 页，选择「认证标识」按确定执行一次。
  4. 等待约 20–40 秒，再按 MENU，出现第 7 类「拓展菜单」即成功。
 以后每次冷启动：开机后执行一次「认证标识」即可自动加载；不执行只加载原厂功能。
-卸载固化：见 docs/A7R3A-PERSIST-OPERATIONS.md（只删两个 /etc 文件）。
+重复运行本脚本 = 重复固化：同版跳过；旧版/残缺自动备份后修复；远端/未知 preload 会拒绝。
+回滚/卸载：见 docs/ONE-CLICK-PERSIST.md；可运行 --restore-prev 或 --uninstall。
 """)
     return rc
 
