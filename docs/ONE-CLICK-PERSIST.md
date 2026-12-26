@@ -181,9 +181,9 @@ python -u host\oneclick_persist_a7r3a.py --dry-run --yes --sd E:\
 |---|---:|---|
 | `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`（默认、带标签钩子链） | 2,131,900 | `336f962fdca3ce70a524f085264ceed85fe0ca3d572ba0fcd3306b01aa1d51cb` |
 | `prebuilt\oneclick-a7r3a-20261226\a7r3_fl4_r3a.ko` | 34,620 | `b8dc9419048b5939cdc1adde2e287e31a3a8589571fdd61ba40f589a665d78d7` |
-| `prebuilt\oneclick-a7r3a-20261226\a7r3_persist_preload_worker_port_armed_smoke.so` | 228,512 | `a9a164fb4e723af223bf6632279b133ea99e88cd7325bf7930b2446df6d21c40` |
+| `prebuilt\oneclick-a7r3a-20261226\a7r3_persist_preload_worker_port_armed_smoke.so` | 228,652 | `31b2145a4e0ca22e4937767eca225dbdb58d0dfb27f007129c2f5eb10a6baecf` |
 
-- loader 的 MD5：`52fb54b320ef02a6e5d3dbc3471f94eb`（相机侧回读用）。
+- loader 的 MD5：`7038141014f5e53e17db63472002158a`（相机侧回读用）。
 - 旧稳定插件 `build\addon_lut_zh.so`（2,038,912 B，`01b758…`）和旧 loader
   `build\persist-loader\pin-d6ed0491-drivescan-20261223\...` 仍保留作备份；旧组合不会显示新标题。
 - 新 loader 以实机成功的最终 d6ed0491 源码（commit `cefbad7`）为基，新增：

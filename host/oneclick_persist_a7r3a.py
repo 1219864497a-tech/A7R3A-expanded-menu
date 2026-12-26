@@ -59,9 +59,9 @@ FL4_SHA256 = "b8dc9419048b5939cdc1adde2e287e31a3a8589571fdd61ba40f589a665d78d7"
 # ("认证标识" -> "一键固化").  It is the one-click default loader.
 LOADER = (ONECLICK_PACK /
           "a7r3_persist_preload_worker_port_armed_smoke.so")
-LOADER_SIZE = 228512
-LOADER_SHA256 = "a9a164fb4e723af223bf6632279b133ea99e88cd7325bf7930b2446df6d21c40"
-LOADER_MD5 = "52fb54b320ef02a6e5d3dbc3471f94eb"
+LOADER_SIZE = 228652
+LOADER_SHA256 = "31b2145a4e0ca22e4937767eca225dbdb58d0dfb27f007129c2f5eb10a6baecf"
+LOADER_MD5 = "7038141014f5e53e17db63472002158a"
 PRELOAD_TEXT = "/etc/A7R3PRE.SO\n"
 
 PERSIST_DIR = Path("A7R3EXT") / "PERSIST"

@@ -7,7 +7,7 @@
 
 这次标签显示需要**两件套都更新**，缺一不可：
 
-1. **新 ARMED loader**（`a9a164fb…`，228,512 B）
+1. **新 ARMED loader**（`31b2145a…`，228,652 B；修复首版 `a9a164fb…` 的 GOT 等待门槛）
    - 以实机验证成功的最终 d6ed0491 loader 源码（git commit `cefbad7`）为基。
    - `/proc/self/maps` 解析增加 `libObj.so` 基址（`struct a7r3p_a7r3a_maps.obj_base`）。
    - 在 EXEC 触发等待循环里，用同一份可读/可写映射快照校验并挂钩
@@ -22,6 +22,10 @@
      **不写死 resource id**，避免因固件文字资源 id 不同改错别的文字。
    - 初始 GOT 只接受 `PLT0` 或真实入口；若已被别人挂钩则不改。标签钩子失败仅保留原文字，
      不阻断原 EXEC 触发/只读 arm/armed 流程。
+   - **首版 `a9a164fb…` 实测未改字**：boot 早期 `libObj` 已映射但 GOT 尚未完成重定位，
+     `cur==0`/raw addend 被首版误判为“别人已挂钩”并永久放弃。现已恢复 R3 的等待语义：
+     GOT 为 `0`、raw `0x005DBE89` 或 raw `0x000FC450` 时返回 0 继续轮询；只有 relocated
+     `base+真实入口` 或 `base+PLT0` 才装钩。修法只影响标签钩子，不改变触发状态机。
    - host 编译时该逻辑不编入，原有 EXEC 状态机和测试不受影响。
 
 2. **带标签钩子链的插件**（`addon_lut_zh_label.so`，2,131,900 B）
@@ -39,12 +43,12 @@
 
 | 文件 | 大小 | SHA-256 |
 |---|---:|---|
-| `a7r3_persist_preload_worker_port_armed_smoke.so` | 228,512 | `a9a164fb4e723af223bf6632279b133ea99e88cd7325bf7930b2446df6d21c40` |
+| `a7r3_persist_preload_worker_port_armed_smoke.so` | 228,652 | `31b2145a4e0ca22e4937767eca225dbdb58d0dfb27f007129c2f5eb10a6baecf` |
 | `addon_lut_zh_label.so` | 2,131,900 | `336f962fdca3ce70a524f085264ceed85fe0ca3d572ba0fcd3306b01aa1d51cb` |
 | `a7r3_fl4_r3a.ko` | 34,620 | `b8dc9419048b5939cdc1adde2e287e31a3a8589571fdd61ba40f589a665d78d7` |
 | `SHA256SUMS.txt` | 287 | 三个文件的 SHA-256 列表 |
 
-新 loader 的 MD5：`52fb54b320ef02a6e5d3dbc3471f94eb`。旧 d6ed loader（223,436 B）与旧
+新 loader 的 MD5：`7038141014f5e53e17db63472002158a`。旧 d6ed loader（223,436 B）与旧
 `addon_lut_zh.so`（2,038,912 B）仍在 `build/` 留作备份。
 
 ## 验证
