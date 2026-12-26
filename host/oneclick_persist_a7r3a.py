@@ -40,27 +40,28 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "persist"))
 import persist_sd_layout as L  # noqa: E402
 
-# Stable, real-device-confirmed plugin (display normal on A7R3A fw1.00).
-# --plugin lets an advanced user point at a newer build; the basic one-click
+# Label-enabled plugin: previous Chinese-name/focus feature source with the
+# native TextSprite hook chaining to the loader's "认证标识"->"一键固化" hook.
+# --plugin lets an advanced user point at another build; the basic one-click
 # workflow never needs it.
-PLUGIN_DEFAULT = ROOT / "build" / "addon_lut_zh.so"
-PLUGIN_SIZE = 2038912
-PLUGIN_SHA256 = "01b758a1ab7ba44a0b354c4db5f8e6ce76b3662f2e7624d8c4ac42ff4cc3424a"
+ONECLICK_PACK = ROOT / "prebuilt" / "oneclick-a7r3a-20261226"
+PLUGIN_DEFAULT = ONECLICK_PACK / "addon_lut_zh_label.so"
+PLUGIN_SIZE = 2131900
+PLUGIN_SHA256 = "336f962fdca3ce70a524f085264ceed85fe0ca3d572ba0fcd3306b01aa1d51cb"
 
-FL4_DEFAULT = ROOT / "build" / "a7r3_fl4_r3a.ko"
+FL4_DEFAULT = ONECLICK_PACK / "a7r3_fl4_r3a.ko"
 FL4_SIZE = 34620
 FL4_SHA256 = "b8dc9419048b5939cdc1adde2e287e31a3a8589571fdd61ba40f589a665d78d7"
 
 # The tracked rollback branch (6b337ad baseline) no longer contains the final
-# dynamic-drive-scan loader source; its reviewed final artifact is preserved
-# here by the earlier pin backup.  This is the DSO that produced the real
-# no-USB EXEC-triggered persistent success (d6ed0491...).
-LOADER = (ROOT / "build" / "persist-loader" /
-          "pin-d6ed0491-drivescan-20261223" /
+# dynamic-drive-scan loader source; this rebuilt artifact starts from the
+# final d6ed0491 source and adds the optional TextSprite label hook
+# ("认证标识" -> "一键固化").  It is the one-click default loader.
+LOADER = (ONECLICK_PACK /
           "a7r3_persist_preload_worker_port_armed_smoke.so")
-LOADER_SIZE = 223436
-LOADER_SHA256 = "d6ed04913e9d0ef962e6e473e8a036aaa596eefb3da11aac86d3c3b1c9ff24d1"
-LOADER_MD5 = "f496f6272c87cd4eb4499449824aab4d"
+LOADER_SIZE = 228512
+LOADER_SHA256 = "a9a164fb4e723af223bf6632279b133ea99e88cd7325bf7930b2446df6d21c40"
+LOADER_MD5 = "52fb54b320ef02a6e5d3dbc3471f94eb"
 PRELOAD_TEXT = "/etc/A7R3PRE.SO\n"
 
 PERSIST_DIR = Path("A7R3EXT") / "PERSIST"
@@ -917,9 +918,9 @@ def main(argv=None) -> int:
 下一步（照做即可）：
  1. 拔掉 USB 线，把 SD 卡插回相机。
  2. 拔相机电池等 10 秒再装回（必须冷启动，不能只按开机/软重启）。
- 3. 开机等约 30 秒；进入 MENU → 设置 → 第 7 页，选择「认证标识」按确定执行一次。
+ 3. 开机等约 30 秒；进入 MENU → 设置 → 第 7 页，选择「一键固化」按确定执行一次。
  4. 等待约 20–40 秒，再按 MENU，出现第 7 类「拓展菜单」即成功。
-以后每次冷启动：开机后执行一次「认证标识」即可自动加载；不执行只加载原厂功能。
+以后每次冷启动：开机后执行一次「一键固化」即可自动加载；不执行只加载原厂功能。
 重复运行本脚本 = 重复固化：同版跳过；旧版/残缺自动备份后修复；远端/未知 preload 会拒绝。
 回滚/卸载：见 docs/ONE-CLICK-PERSIST.md；可运行 --restore-prev 或 --uninstall。
 """)

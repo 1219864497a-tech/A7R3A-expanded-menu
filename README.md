@@ -111,7 +111,8 @@ Windows 原生驱动**。全部在那一次 UAC 提权里完成，不额外弹�
 Windows 驱动。**支持反复运行**：同版本不重写；旧版或残缺状态会先完整备份 `nflasha10`
 （10–60 分钟），再用临时文件校验后原子替换，并保留 `/etc/A7R3PRE.PREV` 旧版回滚备份。
 支持 `--restore-prev` 回滚 loader 和 `--uninstall` 卸载；操作步骤、状态表与安全边界见
-[一键固化使用与安全指南](docs/ONE-CLICK-PERSIST.md)。
+[一键固化使用与安全指南](docs/ONE-CLICK-PERSIST.md)。新版会把设置第 7 页的「认证标识」
+显示为「一键固化」，说明见 [标签更新记录](docs/LABEL-ONEKEY-20261226.md)。
 
 ### 3. 一键注入
 

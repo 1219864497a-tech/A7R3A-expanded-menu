@@ -35,9 +35,10 @@
 7. 看到 `一键固化成功` 后：
    1. 拔掉 USB，把 SD 卡插回相机。
    2. **拔相机电池，等 10 秒再装回**（彻底冷启动，不要只按开机键/软重启）。
-   3. 开机等约 30 秒；`MENU → 设置 → 第 7 页`，选中 **`认证标识`** 执行一次。
+   3. 开机等约 30 秒；`MENU → 设置 → 第 7 页`，选中 **`一键固化`**（旧 loader 上原名为
+      `认证标识`）执行一次。
    4. 等约 20–40 秒，再按 `MENU`；出现第 7 类 **`拓展菜单`** 即成功。
-8. 以后每次冷启动：开机后点一次 `认证标识` 就会从 SD 加载扩展插件和 FL4；不点则只保留原厂功能。
+8. 以后每次冷启动：开机后点一次 `一键固化` 就会从 SD 加载扩展插件和 FL4；不点则只保留原厂功能。
 
 ## 3. 重复固化：再次运行会发生什么
 
@@ -93,15 +94,19 @@
 
 ## 4. 升级/更换插件包（高级用户）
 
-双击运行的默认包是上次实机确认显示正常的稳定版。若要换一个已构建好的插件（例如较新的候选版），
+双击运行的默认包为 `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`：它由原特性源码加入 TextSprite 钩子链式调用
+后重建，配合新 loader 把原 `认证标识` 显示成 `一键固化`。若要换一个已构建好的插件，
 在管理员 PowerShell 中运行：
 
 ```powershell
 cd D:\opencode\A7R3A-expanded-menu
-python -u host\oneclick_persist_a7r3a.py --plugin build\addon_lut_zh_persist.so
+python -u host\oneclick_persist_a7r3a.py --plugin build\你的新插件.so
 ```
 
 - 新插件的 ELF 形状和大小会检查；默认包还会按固定 SHA-256 校验。
+- **不要随便退回到没有链式兼容的旧插件**：原生 TextSprite 钩子会替换 loader 的钩子，
+  若旧插件自己直接调用原厂函数，标题会重新显示为 `认证标识`。默认 `addon_lut_zh_label.so`
+  已改为先调用前一个钩子，再用真实原厂函数处理自己需要的文字。
 - SD 的 A/B 更新规则见第 3 节：旧正常槽保持不动，新槽由下一次冷启动验证。
 - **不要把它当成“回滚”用**：要回滚 loader 看下一节；要让旧插件重新生效，请保留旧 SD 槽/备份。
 
@@ -166,14 +171,24 @@ python -u host\oneclick_persist_a7r3a.py --dry-run --yes --sd E:\
 
 | 文件 | 大小 | SHA-256 |
 |---|---:|---|
-| `build\addon_lut_zh.so`（默认稳定插件） | 2,038,912 | `01b758a1ab7ba44a0b354c4db5f8e6ce76b3662f2e7624d8c4ac42ff4cc3424a` |
-| `build\a7r3_fl4_r3a.ko` | 34,620 | `b8dc9419048b5939cdc1adde2e287e31a3a8589571fdd61ba40f589a665d78d7` |
-| `build\persist-loader\pin-d6ed0491-drivescan-20261223\a7r3_persist_preload_worker_port_armed_smoke.so` | 223,436 | `d6ed04913e9d0ef962e6e473e8a036aaa596eefb3da11aac86d3c3b1c9ff24d1` |
+| `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`（默认、带标签钩子链） | 2,131,900 | `336f962fdca3ce70a524f085264ceed85fe0ca3d572ba0fcd3306b01aa1d51cb` |
+| `prebuilt\oneclick-a7r3a-20261226\a7r3_fl4_r3a.ko` | 34,620 | `b8dc9419048b5939cdc1adde2e287e31a3a8589571fdd61ba40f589a665d78d7` |
+| `prebuilt\oneclick-a7r3a-20261226\a7r3_persist_preload_worker_port_armed_smoke.so` | 228,512 | `a9a164fb4e723af223bf6632279b133ea99e88cd7325bf7930b2446df6d21c40` |
 
-- loader 的 MD5：`f496f6272c87cd4eb4499449824aab4d`（相机侧回读用）。
+- loader 的 MD5：`52fb54b320ef02a6e5d3dbc3471f94eb`（相机侧回读用）。
+- 旧稳定插件 `build\addon_lut_zh.so`（2,038,912 B，`01b758…`）和旧 loader
+  `build\persist-loader\pin-d6ed0491-drivescan-20261223\...` 仍保留作备份；旧组合不会显示新标题。
+- 新 loader 以实机成功的最终 d6ed0491 源码（commit `cefbad7`）为基，新增：
+  1. `/proc/self/maps` 解析 `libObj.so` 基址；
+  2. 校验/挂钩 `TextSprite::SetString(unsigned)` GOT（A7R3A 偏移 `0x0121ABB4` / 真实入口
+     `0x005DBE89` / cstr `0x005DC021` / getString `0x005DB00F` / PLT0 `0x000FC450`）；
+  3. 先调用原函数取得真实文字，若等于原厂 `认证标识`（UTF-8）则用 cstr 改成 `一键固化`；
+  4. 标签钩子失败只会保留原文字，不影响 EXEC 触发主流程。
+  新 loader 的 host/static 测试 103 项通过；**尚未在真实相机上验证新文字显示**。
 - 三个产物任一大小/SHA-256 不符：脚本在写 SD 或相机之前就停止。
-- 这些二进制保存在未跟踪的 `build\` 目录。把一键流程发给别人时，请把完整 `host\`、`persist\`、
-  `tools\`、`build\` 一起打包；只复制一个 `.cmd` 或只做 Git 克隆没有这些成品，脚本会明确报缺文件。
+- 默认三个成品已放入 `prebuilt\oneclick-a7r3a-20261226\` 并随分支提交；`SHA256SUMS.txt` 也列出
+  同样的校验值。首次备份用的小 helper 在 `build\persist-backup\`，若发压缩包请连同 `build\` 一起打包；
+  缺文件时脚本会明确报错停止。
 - 参考：`docs\A7R3A-PERSIST-OPERATIONS.md`（旧实验记录/手工恢复背景）、
   `docs\A7R3A-AUTOLOADER-DESIGN.md`（loader 设计）、`docs\PERSISTENCE-LESSONS-LEARNED.md`
   （若当前分支保留）。本指南优先描述一键流程的当前行为。

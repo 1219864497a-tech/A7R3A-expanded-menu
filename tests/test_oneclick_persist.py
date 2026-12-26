@@ -191,15 +191,21 @@ class OneClickPersistOffline(unittest.TestCase):
 
     def test_final_loader_pin_is_documented_and_not_old_unarmed_installer(self) -> None:
         # The rollback baseline's install_preload_a7r3a.py pins an older/unarmed
-        # DSO; one-click must use the proven final dynamic-scan ARMED loader pin.
+        # DSO; one-click uses the label-enabled rebuild of the final scan loader.
         self.assertEqual(len(O.LOADER_SHA256), 64)
         self.assertEqual(len(O.PLUGIN_SHA256), 64)
         self.assertEqual(len(O.FL4_SHA256), 64)
-        self.assertEqual(O.LOADER_SIZE, 223436)
-        self.assertTrue(O.LOADER_SHA256.startswith("d6ed0491"))
+        self.assertEqual(O.LOADER_SIZE, 228512)
+        self.assertTrue(O.LOADER_SHA256.startswith("a9a164fb"))
+        self.assertEqual(O.LOADER_MD5, "52fb54b320ef02a6e5d3dbc3471f94eb")
+        self.assertEqual(O.PLUGIN_SIZE, 2131900)
+        self.assertTrue(O.PLUGIN_SHA256.startswith("336f962f"))
+        self.assertEqual(O.PLUGIN_DEFAULT.parent, O.ONECLICK_PACK)
+        self.assertEqual(O.LOADER.parent, O.ONECLICK_PACK)
+        self.assertEqual(O.FL4_DEFAULT.parent, O.ONECLICK_PACK)
         helper = (ROOT / "host" / "oneclick_persist_a7r3a.py").read_text(encoding="utf-8")
         self.assertNotIn('"install_preload_a7r3a.py"', helper)
-        self.assertIn("pin-d6ed0491-drivescan-20261223", helper)
+        self.assertIn("oneclick-a7r3a-20261226", helper)
 
     def test_cmd_launcher_is_self_elevating_and_uses_python_helper(self) -> None:
         cmd = (ROOT / "一键固化.cmd").read_text(encoding="utf-8", errors="replace")
