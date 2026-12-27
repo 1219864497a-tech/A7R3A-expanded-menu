@@ -3,6 +3,11 @@
 > 适用：A7R3A 拓展菜单 V1.1 ｜ ILCE-7RM3A fw 1.00
 > LUT 的内核侧实现见 [FL4-R3A.md](FL4-R3A.md)。
 
+> **更新提示（2026-12）**：本文 §5 等章节写于 V1.1 早期，其中“没有转换器 / 只扫描
+> `.bin` / 最多 24 个 look”等说法已过时。现在已提供 `.cube → 相机包` 的一键转换器：
+> 使用与格式见 [LUT-CONVERSION.md](LUT-CONVERSION.md)，自制 `.cube` 见
+> [LUT-AUTHORING.md](LUT-AUTHORING.md)；以这两篇为准。
+
 ---
 
 ## 1. 它是什么

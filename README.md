@@ -62,8 +62,10 @@
 右下角触摸返回；Fn 上下滑唤出/关闭需 `/tmp_bt/addon_fnswipe`（默认关闭）。
 
 功能细节见 [docs/FEATURE-MATRIX.md](docs/FEATURE-MATRIX.md)、LUT 见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)。
-把 `.cube` 一键转成相机 LUT 包：双击 `一键转换LUT.cmd`，说明见
-[docs/LUT-CONVERSION.md](docs/LUT-CONVERSION.md)。
+把 `.cube` 一键转成相机 LUT 包：双击 `一键转换LUT.cmd`（默认自动并行、失败保护），
+完整说明书见 [docs/LUT-CONVERSION.md](docs/LUT-CONVERSION.md)；自己做 `.cube`
+（软件导出 / Python 模板 / 改已有 cube）见 [docs/LUT-AUTHORING.md](docs/LUT-AUTHORING.md)；
+想直接上手，跟着带示例素材的 [docs/LUT-CONVERT-TUTORIAL.md](docs/LUT-CONVERT-TUTORIAL.md) 做一遍。
 
 ---
 
