@@ -124,9 +124,9 @@ class DetailWireContract(unittest.TestCase):
             defaults[field] = int(m.group(1))
         self.assertEqual(
             tuple(defaults[f] for f in DETAIL_GETTERS),
-            (0, 1, 2, 2, 0, 0, 0),
+            (0, 0, 2, 0, 0, 0, 0),
         )
-        # level 0 (-7), manual 1, VH 2 (0), Type3 2, limit 0, crisp 0, hi 0.
+        # level 0 (-7), auto 0, VH 2 (0), Type1 0, limit 0, crisp 0, hi 0.
         packed = (
             (defaults["level"] & 0xF)
             | ((defaults["mode"] & 0xF) << 4)
@@ -136,11 +136,12 @@ class DetailWireContract(unittest.TestCase):
             | ((defaults["crisp"] & 0xF) << 20)
             | ((defaults["hi"] & 0xF) << 24)
         )
-        self.assertEqual(packed, 0x00002210)
+        self.assertEqual(packed, 0x00000200)
         self.assertIn("a7r3_lut_pack_detail(current_detail())", LUT_C)
-        # The kernel RESET helper stays at the donor legacy default; userland
-        # resets by sending an explicit SET of its own v2.4.1 tuple.
-        self.assertIn("0x00072207", ABI_H)
+        # v2.4.4: the kernel RESET helper carries the same new default as
+        # userland; userland still resets by sending an explicit SET.
+        self.assertIn("A7r3Detail d = { -7, 0, 0, 0, 0, 0, 0 };", ABI_H)
+        self.assertNotIn("0x00072207", ABI_H)
         self.assertNotIn("A7R3_DETAIL_CMD_RESET", LUT_C)
 
     def test_header_declares_full_detail_api(self) -> None:
@@ -182,10 +183,10 @@ class DetailWireContract(unittest.TestCase):
                 self.assertIn(f"SDK_LUT_DETAIL_{field.upper()}=", body)
                 self.assertIn("push_detail_apply();", body)
 
-    def test_reset_assigns_v241_defaults_and_pushes(self) -> None:
+    def test_reset_assigns_v244_defaults_and_pushes(self) -> None:
         body = function_body(LUT_C, "void a7r3_lut_detail_reset(void)")
         self.assertEqual(body.count("push_detail_apply();"), 1)
-        for field, value in zip(DETAIL_GETTERS, (0, 1, 2, 2, 0, 0, 0)):
+        for field, value in zip(DETAIL_GETTERS, (0, 0, 2, 0, 0, 0, 0)):
             with self.subTest(field=field):
                 self.assertRegex(
                     body,
@@ -620,9 +621,11 @@ class NativeDetailMenu(unittest.TestCase):
         self.assertEqual(values["PROC_ID_EXT_LUTDETAIL_SUBMENU"], 0x7F38)
         self.assertEqual(values["PROC_ID_EXT_LUTDETAIL_HI"], 0x7F3F)
         self.assertEqual(values["PROC_ID_EXT_LUTDETAIL_ADJ_SUBMENU"], 0x7F40)
-        # P1-1 (V1.83) appended dcal ids 0x7f41..0x7f48 and moved MAX up; the
-        # LUT Detail block itself is unchanged at 0x7f38..0x7f40.
-        self.assertEqual(define_int(TAB7, "PROC_ID_EXT_MAX"), 0x7F48)
+        # SA2 appended proc ids 0x7f41..0x7f63, then the P1-1 dcal upgrade was
+        # shifted above them to 0x7f64..0x7f6b; the old focus-bracket block is
+        # 0x7f6c..0x7f72 (MAX = 0x7f72).  The LUT Detail
+        # block itself is unchanged at 0x7f38..0x7f40.
+        self.assertEqual(define_int(TAB7, "PROC_ID_EXT_MAX"), 0x7F72)
         existing = {}
         for m in re.finditer(
             r"#define\s+(PROC_ID_EXT_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+)", TAB7
@@ -666,49 +669,39 @@ class NativeDetailMenu(unittest.TestCase):
                 }[existing]
                 for name, value in detail_ids.items():
                     self.assertFalse(base <= value < base + span, (name, existing))
-        # The text hook already accepts up to 0x7f0103ff.
-        self.assertIn("res_id <= 0x7f0103ffu", TAB7)
+        # The text hook accepts the SA2 block up to 0x7f010488 (bound 0x7f0107ff).
+        self.assertIn("res_id <= 0x7f0107ffu", TAB7)
 
     def test_independent_two_page_submenu_not_nested_in_lut_params(self) -> None:
         lut_page = TAB7.split("static struct cmn_setting_node g_sub_lut_p1_nodes[4];", 1)[1]
         lut_page = lut_page.split("static struct cmn_setting_node g_sub_lut_pages[2];", 1)[0]
         self.assertNotIn("g_sub_lut_detail", lut_page)
-        # Page 3 stays exactly as before (no LUT Detail row); the dedicated
-        # submenu is the only child of the new Tab7 page 4.
+        # v2.4.4 / SA2 five-page layout: page 3 row 6 is the independent LUT
+        # detail submenu; page 4 is shoot-assist; page 5 is 操控与记忆.
         self.assertIn("static struct cmn_setting_node g_p3_nodes[6];", TAB7)
-        self.assertNotIn(
-            "zero_node(&g_p3_nodes[6],", TAB7
-        )
+        self.assertNotIn("zero_node(&g_p3_nodes[6],", TAB7)
         self.assertIn(
-            "static void *g_p4_ptrs[1] = { &g_sub_lut_detail_root };", TAB7
-        )
-        self.assertIn(
-            "zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 1, &g_page4_props);",
+            "zero_node(&g_p3_nodes[5], node_vptr, g_sub_lut_detail_page_ptrs, 2,"
+            " &g_sub_lut_detail_root_props);",
             TAB7,
         )
         self.assertIn(
             "zero_node(&g_page_nodes[2], node_vptr, g_p3_ptrs, 6, &g_page3_props);",
             TAB7,
         )
+        # Default = 5 pages; page 6 is the opt-in SA2 direct-drive DOF entry.
         self.assertIn(
-            "zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 4, &g_tab7_props);",
+            'a7r3_file_exists("/tmp_bt/addon_sa_dof") ? 6 : 5, &g_tab7_props);',
             TAB7,
         )
-        self.assertIn("static void *g_tab7_page_ptrs[4] = {", TAB7)
-        self.assertIn("static struct cmn_setting_node g_page_nodes[4];", TAB7)
-        self.assertIn("{ 0x0b, 1, 4u },", TAB7)
-        # The page-4 row is the style-3 categorized submenu node (2 pages),
-        # built before it is linked into page 4.
+        self.assertIn("static void *g_tab7_page_ptrs[6] = {", TAB7)
+        self.assertIn("static struct cmn_setting_node g_page_nodes[6];", TAB7)
+        self.assertIn("{ 0x0b, 1, 5u },", TAB7)
+        self.assertIn("{ 0x0b, 1, 6u },", TAB7)
         self.assertIn(
             "zero_node(&g_sub_lut_detail_root, node_vptr, g_sub_lut_detail_page_ptrs, 2,"
             " &g_sub_lut_detail_root_props);",
             TAB7,
-        )
-        self.assertLess(
-            TAB7.index(
-                "zero_node(&g_sub_lut_detail_root, node_vptr, g_sub_lut_detail_page_ptrs, 2,"
-            ),
-            TAB7.index("zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 1,"),
         )
         self.assertIn(
             "zero_node(&g_sub_lut_detail_page, node_vptr, g_sub_lut_detail_row_ptrs, 4,"
@@ -782,15 +775,16 @@ class NativeDetailMenu(unittest.TestCase):
         self.assertIn("LUTDET_OPT_COUNT = 48", TAB7)
 
     def test_page4_is_reachable_by_native_pages_and_existing_swipe_helper(self) -> None:
-        # Native category paging reads g_tab7_node.count (now 4) and the page
-        # property (0x0b) on each page.  No page-index cache is keyed to 3.
-        self.assertIn("static struct cmn_setting_node g_page_nodes[4];", TAB7)
-        self.assertIn("static void *g_tab7_page_ptrs[4] = {", TAB7)
+        # Native category paging reads g_tab7_node.count (now 6: 1..6) and the
+        # page property (0x0b) on each page.  No page-index cache is keyed to 3.
+        self.assertIn("static struct cmn_setting_node g_page_nodes[6];", TAB7)
+        self.assertIn("static void *g_tab7_page_ptrs[6] = {", TAB7)
         self.assertIn(
-            "zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 4, &g_tab7_props);",
+            'a7r3_file_exists("/tmp_bt/addon_sa_dof") ? 6 : 5, &g_tab7_props);',
             TAB7,
         )
-        self.assertIn("{ 0x0b, 1, 4u },", TAB7)
+        for n in (4, 5, 6):
+            self.assertIn("{ 0x0b, 1, %du }," % n, TAB7)
         # Touch left/right arrows in menu_touch only synthesize KEY_LEFT/RIGHT;
         # the native 4-page node tree handles the actual page wrap.  Horizontal
         # menu swipes are owned by gesture.c (fire_swipe -> KEY_LEFT/RIGHT),
@@ -817,8 +811,10 @@ class LutAutoscanRetry(unittest.TestCase):
         )
         self.assertLess(body.index("SDK_LUT_AUTOSCAN_TRY="), body.index("g_real_mlt_update(self)"))
         self.assertIn(
-            "if (!g_tab7_lut_autoscan_done && a7r3_lut_is_ready() && "
-            "a7r3_lut_count() <= 1 &&\n        g_tab7_lut_autoscan_tries < 8) {",
+            # touchfix candidate31: scan only after entering category 7.
+            "if (cur_cat_now == 7 && !g_tab7_lut_autoscan_done &&\n"
+            "        a7r3_lut_is_ready() && a7r3_lut_count() <= 1 &&\n"
+            "        g_tab7_lut_autoscan_tries < 8) {",
             body,
         )
         self.assertIn(
@@ -841,7 +837,7 @@ class LutAutoscanRetry(unittest.TestCase):
 
     def test_only_success_latches_done_and_syncs_counts(self) -> None:
         body = function_body(TAB7, "static int tab7_mlt_update_hook(void *self)")
-        block = body.split("if (!g_tab7_lut_autoscan_done", 1)[1].split(
+        block = body.split("if (cur_cat_now == 7 && !g_tab7_lut_autoscan_done", 1)[1].split(
             "T7_MARK(0x37);", 1
         )[0]
         self.assertEqual(block.count("g_tab7_lut_autoscan_done = 1;"), 2)

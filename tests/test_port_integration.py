@@ -217,7 +217,7 @@ class DisplayCalibrationPort(unittest.TestCase):
         self.assertIn('#include "a7r3_display_cal.h"', tab)
         self.assertIn("#define PROC_ID_EXT_DCAL_SUBMENU     0x7f2f", tab)
         self.assertIn("#define PROC_ID_EXT_DCAL_RESET       0x7f37", tab)
-        self.assertRegex(tab, r"#define\s+PROC_ID_EXT_MAX\s+0x7f48\b")
+        self.assertRegex(tab, r"#define\s+PROC_ID_EXT_MAX\s+0x7f72\b")
         self.assertIn("is_dcal_proc(proc_id) && !a7r3_display_cal_is_ready()", tab)
         self.assertIn("a7r3_display_cal_set_param(A7R3_DCAL_PARAM_TEMP", tab)
         self.assertIn("case PROC_ID_EXT_DCAL_RESET:", tab)
@@ -235,7 +235,7 @@ class DisplayCalibrationPort(unittest.TestCase):
     def test_lifecycle_tears_down_menu_before_dcal(self) -> None:
         life = read("local/a7r3a_lifecycle.h")
         self.assertIn("A7R3A_LIFE_DCAL", life)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x1fffffu", life)
+        self.assertIn("#define A7R3A_LIFE_ALL 0x7fffffu", life)
         order = life.split("static const unsigned A7R3A_TEARDOWN_ORDER[] = {", 1)[1]
         self.assertLess(order.index("A7R3A_LIFE_TAB7"), order.index("A7R3A_LIFE_DCAL"))
 
@@ -329,13 +329,25 @@ class EvDialPort(unittest.TestCase):
 
     def test_ev_hold_menu_row_wired_to_real_module_and_shield(self) -> None:
         tab = read("local/modules/a7r3_native_tab7.c")
-        self.assertIn("#define PROC_ID_EXT_EV_HOLD_KEY      0x7f25", tab)
-        self.assertIn("DECL_TOGGLE_ITEM(g_ev_hold_item, STR_SYN_EV_HOLD_T, STR_SYN_EV_HOLD_G, PROC_ID_EXT_EV_HOLD_KEY)", tab)
-        self.assertIn("zero_node(&g_p3_nodes[5], node_vptr, g_ev_hold_opt_ptrs, 9, &g_ev_hold_item_props);", tab)
+        # SA2 moved the row to the dedicated page 5 "操控与记忆" submenu.
+        self.assertRegex(tab, r"#define\s+PROC_ID_EXT_EV_HOLD_KEY\s+0x7f60\b")
+        self.assertIn(
+            "DECL_TOGGLE_ITEM(g_ev_hold_row,  STR_SYN_EV_HOLD_T,    STR_SYN_EV_HOLD_LIVE, PROC_ID_EXT_EV_HOLD_KEY)",
+            tab,
+        )
+        self.assertIn(
+            "zero_node(&g_p5_nodes[0], node_vptr, g_ev_hold_opt_ptrs, A7R3_EV_HOLD_COUNT, &g_ev_hold_row_props);",
+            tab,
+        )
         self.assertIn("case PROC_ID_EXT_EV_HOLD_KEY:", tab)
-        self.assertIn("!a7r3_ev_dial_is_ready() || !a7r3_input_get_ev_dial_shield()", tab)
+        self.assertIn("if (proc_id == PROC_ID_EXT_EV_HOLD_KEY)\n        return !a7r3_ev_dial_is_ready();", tab)
+        self.assertIn("a7r3_ev_dial_apply_hold_key(val);", tab)
         self.assertIn("a7r3_ev_dial_reset();", tab)
         self.assertIn("a7r3_ev_dial_get_hold_key()", tab)
+        # choosing a hold key auto-enables the physical EV shield (ev_dial.c)
+        ev = read("local/modules/a7r3_ev_dial.c")
+        self.assertIn("if (mode != A7R3_EV_HOLD_OFF && !a7r3_input_get_ev_dial_shield())", ev)
+        self.assertIn("a7r3_input_set_ev_dial_shield(1);", ev)
 
     def test_ev_hold_and_lut_view_shortcut_conflict_is_resolved(self) -> None:
         cfg = read("local/modules/a7r3_config.c")
@@ -391,7 +403,7 @@ class Lcd60ReadOnlyProbePort(unittest.TestCase):
         self.assertIn('a7r3_log_str("SDK_LCD60P_DISABLED\\n");', entry)
         life = read("local/a7r3a_lifecycle.h")
         self.assertIn("A7R3A_LIFE_LCD60PROBE = 1u << 20", life)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x1fffffu", life)
+        self.assertIn("#define A7R3A_LIFE_ALL 0x7fffffu", life)
         stubs = read("local/a7r3a_stubs.c")
         for sig in ("int  a7r3_lcd60_probe_install(void) { return -1; }",
                     "void a7r3_lcd60_probe_remove(void) {}",

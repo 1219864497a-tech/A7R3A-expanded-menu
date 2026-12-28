@@ -1,4 +1,5 @@
 #include "a7r3_native_tab7.h"
+#include "a7r3_focus_bracket.h"
 #include "a7r3_dual_hud.h"
 #include "a7r3_input.h"
 #include "a7r3_menu_touch.h"
@@ -11,11 +12,14 @@
 #include "a7r3_staple_track.h"
 #include "a7r3_perf_fix.h"
 #include "a7r3_wifi5g.h"
-#include "a7r3_ev_dial.h"
 #include "a7r3_display_cal.h"
 #include "a7r3_pb_wave.h"
-#include "a7r3_sys.h"
+#include "a7r3_shoot_assist.h"
+#include "a7r3_shoot_assist_core.h"
 extern int a7r3_frame_mask_is_ready(void);
+#include "a7r3_ev_dial.h"
+#include "a7r3_config.h"
+#include "a7r3_sys.h"
 
 /* crash breadcrumb: the last hook entered is logged by the SIGSEGV handler */
 extern volatile unsigned long g_a7r3a_mark;
@@ -98,8 +102,7 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_WIFI5G           0x7f21  /* V1.77: 5GHz Wi-Fi channel selector */
 #define PROC_ID_EXT_PB_WAVE          0x7f22  /* V1.80: playback luma waveform */
 #define PROC_ID_EXT_PBE_SUBMENU      0x7f23  /* V1.80: 相册显示增强 sub-menu */
-#define PROC_ID_EXT_MASK_SUBMENU     0x7f24  /* V1.81: A7R3A grid sub-menu (addon_grid) */
-#define PROC_ID_EXT_EV_HOLD_KEY      0x7f25  /* V1.81 opt-in: hold-key EV dial */
+#define PROC_ID_EXT_MASK_SUBMENU     0x7f24
 #define PROC_ID_EXT_DCAL_SUBMENU     0x7f2f
 #define PROC_ID_EXT_DCAL_ENABLE      0x7f30
 #define PROC_ID_EXT_DCAL_PRESET      0x7f31
@@ -120,17 +123,61 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_LUTDETAIL_CRISP   0x7f3e
 #define PROC_ID_EXT_LUTDETAIL_HI      0x7f3f
 #define PROC_ID_EXT_LUTDETAIL_ADJ_SUBMENU 0x7f40
-/* V1.83 (P1-1): dcal upgrade — new axes + live sidebar rows.  Must stay above
- * the LUT Detail block 0x7f38..0x7f40 and below nothing else (MAX updated). */
-#define PROC_ID_EXT_DCAL_HUE         0x7f41
-#define PROC_ID_EXT_DCAL_RGAIN       0x7f42
-#define PROC_ID_EXT_DCAL_GGAIN       0x7f43
-#define PROC_ID_EXT_DCAL_BGAIN       0x7f44
-#define PROC_ID_EXT_DCAL_OPEN        0x7f45
-#define PROC_ID_EXT_DCAL_SHORTCUT    0x7f46
-#define PROC_ID_EXT_DCAL_SIDE        0x7f47
-#define PROC_ID_EXT_DCAL_S1          0x7f48
-#define PROC_ID_EXT_MAX               0x7f48
+/* Shoot-assist (page 4): DOF stacking / Focus memory A-B / Timed BULB HDR */
+#define PROC_ID_EXT_SA_DOF_SUB        0x7f41  /* style-3 submenu roots */
+#define PROC_ID_EXT_SA_DOF_OPT        0x7f42
+#define PROC_ID_EXT_SA_STEP_OPT       0x7f43
+#define PROC_ID_EXT_SA_FMEM_SUB       0x7f44
+#define PROC_ID_EXT_SA_FMEM_SAVE_A    0x7f45
+#define PROC_ID_EXT_SA_FMEM_GO_A      0x7f46
+#define PROC_ID_EXT_SA_FMEM_SAVE_B    0x7f47
+#define PROC_ID_EXT_SA_FMEM_GO_B      0x7f48
+#define PROC_ID_EXT_SA_TB_SUB         0x7f49
+#define PROC_ID_EXT_SA_TB_SEC_OPT     0x7f4a
+#define PROC_ID_EXT_SA_TB_CUSTOM_IDX  0x7f4b
+#define PROC_ID_EXT_SA_TB_MODE        0x7f4c
+#define PROC_ID_EXT_SA_STOP_ALL       0x7f4d
+#define PROC_ID_EXT_SA_DOF_STOP       0x7f4e
+#define PROC_ID_EXT_SA_TB_STOP        0x7f4f
+/* SA2: A/B/C extensions on page 4, D/F controls on new page 5 (0x7f50..0x7f63). */
+#define PROC_ID_EXT_SA_DOF_ORDER      0x7f50
+#define PROC_ID_EXT_SA_PROGRESS       0x7f51
+#define PROC_ID_EXT_SA_IVL_SUB        0x7f52
+#define PROC_ID_EXT_SA_IVL_COUNT      0x7f53
+#define PROC_ID_EXT_SA_IVL_SEC        0x7f54
+#define PROC_ID_EXT_SA_IVL_GAP        0x7f55
+#define PROC_ID_EXT_SA_IVL_MF         0x7f56
+#define PROC_ID_EXT_SA_IVL_START      0x7f57
+#define PROC_ID_EXT_SA_IVL_STOP       0x7f58
+#define PROC_ID_EXT_SA_BRK_SUB        0x7f59
+#define PROC_ID_EXT_SA_BRK_MODE       0x7f5a
+#define PROC_ID_EXT_SA_BRK_EVSTEP     0x7f5b
+#define PROC_ID_EXT_SA_BRK_EVNUM      0x7f5c
+#define PROC_ID_EXT_SA_BRK_LNUM       0x7f5d
+#define PROC_ID_EXT_SA_BRK_START      0x7f5e
+#define PROC_ID_EXT_SA_BRK_STOP       0x7f5f
+#define PROC_ID_EXT_EV_HOLD_KEY       0x7f60
+#define PROC_ID_EXT_CFG_AUTOSAVE      0x7f61
+#define PROC_ID_EXT_CFG_SAVE_NOW      0x7f62
+#define PROC_ID_EXT_SA_RESET_DEFAULT  0x7f63
+/* P1-1 dcal upgrade (kept from the V1.82/V1.83 tree, above the SA2 block). */
+#define PROC_ID_EXT_DCAL_HUE         0x7f64
+#define PROC_ID_EXT_DCAL_RGAIN       0x7f65
+#define PROC_ID_EXT_DCAL_GGAIN       0x7f66
+#define PROC_ID_EXT_DCAL_BGAIN       0x7f67
+#define PROC_ID_EXT_DCAL_OPEN        0x7f68
+#define PROC_ID_EXT_DCAL_SHORTCUT    0x7f69
+#define PROC_ID_EXT_DCAL_SIDE        0x7f6a
+#define PROC_ID_EXT_DCAL_S1          0x7f6b
+/* Old R3 v3.1 focus-bracket menu (从 worktree 并入当前分支). */
+#define PROC_ID_EXT_FB_SUBMENU       0x7f6c
+#define PROC_ID_EXT_FB_START         0x7f6d
+#define PROC_ID_EXT_FB_SHOTS         0x7f6e
+#define PROC_ID_EXT_FB_STEP          0x7f6f
+#define PROC_ID_EXT_FB_DIR           0x7f70
+#define PROC_ID_EXT_FB_RETURN        0x7f71
+#define PROC_ID_EXT_FB_GROUP         0x7f72
+#define PROC_ID_EXT_MAX               0x7f72
 
 /* Custom synthetic string resource IDs */
 #define STR_SYN_BASE              0x7f010000u
@@ -197,7 +244,7 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_LUT_STR_BASE      0x7f010180u /* 20 items: 10%..200% (V1.50) */
 #define STR_SYN_LUT_LVL_BASE      0x7f010050u /* 13 items: -6..+6 (all level axes) */
 #define STR_SYN_LUT_FADE_BASE     0x7f010060u /* 10 items: 0..9 */
-#define STR_SYN_SFX_ITEM_BASE     0x7f010080u /* up to 17 SFX items */
+#define STR_SYN_SFX_ITEM_BASE     0x7f010080u /* up to 64 SFX items (0x80..0xbf) */
 #define STR_SYN_LUT_ITEM_BASE     0x7f010100u /* 64 LUT rows: 0x100..0x140 is taken */
 #define STR_SYN_LUT_PACK_T        0x7f0101a0u /* "SD 卡 LUT 包" */
 #define STR_SYN_LUT_PACK_G        0x7f0101a1u
@@ -264,9 +311,9 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_PBWAVE_WHITE      0x7f0101c5u
 
 /* Shown by that row; keep in sync with VERSION.txt. */
-#define A7R3A_BUILD_VERSION       "V1.82"
+#define A7R3A_BUILD_VERSION       "V1.80+SA2"
 
-/* V1.81: opt-in screen calibration sub-menu (/tmp_bt/addon_dcal). */
+/* V1.81: screen calibration sub-menu (display_cal). */
 #define STR_SYN_DCAL_SUB_T        0x7f010200u
 #define STR_SYN_DCAL_SUB_G        0x7f010201u
 #define STR_SYN_DCAL_ENABLE_T     0x7f010202u
@@ -287,13 +334,10 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_DCAL_RESET_G      0x7f010211u
 #define STR_SYN_DCAL_PRESET_BASE  0x7f010220u /* 6 preset names */
 #define STR_SYN_DCAL_LVL_BASE     0x7f010240u /* 61 levels: -30..+30 */
-#define STR_SYN_EV_HOLD_T         0x7f010300u
-#define STR_SYN_EV_HOLD_G         0x7f010301u
-#define STR_SYN_EV_HOLD_BASE      0x7f010320u /* 9 modes */
 
 /* V1.82: LUT Detail menu strings.  DCAL's level labels end at 0x27c, so this
  * block takes 0x280..0x2c3 and stays clear of the LUT row block (0x100..0x140),
- * the strength/pack/PBE/EV blocks and every other synthetic range. */
+ * the strength/pack/PBE blocks and every other synthetic range. */
 #define STR_SYN_LUTDET_T          0x7f010280u
 #define STR_SYN_LUTDET_G          0x7f010281u
 #define STR_SYN_LUTDET_ADJ_T      0x7f010282u
@@ -321,9 +365,7 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_LUTDET_CRISP_BASE 0x7f0102b7u /* 8: 0..7 */
 #define STR_SYN_LUTDET_HI_BASE    0x7f0102bfu /* 5: 0..4 */
 
-/* V1.83 (P1-1): dcal upgrade strings.  The LUT Detail block occupies
- * 0x7f010280..0x7f0102c3; this block starts at 0x2c4 and ends at 0x2dc, well
- * below the EV hold block at 0x300. */
+/* P1-1 dcal upgrade strings (0x2c4..0x2dc; below the SA2 blocks at 0x300+). */
 #define STR_SYN_DCAL_HUE_T        0x7f0102c4u
 #define STR_SYN_DCAL_HUE_G        0x7f0102c5u
 #define STR_SYN_DCAL_RGAIN_T      0x7f0102c6u
@@ -343,9 +385,125 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_DCAL_KEY_BASE     0x7f0102d4u /* 7 shortcut labels */
 #define STR_SYN_DCAL_SIDE_BASE    0x7f0102dbu /* 2 side labels */
 
-static const char *const g_ev_hold_labels[9] = {
-    "关闭", "Fn", "MENU", "C1", "C2", "C3", "C4", "AEL", "录像键"
-};
+/* R3 v3.1 focus-bracket submenu (0x1d4..0x1f5; free window in this tree). */
+#define STR_SYN_FB_SUB_T          0x7f0101d4u
+#define STR_SYN_FB_SUB_G          0x7f0101d5u
+#define STR_SYN_FB_START_T        0x7f0101d6u
+#define STR_SYN_FB_START_G        0x7f0101d7u
+#define STR_SYN_FB_SHOTS_T        0x7f0101d8u
+#define STR_SYN_FB_SHOTS_G        0x7f0101d9u
+#define STR_SYN_FB_STEP_T         0x7f0101dau
+#define STR_SYN_FB_STEP_G         0x7f0101dbu
+#define STR_SYN_FB_DIR_T          0x7f0101dcu
+#define STR_SYN_FB_DIR_G          0x7f0101ddu
+#define STR_SYN_FB_DIR_FAR        0x7f0101deu
+#define STR_SYN_FB_DIR_NEAR       0x7f0101dfu
+#define STR_SYN_FB_RET_T          0x7f0101e0u
+#define STR_SYN_FB_RET_G          0x7f0101e1u
+#define STR_SYN_FB_SHOTS_BASE     0x7f0101e2u /* 8 items: 3..99 */
+#define STR_SYN_FB_STEP_BASE      0x7f0101eau /* 10 items: 1..10 */
+#define STR_SYN_FB_GRP_T          0x7f0101f4u
+#define STR_SYN_FB_GRP_G          0x7f0101f5u
+
+/* Shoot-assist (Tab7 page 4): 0x7f010300..0x7f0103f4 (tab7_text_setstr_hook
+ * range limit raised from 0x7f0102ff to 0x7f0103ff). */
+#define STR_SYN_SA_DOF_SUB_T      0x7f010300u
+#define STR_SYN_SA_DOF_SUB_G      0x7f010301u
+#define STR_SYN_SA_DOF_OPT_T      0x7f010302u
+#define STR_SYN_SA_STEP_T         0x7f010303u
+#define STR_SYN_SA_STEP_G         0x7f010304u
+#define STR_SYN_SA_DOF_STOP_T     0x7f010305u
+#define STR_SYN_SA_FMEM_SUB_T     0x7f010306u
+#define STR_SYN_SA_FMEM_SUB_G     0x7f010307u
+#define STR_SYN_SA_FMEM_SAVE_A_T  0x7f010308u
+#define STR_SYN_SA_FMEM_GO_A_T    0x7f010309u
+#define STR_SYN_SA_FMEM_SAVE_B_T  0x7f01030au
+#define STR_SYN_SA_FMEM_GO_B_T    0x7f01030bu
+#define STR_SYN_SA_TB_SUB_T       0x7f01030cu
+#define STR_SYN_SA_TB_SEC_T       0x7f01030du
+#define STR_SYN_SA_TB_SEC_G       0x7f01030eu
+#define STR_SYN_SA_TB_CUST_T      0x7f01030fu
+#define STR_SYN_SA_TB_CUST_G      0x7f010310u
+#define STR_SYN_SA_TB_MODE_T      0x7f010311u
+#define STR_SYN_SA_TB_MODE_G      0x7f010312u
+#define STR_SYN_SA_TB_STOP_T      0x7f010313u
+#define STR_SYN_SA_STOP_ALL_T     0x7f010314u
+#define STR_SYN_SA_STOP_ALL_G     0x7f010315u
+
+#define STR_SYN_SA_DOF_OPT_BASE   0x7f010330u /* 8 items: 0x330..0x337 */
+#define STR_SYN_SA_STEP_OPT_BASE  0x7f010338u /* 3 items: 0x338..0x33a */
+#define STR_SYN_SA_TB_SEC_BASE    0x7f010340u /* 14 items: 0x340..0x34d */
+#define STR_SYN_SA_TB_CUST_BASE   0x7f010350u /* 33 items: 0x350..0x370 */
+#define STR_SYN_SA_TB_MODE_BASE   0x7f010380u /* 3 items: 0x380..0x382 */
+
+/* Dynamic guide strings: resolved at lookup time from sa_core live state. */
+#define STR_SYN_SA_DOF_LIVE       0x7f0103f0u
+#define STR_SYN_SA_FMEM_A_LIVE    0x7f0103f1u
+#define STR_SYN_SA_FMEM_B_LIVE    0x7f0103f2u
+#define STR_SYN_SA_TB_LIVE        0x7f0103f3u
+#define STR_SYN_SA_STATUS_MSG     0x7f0103f4u
+
+/* SA2 synthetic strings: 0x7f010400..0x7f01043f fixed titles/guides,
+ * 0x7f010440..0x7f010443 dynamic guides, 0x7f010450..0x7f010488 option labels.
+ * tab7_text_setstr_hook upper bound raised to 0x7f0107ff. */
+#define STR_SYN_TAB5_TITLE        0x7f010400u
+#define STR_SYN_SA_DOF_ORDER_T    0x7f010401u
+#define STR_SYN_SA_DOF_ORDER_G    0x7f010402u
+#define STR_SYN_SA_PROG_T         0x7f010403u
+#define STR_SYN_SA_PROG_G         0x7f010404u
+#define STR_SYN_SA_IVL_SUB_T      0x7f010405u
+#define STR_SYN_SA_IVL_SUB_G      0x7f010406u
+#define STR_SYN_SA_IVL_COUNT_T    0x7f010407u
+#define STR_SYN_SA_IVL_SEC_T      0x7f010408u
+#define STR_SYN_SA_IVL_SEC_G      0x7f010409u
+#define STR_SYN_SA_IVL_GAP_T      0x7f01040au
+#define STR_SYN_SA_IVL_GAP_G      0x7f01040bu
+#define STR_SYN_SA_IVL_MF_T       0x7f01040cu
+#define STR_SYN_SA_IVL_MF_G       0x7f01040du
+#define STR_SYN_SA_IVL_START_T    0x7f01040eu
+#define STR_SYN_SA_IVL_START_G    0x7f01040fu
+#define STR_SYN_SA_IVL_STOP_T     0x7f010410u
+#define STR_SYN_SA_BRK_SUB_T      0x7f010411u
+#define STR_SYN_SA_BRK_SUB_G      0x7f010412u
+#define STR_SYN_SA_BRK_MODE_T     0x7f010413u
+#define STR_SYN_SA_BRK_MODE_G     0x7f010414u
+#define STR_SYN_SA_BRK_STEP_T     0x7f010415u
+#define STR_SYN_SA_BRK_STEP_G     0x7f010416u
+#define STR_SYN_SA_BRK_ENUM_T     0x7f010417u
+#define STR_SYN_SA_BRK_ENUM_G     0x7f010418u
+#define STR_SYN_SA_BRK_LNUM_T     0x7f010419u
+#define STR_SYN_SA_BRK_LNUM_G     0x7f01041au
+#define STR_SYN_SA_BRK_START_T    0x7f01041bu
+#define STR_SYN_SA_BRK_START_G    0x7f01041cu
+#define STR_SYN_SA_BRK_STOP_T     0x7f01041du
+#define STR_SYN_EV_HOLD_T         0x7f01041eu
+#define STR_SYN_EV_HOLD_G         0x7f01041fu
+#define STR_SYN_CFG_AUTO_T        0x7f010420u
+#define STR_SYN_CFG_AUTO_G        0x7f010421u
+#define STR_SYN_CFG_SAVE_T        0x7f010422u
+#define STR_SYN_CFG_SAVE_G        0x7f010423u
+#define STR_SYN_SA_RESET_T        0x7f010424u
+#define STR_SYN_SA_RESET_G        0x7f010425u
+#define STR_SYN_SA_ONOFF_G        0x7f010426u
+
+#define STR_SYN_EV_HOLD_LIVE      0x7f010440u
+#define STR_SYN_CFG_LIVE          0x7f010441u
+#define STR_SYN_SA_BRK_LIVE       0x7f010442u
+#define STR_SYN_SA_IVL_LIVE       0x7f010443u
+
+#define STR_SYN_SA_DOF_ORDER_BASE 0x7f010450u /* 3: 0x450..0x452 */
+#define STR_SYN_SA_ONOFF_BASE     0x7f010453u /* 2: 0x453..0x454 (idx=value: 0=off, 1=on) */
+#define STR_SYN_SA_IVL_COUNT_BASE 0x7f010455u /* 7: 0x455..0x45b */
+#define STR_SYN_SA_IVL_SEC_BASE   0x7f01045cu /* 11: 0x45c..0x466 */
+#define STR_SYN_SA_IVL_GAP_BASE   0x7f010467u /* 7: 0x467..0x46d */
+#define STR_SYN_SA_BRK_MODE_BASE  0x7f01046eu /* 2: 0x46e..0x46f */
+#define STR_SYN_SA_BRK_STEP_BASE  0x7f010470u /* 3: 0x470..0x472 */
+#define STR_SYN_SA_BRK_ENUM_BASE  0x7f010473u /* 3: 0x473..0x475 */
+#define STR_SYN_SA_BRK_LNUM_BASE  0x7f010476u /* 4: 0x476..0x479 */
+#define STR_SYN_SA_BRK_START_BASE 0x7f01047au /* 2: 0x47a..0x47b */
+#define STR_SYN_SA_IVL_START_BASE 0x7f01047cu /* 2: 0x47c..0x47d */
+#define STR_SYN_EV_HOLD_BASE      0x7f01047eu /* 9: 0x47e..0x486 */
+#define STR_SYN_SA_RESET_BASE     0x7f010487u /* 2: 0x487..0x488 */
 
 static const char *const g_dcal_lvl_labels[61] = {
     "-30", "-29", "-28", "-27", "-26", "-25", "-24", "-23", "-22", "-21", "-20", "-19", "-18", "-17", "-16", "-15", "-14", "-13", "-12", "-11", "-10", "-9", "-8", "-7", "-6", "-5", "-4", "-3", "-2", "-1", "+0", "+1", "+2", "+3", "+4", "+5", "+6", "+7", "+8", "+9", "+10", "+11", "+12", "+13", "+14", "+15", "+16", "+17", "+18", "+19", "+20", "+21", "+22", "+23", "+24", "+25", "+26", "+27", "+28", "+29", "+30",
@@ -517,14 +675,27 @@ static const struct cmn_setting_prop_rec g_page3_recs[] = {
 };
 static const struct cmn_setting_props g_page3_props = { g_page3_recs, 3 };
 
-/* V1.82: Tab7 page 4 — the dedicated single-row entry for LUT细节.  It lives
- * on its own page because page 3 is already full (six rows) in this tree. */
 static const struct cmn_setting_prop_rec g_page4_recs[] = {
     { 0x00, 0, STR_SYN_TAB_TITLE },
     { 0x06, 0, STR_SYN_TAB_TITLE },
     { 0x0b, 1, 4u },
 };
 static const struct cmn_setting_props g_page4_props = { g_page4_recs, 3 };
+
+static const struct cmn_setting_prop_rec g_page5_recs[] = {
+    { 0x00, 0, STR_SYN_TAB5_TITLE },
+    { 0x06, 0, STR_SYN_TAB5_TITLE },
+    { 0x0b, 1, 5u },
+};
+static const struct cmn_setting_props g_page5_props = { g_page5_recs, 3 };
+
+/* Old R3 focus bracket: its own page 6 (single categorized submenu entry). */
+static const struct cmn_setting_prop_rec g_page6_recs[] = {
+    { 0x00, 0, STR_SYN_TAB_TITLE },
+    { 0x06, 0, STR_SYN_TAB_TITLE },
+    { 0x0b, 1, 6u },
+};
+static const struct cmn_setting_props g_page6_props = { g_page6_recs, 3 };
 
 /* A7R3A: sub-menu page. The firmware renders a style-3 item as a native
  * PAS_MenuListCategorizedItem and lists this page's children. */
@@ -590,7 +761,6 @@ DECL_TOGGLE_ITEM(g_p2_rst,    STR_SYN_RESET_T,      STR_SYN_RESET_G,      PROC_I
 DECL_EXEC_ITEM  (g_p2_ver,    STR_SYN_VER_T,        STR_SYN_VER_G,        PROC_ID_EXT_VERSION)
 /* V1.77: 5GHz Wi-Fi channel selector (upstream v3.10 a7r3_wifi5g). */
 DECL_TOGGLE_ITEM(g_p2_wifi5g, STR_SYN_WIFI5G_T,     STR_SYN_WIFI5G_G,     PROC_ID_EXT_WIFI5G)
-DECL_TOGGLE_ITEM(g_ev_hold_item, STR_SYN_EV_HOLD_T, STR_SYN_EV_HOLD_G, PROC_ID_EXT_EV_HOLD_KEY)
 
 /* V1.80: 相册显示增强 —— 第 1 页第 3 行改成一个二级菜单（相册焦点 + 波形图），
  * 与上游结构一致：原来那一行「回放对焦」变成菜单里的第 1 项。 */
@@ -602,11 +772,54 @@ DECL_SUBMENU_ITEM(g_sub_mask_root, STR_SYN_MASK_T, STR_SYN_MASK_G, PROC_ID_EXT_M
 DECL_SUBMENU_ITEM(g_sub_sfx_root, STR_SYN_SFX_SUB_T, STR_SYN_SFX_SUB_G, PROC_ID_EXT_SFX_SUBMENU)
 DECL_SUBMENU_ITEM(g_sub_lut_root, STR_SYN_LUT_SUB_T, STR_SYN_LUT_SUB_G, PROC_ID_EXT_LUT_SUBMENU)
 DECL_SUBMENU_ITEM(g_sub_dcal_root, STR_SYN_DCAL_SUB_T, STR_SYN_DCAL_SUB_G, PROC_ID_EXT_DCAL_SUBMENU)
-/* V1.82: independent LUT 细节 submenu (2 pages: 4 fields + 3 fields). */
+/* V1.82: LUT 细节 submenu and its nested 详细调节 submenu (both one page). */
 DECL_SUBMENU_ITEM(g_sub_lut_detail_root, STR_SYN_LUTDET_T, STR_SYN_LUTDET_G, PROC_ID_EXT_LUTDETAIL_SUBMENU)
 DECL_SUBMENU_ITEM(g_sub_lut_detail_adj_root, STR_SYN_LUTDET_ADJ_T, STR_SYN_LUTDET_ADJ_G, PROC_ID_EXT_LUTDETAIL_ADJ_SUBMENU)
 
-/* V1.81: screen calibration rows (menu pages 1/2 of the sub-menu). */
+/* Shoot-assist page 4 (Tab7 第 4 页) */
+DECL_SUBMENU_ITEM(g_sa_sub_dof,  STR_SYN_SA_DOF_SUB_T,  STR_SYN_SA_DOF_SUB_G,  PROC_ID_EXT_SA_DOF_SUB)
+DECL_SUBMENU_ITEM(g_sa_sub_fm,   STR_SYN_SA_FMEM_SUB_T, STR_SYN_SA_FMEM_SUB_G, PROC_ID_EXT_SA_FMEM_SUB)
+DECL_SUBMENU_ITEM(g_sa_sub_tb,   STR_SYN_SA_TB_SUB_T,   STR_SYN_SA_TB_LIVE,   PROC_ID_EXT_SA_TB_SUB)
+DECL_TOGGLE_ITEM (g_sa_dof_opt_row,  STR_SYN_SA_DOF_OPT_T,  STR_SYN_SA_DOF_LIVE,   PROC_ID_EXT_SA_DOF_OPT)
+DECL_TOGGLE_ITEM (g_sa_step_row,     STR_SYN_SA_STEP_T,     STR_SYN_SA_STEP_G,     PROC_ID_EXT_SA_STEP_OPT)
+DECL_EXEC_ITEM   (g_sa_dof_stop,     STR_SYN_SA_DOF_STOP_T, STR_SYN_SA_DOF_LIVE,   PROC_ID_EXT_SA_DOF_STOP)
+DECL_EXEC_ITEM   (g_sa_fm_sava,      STR_SYN_SA_FMEM_SAVE_A_T, STR_SYN_SA_FMEM_A_LIVE, PROC_ID_EXT_SA_FMEM_SAVE_A)
+DECL_EXEC_ITEM   (g_sa_fm_goa,       STR_SYN_SA_FMEM_GO_A_T,   STR_SYN_SA_STATUS_MSG,  PROC_ID_EXT_SA_FMEM_GO_A)
+DECL_EXEC_ITEM   (g_sa_fm_savb,      STR_SYN_SA_FMEM_SAVE_B_T, STR_SYN_SA_FMEM_B_LIVE, PROC_ID_EXT_SA_FMEM_SAVE_B)
+DECL_EXEC_ITEM   (g_sa_fm_gob,       STR_SYN_SA_FMEM_GO_B_T,   STR_SYN_SA_STATUS_MSG,  PROC_ID_EXT_SA_FMEM_GO_B)
+DECL_TOGGLE_ITEM (g_sa_tb_sec_row,   STR_SYN_SA_TB_SEC_T,   STR_SYN_SA_TB_SEC_G,   PROC_ID_EXT_SA_TB_SEC_OPT)
+DECL_TOGGLE_ITEM (g_sa_tb_cust_row,  STR_SYN_SA_TB_CUST_T,  STR_SYN_SA_TB_CUST_G,  PROC_ID_EXT_SA_TB_CUSTOM_IDX)
+DECL_TOGGLE_ITEM (g_sa_tb_mode_row,  STR_SYN_SA_TB_MODE_T,  STR_SYN_SA_TB_MODE_G,  PROC_ID_EXT_SA_TB_MODE)
+DECL_EXEC_ITEM   (g_sa_tb_stop,  STR_SYN_SA_TB_STOP_T,  STR_SYN_SA_TB_LIVE,    PROC_ID_EXT_SA_TB_STOP)
+DECL_EXEC_ITEM   (g_sa_stop_all, STR_SYN_SA_STOP_ALL_T, STR_SYN_SA_STATUS_MSG, PROC_ID_EXT_SA_STOP_ALL)
+
+/* SA2 page 4 additions: DOF order/progress, interval timer, EV/LUT bracketing */
+DECL_TOGGLE_ITEM (g_sa_dof_order_row, STR_SYN_SA_DOF_ORDER_T, STR_SYN_SA_DOF_ORDER_G, PROC_ID_EXT_SA_DOF_ORDER)
+DECL_TOGGLE_ITEM (g_sa_prog_row,      STR_SYN_SA_PROG_T,      STR_SYN_SA_PROG_G,      PROC_ID_EXT_SA_PROGRESS)
+DECL_SUBMENU_ITEM(g_sa_sub_ivl,  STR_SYN_SA_IVL_SUB_T,  STR_SYN_SA_IVL_LIVE, PROC_ID_EXT_SA_IVL_SUB)
+DECL_TOGGLE_ITEM (g_sa_ivl_count_row, STR_SYN_SA_IVL_COUNT_T, STR_SYN_SA_IVL_LIVE,     PROC_ID_EXT_SA_IVL_COUNT)
+DECL_TOGGLE_ITEM (g_sa_ivl_sec_row,   STR_SYN_SA_IVL_SEC_T,   STR_SYN_SA_IVL_SEC_G,    PROC_ID_EXT_SA_IVL_SEC)
+DECL_TOGGLE_ITEM (g_sa_ivl_gap_row,   STR_SYN_SA_IVL_GAP_T,   STR_SYN_SA_IVL_GAP_G,    PROC_ID_EXT_SA_IVL_GAP)
+DECL_TOGGLE_ITEM (g_sa_ivl_mf_row,    STR_SYN_SA_IVL_MF_T,    STR_SYN_SA_IVL_MF_G,     PROC_ID_EXT_SA_IVL_MF)
+DECL_TOGGLE_ITEM (g_sa_ivl_start_row, STR_SYN_SA_IVL_START_T, STR_SYN_SA_IVL_LIVE,     PROC_ID_EXT_SA_IVL_START)
+DECL_EXEC_ITEM   (g_sa_ivl_stop_row,  STR_SYN_SA_IVL_STOP_T,  STR_SYN_SA_IVL_LIVE,     PROC_ID_EXT_SA_IVL_STOP)
+
+DECL_SUBMENU_ITEM(g_sa_sub_brk,  STR_SYN_SA_BRK_SUB_T,  STR_SYN_SA_BRK_LIVE, PROC_ID_EXT_SA_BRK_SUB)
+DECL_TOGGLE_ITEM (g_sa_brk_mode_row,  STR_SYN_SA_BRK_MODE_T,  STR_SYN_SA_BRK_LIVE,      PROC_ID_EXT_SA_BRK_MODE)
+DECL_TOGGLE_ITEM (g_sa_brk_step_row,  STR_SYN_SA_BRK_STEP_T,  STR_SYN_SA_BRK_STEP_G,    PROC_ID_EXT_SA_BRK_EVSTEP)
+DECL_TOGGLE_ITEM (g_sa_brk_enum_row,  STR_SYN_SA_BRK_ENUM_T,  STR_SYN_SA_BRK_LIVE,      PROC_ID_EXT_SA_BRK_EVNUM)
+DECL_TOGGLE_ITEM (g_sa_brk_lnum_row,  STR_SYN_SA_BRK_LNUM_T,  STR_SYN_SA_BRK_LNUM_G,    PROC_ID_EXT_SA_BRK_LNUM)
+DECL_TOGGLE_ITEM (g_sa_brk_start_row, STR_SYN_SA_BRK_START_T, STR_SYN_SA_BRK_LIVE,      PROC_ID_EXT_SA_BRK_START)
+DECL_EXEC_ITEM   (g_sa_brk_stop_row,  STR_SYN_SA_BRK_STOP_T,  STR_SYN_SA_BRK_LIVE,      PROC_ID_EXT_SA_BRK_STOP)
+
+/* SA2 page 5: EV Hold + physical dial shield + SD config persistence */
+DECL_TOGGLE_ITEM(g_p5_evsh_row,  STR_SYN_EV_SHIELD_T,  STR_SYN_EV_SHIELD_G, PROC_ID_EXT_EV_SHIELD)
+DECL_TOGGLE_ITEM(g_ev_hold_row,  STR_SYN_EV_HOLD_T,    STR_SYN_EV_HOLD_LIVE, PROC_ID_EXT_EV_HOLD_KEY)
+DECL_TOGGLE_ITEM(g_cfg_auto_row, STR_SYN_CFG_AUTO_T,   STR_SYN_CFG_LIVE,    PROC_ID_EXT_CFG_AUTOSAVE)
+DECL_EXEC_ITEM  (g_cfg_save_row, STR_SYN_CFG_SAVE_T,   STR_SYN_CFG_LIVE,    PROC_ID_EXT_CFG_SAVE_NOW)
+DECL_TOGGLE_ITEM(g_sa_reset_row, STR_SYN_SA_RESET_T,   STR_SYN_SA_RESET_G,  PROC_ID_EXT_SA_RESET_DEFAULT)
+
+/* V1.81: screen calibration rows (menu pages 1/2) */
 DECL_TOGGLE_ITEM(g_dcal_enable, STR_SYN_DCAL_ENABLE_T, STR_SYN_DCAL_ENABLE_G, PROC_ID_EXT_DCAL_ENABLE)
 DECL_TOGGLE_ITEM(g_dcal_preset, STR_SYN_DCAL_PRESET_T, STR_SYN_DCAL_PRESET_G, PROC_ID_EXT_DCAL_PRESET)
 DECL_TOGGLE_ITEM(g_dcal_temp,   STR_SYN_DCAL_TEMP_T,   STR_SYN_DCAL_TEMP_G,   PROC_ID_EXT_DCAL_TEMP)
@@ -615,7 +828,7 @@ DECL_TOGGLE_ITEM(g_dcal_sat,    STR_SYN_DCAL_SAT_T,    STR_SYN_DCAL_SAT_G,    PR
 DECL_TOGGLE_ITEM(g_dcal_con,    STR_SYN_DCAL_CONTRAST_T, STR_SYN_DCAL_CONTRAST_G, PROC_ID_EXT_DCAL_CONTRAST)
 DECL_TOGGLE_ITEM(g_dcal_gamma,  STR_SYN_DCAL_GAMMA_T,  STR_SYN_DCAL_GAMMA_G,  PROC_ID_EXT_DCAL_GAMMA)
 DECL_EXEC_ITEM  (g_dcal_reset,  STR_SYN_DCAL_RESET_T,  STR_SYN_DCAL_RESET_G,  PROC_ID_EXT_DCAL_RESET)
-/* V1.83 (P1-1): new axes + live sidebar rows. */
+/* P1-1: new axes + live sidebar rows. */
 DECL_TOGGLE_ITEM(g_dcal_hue,   STR_SYN_DCAL_HUE_T,   STR_SYN_DCAL_HUE_G,   PROC_ID_EXT_DCAL_HUE)
 DECL_TOGGLE_ITEM(g_dcal_rgain, STR_SYN_DCAL_RGAIN_T, STR_SYN_DCAL_RGAIN_G, PROC_ID_EXT_DCAL_RGAIN)
 DECL_TOGGLE_ITEM(g_dcal_ggain, STR_SYN_DCAL_GGAIN_T, STR_SYN_DCAL_GGAIN_G, PROC_ID_EXT_DCAL_GGAIN)
@@ -624,6 +837,15 @@ DECL_EXEC_ITEM  (g_dcal_open,  STR_SYN_DCAL_OPEN_T,  STR_SYN_DCAL_OPEN_G,  PROC_
 DECL_TOGGLE_ITEM(g_dcal_key,   STR_SYN_DCAL_KEY_T,   STR_SYN_DCAL_KEY_G,   PROC_ID_EXT_DCAL_SHORTCUT)
 DECL_TOGGLE_ITEM(g_dcal_side,  STR_SYN_DCAL_SIDE_T,  STR_SYN_DCAL_SIDE_G,  PROC_ID_EXT_DCAL_SIDE)
 DECL_TOGGLE_ITEM(g_dcal_s1,    STR_SYN_DCAL_S1_T,    STR_SYN_DCAL_S1_G,    PROC_ID_EXT_DCAL_S1)
+
+/* Old R3 v3.1 focus-bracket submenu rows (own Tab7 page 6 in this tree). */
+DECL_SUBMENU_ITEM(g_sub_fb_root, STR_SYN_FB_SUB_T, STR_SYN_FB_SUB_G, PROC_ID_EXT_FB_SUBMENU)
+DECL_EXEC_ITEM  (g_fb_start, STR_SYN_FB_START_T, STR_SYN_FB_START_G, PROC_ID_EXT_FB_START)
+DECL_TOGGLE_ITEM(g_fb_shots, STR_SYN_FB_SHOTS_T, STR_SYN_FB_SHOTS_G, PROC_ID_EXT_FB_SHOTS)
+DECL_TOGGLE_ITEM(g_fb_step,  STR_SYN_FB_STEP_T,  STR_SYN_FB_STEP_G,  PROC_ID_EXT_FB_STEP)
+DECL_TOGGLE_ITEM(g_fb_dir,   STR_SYN_FB_DIR_T,   STR_SYN_FB_DIR_G,   PROC_ID_EXT_FB_DIR)
+DECL_TOGGLE_ITEM(g_fb_ret,   STR_SYN_FB_RET_T,   STR_SYN_FB_RET_G,   PROC_ID_EXT_FB_RETURN)
+DECL_TOGGLE_ITEM(g_fb_grp,   STR_SYN_FB_GRP_T,   STR_SYN_FB_GRP_G,   PROC_ID_EXT_FB_GROUP)
 
 DECL_TOGGLE_ITEM(g_p3_lut_pack, STR_SYN_LUT_PACK_T, STR_SYN_LUT_PACK_G, PROC_ID_EXT_LUT_PACK)
 DECL_TOGGLE_ITEM(g_p3_lut_sel,  STR_SYN_LUT_SEL_T,  STR_SYN_LUT_SEL_G,  PROC_ID_EXT_LUT_SELECT)
@@ -706,6 +928,13 @@ DECL_OPT_REC(g_opt_dcal_off, SONY_STR_OFF, STR_SYN_DCAL_ENABLE_G, SONY_ICON_OFF,
 /* P1-1: dcal sidebar half-press exit options (0 = on, 1 = off), like LUT. */
 DECL_OPT_REC(g_opt_dcal_s1_on,  SONY_STR_ON,  STR_SYN_DCAL_S1_G, SONY_ICON_ON,  SONY_STAT_ON,  0u)
 DECL_OPT_REC(g_opt_dcal_s1_off, SONY_STR_OFF, STR_SYN_DCAL_S1_G, SONY_ICON_OFF, SONY_STAT_OFF, 1u)
+/* Focus bracket booleans: option index 0 = ON, 1 = OFF. */
+DECL_OPT_REC(g_opt_on_fb_ret,   SONY_STR_ON,  STR_SYN_FB_RET_G, SONY_ICON_ON,  SONY_STAT_ON,  0u)
+DECL_OPT_REC(g_opt_off_fb_ret,  SONY_STR_OFF, STR_SYN_FB_RET_G, SONY_ICON_OFF, SONY_STAT_OFF, 1u)
+DECL_OPT_REC(g_opt_on_fb_grp,   SONY_STR_ON,  STR_SYN_FB_GRP_G, SONY_ICON_ON,  SONY_STAT_ON,  0u)
+DECL_OPT_REC(g_opt_off_fb_grp,  SONY_STR_OFF, STR_SYN_FB_GRP_G, SONY_ICON_OFF, SONY_STAT_OFF, 1u)
+DECL_OPT_REC(g_opt_fb_dir_far,  STR_SYN_FB_DIR_FAR,  STR_SYN_FB_DIR_G, 0u, 0u, 0u)
+DECL_OPT_REC(g_opt_fb_dir_near, STR_SYN_FB_DIR_NEAR, STR_SYN_FB_DIR_G, 0u, 0u, 1u)
 
 /* V1.80: 相册波形颜色（0=关闭, 1=绿色, 2=白色） */
 DECL_OPT_REC(g_opt_pbwave_m0, STR_SYN_SFX_MODE_OFF,  STR_SYN_PBWAVE_G, 0u, 0u, 0u)
@@ -804,10 +1033,28 @@ static struct cmn_setting_node g_dcal_sideopt_nodes[2];
 static void *g_dcal_sideopt_ptrs[2];
 static struct cmn_setting_node g_dcal_s1_nodes[2];
 static void *g_dcal_s1_ptrs[2] = { &g_dcal_s1_nodes[0], &g_dcal_s1_nodes[1] };
-static struct cmn_setting_prop_rec g_ev_hold_opt_recs[9][8];
-static struct cmn_setting_props g_ev_hold_opt_props[9];
-static struct cmn_setting_node g_ev_hold_opt_nodes[9];
-static void *g_ev_hold_opt_ptrs[9];
+/* R3 v3.1 focus-bracket submenu dynamic option tables. */
+static struct cmn_setting_prop_rec g_fb_shots_opt_recs[A7R3_FB_SHOTS_COUNT][8];
+static struct cmn_setting_props g_fb_shots_opt_props[A7R3_FB_SHOTS_COUNT];
+static struct cmn_setting_node g_fb_shots_opt_nodes[A7R3_FB_SHOTS_COUNT];
+static void *g_fb_shots_ptrs[A7R3_FB_SHOTS_COUNT];
+static struct cmn_setting_prop_rec g_fb_step_opt_recs[A7R3_FB_STEP_COUNT][8];
+static struct cmn_setting_props g_fb_step_opt_props[A7R3_FB_STEP_COUNT];
+static struct cmn_setting_node g_fb_step_opt_nodes[A7R3_FB_STEP_COUNT];
+static void *g_fb_step_ptrs[A7R3_FB_STEP_COUNT];
+static struct cmn_setting_node g_fb_dir_nodes[2];
+static void *g_fb_dir_ptrs[2] = { &g_fb_dir_nodes[0], &g_fb_dir_nodes[1] };
+static struct cmn_setting_node g_fb_ret_nodes[2];
+static void *g_fb_ret_opt_ptrs[2] = { &g_fb_ret_nodes[0], &g_fb_ret_nodes[1] };
+static struct cmn_setting_node g_fb_grp_nodes[2];
+static void *g_fb_grp_opt_ptrs[2] = { &g_fb_grp_nodes[0], &g_fb_grp_nodes[1] };
+static struct cmn_setting_node g_sub_fb_p1_nodes[6];
+static void *g_sub_fb_p1_ptrs[6] = {
+    &g_sub_fb_p1_nodes[0], &g_sub_fb_p1_nodes[1], &g_sub_fb_p1_nodes[2],
+    &g_sub_fb_p1_nodes[3], &g_sub_fb_p1_nodes[4], &g_sub_fb_p1_nodes[5]
+};
+static struct cmn_setting_node g_sub_fb_pages[1];
+static void *g_sub_fb_page_ptrs[1] = { &g_sub_fb_pages[0] };
 
 static struct cmn_setting_node g_opt_nodes_onoff[8];
 static void *g_ev_opt_ptrs[2]    = { &g_opt_nodes_onoff[0], &g_opt_nodes_onoff[1] };
@@ -884,13 +1131,13 @@ static void *g_p2_ptrs[6] = {
     &g_p2_nodes[0], &g_p2_nodes[1], &g_p2_nodes[2], &g_p2_nodes[3], &g_p2_nodes[4], &g_p2_nodes[5]
 };
 
-/* V1.81: frame-mask sub-menu (2 rows: ratio + style); only installed with addon_grid. */
+/* V1.81: frame-mask sub-menu (2 rows, one page) */
 static struct cmn_setting_node g_sub_mask_nodes[2];
 static void *g_sub_mask_ptrs[2] = { &g_sub_mask_nodes[0], &g_sub_mask_nodes[1] };
 static struct cmn_setting_node g_sub_mask_page;
 static void *g_sub_mask_page_ptrs[1] = { &g_sub_mask_page };
 
-/* 第 3 页：LUT 四项 + 屏幕校色入口 + EV 长按（保持原有 6 行布局） */
+/* 第 3 页：LUT 四项（子菜单 / SD 卡包 / 风格 / 刷新） */
 static struct cmn_setting_node g_p3_nodes[6];
 static void *g_p3_ptrs[6] = {
     &g_p3_nodes[0], &g_p3_nodes[1], &g_p3_nodes[2], &g_p3_nodes[3],
@@ -942,9 +1189,13 @@ static void *g_sub_lut_ptrs[6] = {
     &g_sub_lut_nodes[0], &g_sub_lut_nodes[1], &g_sub_lut_nodes[2],
     &g_sub_lut_nodes[3], &g_sub_lut_nodes[4], &g_sub_lut_nodes[5]
 };
-/* V1.50: the LUT sub-menu is 2 pages, matching upstream v3.1:
- *   page 1 = live-view sidebar settings (open / shortcut / side / S1 exit)
+/* V1.50/V1.82: the LUT sub-menu is 2 pages:
+ *   page 1 = live-view sidebar settings (open / shortcut / side / S1 exit) +
+ *            LUT细节 (5th row; page 2 is already full with six rows)
  *   page 2 = the six tone/colour parameters */
+static struct cmn_setting_node g_sub_lut_detail_root;
+static struct cmn_setting_node g_sub_lut_detail_adj_root;
+static struct cmn_setting_node g_sub_fb_root; /* old R3 focus-bracket submenu root */
 static struct cmn_setting_node g_sub_lut_p1_nodes[4];
 static void *g_sub_lut_p1_ptrs[4] = {
     &g_sub_lut_p1_nodes[0], &g_sub_lut_p1_nodes[1],
@@ -955,10 +1206,8 @@ static void *g_sub_lut_page_ptrs[2] = { &g_sub_lut_pages[0], &g_sub_lut_pages[1]
 
 /* V1.82: LUT Detail menus.  One 48-slot option arena covers:
  *   Level 15, Mode 2, V/H 5, B/W 5, Limit 8, Crispening 8, Hi-Light 5.
- * "LUT细节" is the single row on Tab7 page 4, a dedicated submenu (NOT
- * nested in LUT 参数调整):
- *   page 1 = level / mode / V-H balance / B-W balance (4 rows)
- *   page 2 = limit / crispening / highlight detail (3 rows) */
+ * "LUT细节" is one page with two rows (level + 详细调节); "详细调节" is one
+ * page with the six fields in the order required by PP Detail. */
 enum {
     LUTDET_OPT_LEVEL = 0,
     LUTDET_OPT_MODE  = 15,
@@ -982,14 +1231,13 @@ static struct cmn_setting_node g_lutdet_limit_row;
 static struct cmn_setting_node g_lutdet_crisp_row;
 static struct cmn_setting_node g_lutdet_hi_row;
 
-static struct cmn_setting_node g_sub_lut_detail_root;
-static struct cmn_setting_node g_sub_lut_detail_adj_root;
 static struct cmn_setting_node g_sub_lut_detail_page;
 static struct cmn_setting_node g_sub_lut_detail_adj_page;
 static void *g_sub_lut_detail_page_ptrs[2] = { &g_sub_lut_detail_page, &g_sub_lut_detail_adj_page };
 static void *g_sub_lut_detail_row_ptrs[4] = {
     &g_lutdet_level_row, &g_lutdet_mode_row, &g_lutdet_vh_row, &g_lutdet_bw_row
 };
+
 static void *g_sub_lut_detail_adj_page_ptrs[1] = { &g_sub_lut_detail_adj_page };
 static void *g_sub_lut_detail_field_ptrs[3] = {
     &g_lutdet_limit_row, &g_lutdet_crisp_row, &g_lutdet_hi_row
@@ -1016,10 +1264,120 @@ static void *g_lutv_s1_ptrs[2] = { &g_lutv_s1_nodes[0], &g_lutv_s1_nodes[1] };
 #define NODE_LUT_SEL   (&g_p3_nodes[2])
 #define NODE_LUT_SCAN  (&g_p3_nodes[3])
 
-static struct cmn_setting_node g_page_nodes[4];
-static void *g_p4_ptrs[1] = { &g_sub_lut_detail_root };
-static void *g_tab7_page_ptrs[4] = {
-    &g_page_nodes[0], &g_page_nodes[1], &g_page_nodes[2], &g_page_nodes[3]
+/* Shoot-assist option arenas and page-4 / sub-menu nodes. */
+static struct cmn_setting_prop_rec g_sa_dof_opt_recs[SA_DOF_OPT_COUNT][8];
+static struct cmn_setting_props g_sa_dof_opt_props[SA_DOF_OPT_COUNT];
+static struct cmn_setting_node g_sa_dof_opt_nodes[SA_DOF_OPT_COUNT];
+static void *g_sa_dof_opt_ptrs[SA_DOF_OPT_COUNT];
+
+static struct cmn_setting_prop_rec g_sa_step_opt_recs[SA_STEP_OPT_COUNT][8];
+static struct cmn_setting_props g_sa_step_opt_props[SA_STEP_OPT_COUNT];
+static struct cmn_setting_node g_sa_step_opt_nodes[SA_STEP_OPT_COUNT];
+static void *g_sa_step_opt_ptrs[SA_STEP_OPT_COUNT];
+
+static struct cmn_setting_prop_rec g_sa_tb_sec_recs[SA_TB_OPT_COUNT][8];
+static struct cmn_setting_props g_sa_tb_sec_props[SA_TB_OPT_COUNT];
+static struct cmn_setting_node g_sa_tb_sec_nodes[SA_TB_OPT_COUNT];
+static void *g_sa_tb_sec_ptrs[SA_TB_OPT_COUNT];
+
+static struct cmn_setting_prop_rec g_sa_tb_cust_recs[TB_CUSTOM_COUNT][8];
+static struct cmn_setting_props g_sa_tb_cust_props[TB_CUSTOM_COUNT];
+static struct cmn_setting_node g_sa_tb_cust_nodes[TB_CUSTOM_COUNT];
+static void *g_sa_tb_cust_ptrs[TB_CUSTOM_COUNT];
+
+static struct cmn_setting_prop_rec g_sa_tb_mode_recs[TB_MODE_COUNT][8];
+static struct cmn_setting_props g_sa_tb_mode_props[TB_MODE_COUNT];
+static struct cmn_setting_node g_sa_tb_mode_nodes[TB_MODE_COUNT];
+static void *g_sa_tb_mode_ptrs[TB_MODE_COUNT];
+
+#define DECL_SA_OPT_ARENA(TAG, N) \
+static struct cmn_setting_prop_rec TAG##_recs[N][8]; \
+static struct cmn_setting_props TAG##_props[N]; \
+static struct cmn_setting_node TAG##_nodes[N]; \
+static void *TAG##_ptrs[N]
+
+DECL_SA_OPT_ARENA(g_sa_dof_order_opt, SA_DOF_ORDER_COUNT);
+DECL_SA_OPT_ARENA(g_sa_prog_opt, 2);
+DECL_SA_OPT_ARENA(g_sa_ivl_count_opt, SA_IVL_COUNT_OPT_COUNT);
+DECL_SA_OPT_ARENA(g_sa_ivl_sec_opt, SA_IVL_SEC_OPT_COUNT);
+DECL_SA_OPT_ARENA(g_sa_ivl_gap_opt, SA_IVL_GAP_OPT_COUNT);
+DECL_SA_OPT_ARENA(g_sa_ivl_mf_opt, 2);
+DECL_SA_OPT_ARENA(g_sa_ivl_start_opt, 2);
+DECL_SA_OPT_ARENA(g_sa_brk_mode_opt, SA_BRK_MODE_COUNT);
+DECL_SA_OPT_ARENA(g_sa_brk_step_opt, SA_BRK_STEP_OPT_COUNT);
+DECL_SA_OPT_ARENA(g_sa_brk_enum_opt, SA_BRK_EV_NUM_OPT_COUNT);
+DECL_SA_OPT_ARENA(g_sa_brk_lnum_opt, SA_BRK_LUT_NUM_OPT_COUNT);
+DECL_SA_OPT_ARENA(g_sa_brk_start_opt, 2);
+DECL_SA_OPT_ARENA(g_ev_hold_opt, A7R3_EV_HOLD_COUNT);
+DECL_SA_OPT_ARENA(g_cfg_auto_opt, 2);
+DECL_SA_OPT_ARENA(g_sa_reset_opt, 2);
+
+#undef DECL_SA_OPT_ARENA
+
+/* Dedicated physical-EV-dial-shield option nodes for page 5 (reuses on/off props). */
+static struct cmn_setting_node g_p5_evsh_opt_nodes[2];
+static void *g_p5_evsh_opt_ptrs[2] = { &g_p5_evsh_opt_nodes[0], &g_p5_evsh_opt_nodes[1] };
+
+static struct cmn_setting_node g_sub_sa_dof_nodes[5];
+static void *g_sub_sa_dof_ptrs[5] = {
+    &g_sub_sa_dof_nodes[0], &g_sub_sa_dof_nodes[1], &g_sub_sa_dof_nodes[2],
+    &g_sub_sa_dof_nodes[3], &g_sub_sa_dof_nodes[4]
+};
+static struct cmn_setting_node g_sub_sa_dof_page;
+static void *g_sub_sa_dof_page_ptrs[1] = { &g_sub_sa_dof_page };
+
+static struct cmn_setting_node g_sub_sa_ivl_nodes[6];
+static void *g_sub_sa_ivl_ptrs[6] = {
+    &g_sub_sa_ivl_nodes[0], &g_sub_sa_ivl_nodes[1], &g_sub_sa_ivl_nodes[2],
+    &g_sub_sa_ivl_nodes[3], &g_sub_sa_ivl_nodes[4], &g_sub_sa_ivl_nodes[5]
+};
+static struct cmn_setting_node g_sub_sa_ivl_page;
+static void *g_sub_sa_ivl_page_ptrs[1] = { &g_sub_sa_ivl_page };
+
+static struct cmn_setting_node g_sub_sa_brk_nodes[6];
+static void *g_sub_sa_brk_ptrs[6] = {
+    &g_sub_sa_brk_nodes[0], &g_sub_sa_brk_nodes[1], &g_sub_sa_brk_nodes[2],
+    &g_sub_sa_brk_nodes[3], &g_sub_sa_brk_nodes[4], &g_sub_sa_brk_nodes[5]
+};
+static struct cmn_setting_node g_sub_sa_brk_page;
+static void *g_sub_sa_brk_page_ptrs[1] = { &g_sub_sa_brk_page };
+
+static struct cmn_setting_node g_sub_sa_fm_nodes[4];
+static void *g_sub_sa_fm_ptrs[4] = {
+    &g_sub_sa_fm_nodes[0], &g_sub_sa_fm_nodes[1],
+    &g_sub_sa_fm_nodes[2], &g_sub_sa_fm_nodes[3]
+};
+static struct cmn_setting_node g_sub_sa_fm_page;
+static void *g_sub_sa_fm_page_ptrs[1] = { &g_sub_sa_fm_page };
+
+static struct cmn_setting_node g_sub_sa_tb_nodes[4];
+static void *g_sub_sa_tb_ptrs[4] = {
+    &g_sub_sa_tb_nodes[0], &g_sub_sa_tb_nodes[1],
+    &g_sub_sa_tb_nodes[2], &g_sub_sa_tb_nodes[3]
+};
+static struct cmn_setting_node g_sub_sa_tb_page;
+static void *g_sub_sa_tb_page_ptrs[1] = { &g_sub_sa_tb_page };
+
+static struct cmn_setting_node g_p4_nodes[6];
+static void *g_p4_ptrs[6] = {
+    &g_sub_fb_root, &g_p4_nodes[1], &g_p4_nodes[2],
+    &g_p4_nodes[3], &g_p4_nodes[4], &g_p4_nodes[5]
+};
+
+static struct cmn_setting_node g_p5_nodes[5];
+static void *g_p5_ptrs[5] = {
+    &g_p5_nodes[0], &g_p5_nodes[1], &g_p5_nodes[2], &g_p5_nodes[3], &g_p5_nodes[4]
+};
+
+/* Page 6 is opt-in (仅 /tmp_bt/addon_sa_dof 存在时显示): the SA2 direct-drive
+ * DOF submenu node (g_p4_nodes[0]) was displaced from page 4 by the classic
+ * focus-bracket row, so reuse it here for the experimental entry. */
+static void *g_p6_ptrs[1] = { &g_p4_nodes[0] };
+
+static struct cmn_setting_node g_page_nodes[6];
+static void *g_tab7_page_ptrs[6] = {
+    &g_page_nodes[0], &g_page_nodes[1], &g_page_nodes[2],
+    &g_page_nodes[3], &g_page_nodes[4], &g_page_nodes[5]
 };
 
 static struct cmn_setting_node g_tab7_node;
@@ -1079,6 +1437,8 @@ static void build_native_tree_nodes(unsigned node_vptr)
 
     for (i = 0u; i < 8u; i++)
         zero_node(&g_opt_nodes_onoff[i], node_vptr, NULL, 0, onoff_props[i]);
+    zero_node(&g_p5_evsh_opt_nodes[0], node_vptr, NULL, 0, onoff_props[0]);
+    zero_node(&g_p5_evsh_opt_nodes[1], node_vptr, NULL, 0, onoff_props[1]);
 
     zero_node(&g_pb_mode_nodes[0], node_vptr, NULL, 0, &g_opt_pb_m0_props);
     zero_node(&g_pb_mode_nodes[1], node_vptr, NULL, 0, &g_opt_pb_m1_props);
@@ -1157,6 +1517,68 @@ static void build_native_tree_nodes(unsigned node_vptr)
                        g_lutv_sideopt_nodes, g_lutv_sideopt_ptrs,
                        2u, STR_SYN_LUTVIEW_SIDE_BASE, STR_SYN_LUTVIEW_SIDE_G);
 
+    /* Shoot-assist option tables */
+    init_seq_opt_table(node_vptr, g_sa_dof_opt_recs, g_sa_dof_opt_props,
+                       g_sa_dof_opt_nodes, g_sa_dof_opt_ptrs,
+                       SA_DOF_OPT_COUNT, STR_SYN_SA_DOF_OPT_BASE, STR_SYN_SA_DOF_LIVE);
+    init_seq_opt_table(node_vptr, g_sa_step_opt_recs, g_sa_step_opt_props,
+                       g_sa_step_opt_nodes, g_sa_step_opt_ptrs,
+                       SA_STEP_OPT_COUNT, STR_SYN_SA_STEP_OPT_BASE, STR_SYN_SA_STEP_G);
+    init_seq_opt_table(node_vptr, g_sa_tb_sec_recs, g_sa_tb_sec_props,
+                       g_sa_tb_sec_nodes, g_sa_tb_sec_ptrs,
+                       SA_TB_OPT_COUNT, STR_SYN_SA_TB_SEC_BASE, STR_SYN_SA_TB_LIVE);
+    init_seq_opt_table(node_vptr, g_sa_tb_cust_recs, g_sa_tb_cust_props,
+                       g_sa_tb_cust_nodes, g_sa_tb_cust_ptrs,
+                       TB_CUSTOM_COUNT, STR_SYN_SA_TB_CUST_BASE, STR_SYN_SA_TB_CUST_G);
+    init_seq_opt_table(node_vptr, g_sa_tb_mode_recs, g_sa_tb_mode_props,
+                       g_sa_tb_mode_nodes, g_sa_tb_mode_ptrs,
+                       TB_MODE_COUNT, STR_SYN_SA_TB_MODE_BASE, STR_SYN_SA_TB_MODE_G);
+    init_seq_opt_table(node_vptr, g_sa_dof_order_opt_recs, g_sa_dof_order_opt_props,
+                       g_sa_dof_order_opt_nodes, g_sa_dof_order_opt_ptrs,
+                       SA_DOF_ORDER_COUNT, STR_SYN_SA_DOF_ORDER_BASE, STR_SYN_SA_DOF_ORDER_G);
+    init_seq_opt_table(node_vptr, g_sa_prog_opt_recs, g_sa_prog_opt_props,
+                       g_sa_prog_opt_nodes, g_sa_prog_opt_ptrs,
+                       2u, STR_SYN_SA_ONOFF_BASE, STR_SYN_SA_PROG_G);
+    init_seq_opt_table(node_vptr, g_sa_ivl_count_opt_recs, g_sa_ivl_count_opt_props,
+                       g_sa_ivl_count_opt_nodes, g_sa_ivl_count_opt_ptrs,
+                       SA_IVL_COUNT_OPT_COUNT, STR_SYN_SA_IVL_COUNT_BASE, STR_SYN_SA_IVL_LIVE);
+    init_seq_opt_table(node_vptr, g_sa_ivl_sec_opt_recs, g_sa_ivl_sec_opt_props,
+                       g_sa_ivl_sec_opt_nodes, g_sa_ivl_sec_opt_ptrs,
+                       SA_IVL_SEC_OPT_COUNT, STR_SYN_SA_IVL_SEC_BASE, STR_SYN_SA_IVL_SEC_G);
+    init_seq_opt_table(node_vptr, g_sa_ivl_gap_opt_recs, g_sa_ivl_gap_opt_props,
+                       g_sa_ivl_gap_opt_nodes, g_sa_ivl_gap_opt_ptrs,
+                       SA_IVL_GAP_OPT_COUNT, STR_SYN_SA_IVL_GAP_BASE, STR_SYN_SA_IVL_GAP_G);
+    init_seq_opt_table(node_vptr, g_sa_ivl_mf_opt_recs, g_sa_ivl_mf_opt_props,
+                       g_sa_ivl_mf_opt_nodes, g_sa_ivl_mf_opt_ptrs,
+                       2u, STR_SYN_SA_ONOFF_BASE, STR_SYN_SA_IVL_MF_G);
+    init_seq_opt_table(node_vptr, g_sa_ivl_start_opt_recs, g_sa_ivl_start_opt_props,
+                       g_sa_ivl_start_opt_nodes, g_sa_ivl_start_opt_ptrs,
+                       2u, STR_SYN_SA_IVL_START_BASE, STR_SYN_SA_IVL_START_G);
+    init_seq_opt_table(node_vptr, g_sa_brk_mode_opt_recs, g_sa_brk_mode_opt_props,
+                       g_sa_brk_mode_opt_nodes, g_sa_brk_mode_opt_ptrs,
+                       SA_BRK_MODE_COUNT, STR_SYN_SA_BRK_MODE_BASE, STR_SYN_SA_BRK_LIVE);
+    init_seq_opt_table(node_vptr, g_sa_brk_step_opt_recs, g_sa_brk_step_opt_props,
+                       g_sa_brk_step_opt_nodes, g_sa_brk_step_opt_ptrs,
+                       SA_BRK_STEP_OPT_COUNT, STR_SYN_SA_BRK_STEP_BASE, STR_SYN_SA_BRK_STEP_G);
+    init_seq_opt_table(node_vptr, g_sa_brk_enum_opt_recs, g_sa_brk_enum_opt_props,
+                       g_sa_brk_enum_opt_nodes, g_sa_brk_enum_opt_ptrs,
+                       SA_BRK_EV_NUM_OPT_COUNT, STR_SYN_SA_BRK_ENUM_BASE, STR_SYN_SA_BRK_LIVE);
+    init_seq_opt_table(node_vptr, g_sa_brk_lnum_opt_recs, g_sa_brk_lnum_opt_props,
+                       g_sa_brk_lnum_opt_nodes, g_sa_brk_lnum_opt_ptrs,
+                       SA_BRK_LUT_NUM_OPT_COUNT, STR_SYN_SA_BRK_LNUM_BASE, STR_SYN_SA_BRK_LNUM_G);
+    init_seq_opt_table(node_vptr, g_sa_brk_start_opt_recs, g_sa_brk_start_opt_props,
+                       g_sa_brk_start_opt_nodes, g_sa_brk_start_opt_ptrs,
+                       2u, STR_SYN_SA_BRK_START_BASE, STR_SYN_SA_BRK_LIVE);
+    init_seq_opt_table(node_vptr, g_ev_hold_opt_recs, g_ev_hold_opt_props,
+                       g_ev_hold_opt_nodes, g_ev_hold_opt_ptrs,
+                       A7R3_EV_HOLD_COUNT, STR_SYN_EV_HOLD_BASE, STR_SYN_EV_HOLD_LIVE);
+    init_seq_opt_table(node_vptr, g_cfg_auto_opt_recs, g_cfg_auto_opt_props,
+                       g_cfg_auto_opt_nodes, g_cfg_auto_opt_ptrs,
+                       2u, STR_SYN_SA_ONOFF_BASE, STR_SYN_CFG_AUTO_G);
+    init_seq_opt_table(node_vptr, g_sa_reset_opt_recs, g_sa_reset_opt_props,
+                       g_sa_reset_opt_nodes, g_sa_reset_opt_ptrs,
+                       2u, STR_SYN_SA_RESET_BASE, STR_SYN_SA_RESET_G);
+
     /* V1.82: LUT Detail option tables (Level/Mode/VH/BW/Limit/Crisp/Hi). */
     init_seq_opt_table(node_vptr,
                        &g_lutdet_opt_recs[LUTDET_OPT_LEVEL],
@@ -1204,8 +1626,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     /* V1.81: screen calibration option tables */
     init_seq_opt_table(node_vptr, g_dcal_preset_opt_recs, g_dcal_preset_opt_props,
                        g_dcal_preset_opt_nodes, g_dcal_preset_opt_ptrs,
-                       A7R3_DCAL_PRESET_COUNT, STR_SYN_DCAL_PRESET_BASE,
-                       STR_SYN_DCAL_PRESET_G);
+                       A7R3_DCAL_PRESET_COUNT, STR_SYN_DCAL_PRESET_BASE, STR_SYN_DCAL_PRESET_G);
     {
         static const unsigned dcal_guides[A7R3_DCAL_PARAM_COUNT] = {
             STR_SYN_DCAL_TEMP_G, STR_SYN_DCAL_TINT_G, STR_SYN_DCAL_SAT_G,
@@ -1216,8 +1637,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
         for (unsigned i = 0u; i < (unsigned)A7R3_DCAL_PARAM_COUNT; i++)
             init_seq_opt_table(node_vptr, g_dcal_lvl_recs[i], g_dcal_lvl_props[i],
                                g_dcal_lvl_nodes[i], g_dcal_lvl_ptrs[i],
-                               A7R3_DCAL_SLIDER_STEPS, STR_SYN_DCAL_LVL_BASE,
-                               dcal_guides[i]);
+                               A7R3_DCAL_SLIDER_STEPS, STR_SYN_DCAL_LVL_BASE, dcal_guides[i]);
     }
     zero_node(&g_dcal_enable_nodes[0], node_vptr, NULL, 0, &g_opt_dcal_on_props);
     zero_node(&g_dcal_enable_nodes[1], node_vptr, NULL, 0, &g_opt_dcal_off_props);
@@ -1227,9 +1647,13 @@ static void build_native_tree_nodes(unsigned node_vptr)
     init_seq_opt_table(node_vptr, g_dcal_sideopt_recs, g_dcal_sideopt_props,
                        g_dcal_sideopt_nodes, g_dcal_sideopt_ptrs,
                        2u, STR_SYN_DCAL_SIDE_BASE, STR_SYN_DCAL_SIDE_G);
-    init_seq_opt_table(node_vptr, g_ev_hold_opt_recs, g_ev_hold_opt_props,
-                       g_ev_hold_opt_nodes, g_ev_hold_opt_ptrs,
-                       9u, STR_SYN_EV_HOLD_BASE, STR_SYN_EV_HOLD_G);
+    /* Old R3 focus-bracket option tables. */
+    init_seq_opt_table(node_vptr, g_fb_shots_opt_recs, g_fb_shots_opt_props,
+                       g_fb_shots_opt_nodes, g_fb_shots_ptrs,
+                       A7R3_FB_SHOTS_COUNT, STR_SYN_FB_SHOTS_BASE, STR_SYN_FB_SHOTS_G);
+    init_seq_opt_table(node_vptr, g_fb_step_opt_recs, g_fb_step_opt_props,
+                       g_fb_step_opt_nodes, g_fb_step_ptrs,
+                       A7R3_FB_STEP_COUNT, STR_SYN_FB_STEP_BASE, STR_SYN_FB_STEP_G);
 
     /* page 1 */
     zero_node(&g_p1_nodes[0], node_vptr, g_ev_opt_ptrs,     2, &g_p1_ev_props);
@@ -1251,7 +1675,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_p2_nodes[3], node_vptr, g_reset_opt_ptrs, 2, &g_p2_rst_props);
     /* V1.73: read-only version row (no child options) */
     zero_node(&g_p2_nodes[4], node_vptr, NULL, 0, &g_p2_ver_props);
-    /* V1.81: A7R3A grid sub-menu; rows gray out until addon_grid installed it. */
+
     zero_node(&g_p2_nodes[5], node_vptr, g_sub_mask_page_ptrs, 1, &g_sub_mask_root_props);
     zero_node(&g_sub_mask_nodes[0], node_vptr, g_mask_mode_ptrs, 4, &g_p2_mask_props);
     zero_node(&g_sub_mask_nodes[1], node_vptr, g_mstyle_ptrs, 3, &g_p2_mstyle_props);
@@ -1263,7 +1687,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_p3_nodes[2], node_vptr, g_lut_opt_ptrs, A7R3_LUT_MAX_TOTAL, &g_p3_lut_sel_props);
     zero_node(&g_p3_nodes[3], node_vptr, g_lut_scan_opt_ptrs, 2, &g_p3_lut_scan_props);
     zero_node(&g_p3_nodes[4], node_vptr, g_sub_dcal_page_ptrs, 4, &g_sub_dcal_root_props);
-    zero_node(&g_p3_nodes[5], node_vptr, g_ev_hold_opt_ptrs, 9, &g_ev_hold_item_props);
+    zero_node(&g_p3_nodes[5], node_vptr, g_sub_lut_detail_page_ptrs, 2, &g_sub_lut_detail_root_props);
 
     /* V1.81: screen calibration sub-menu pages */
     zero_node(&g_sub_dcal_p1_nodes[0], node_vptr, g_dcal_enable_ptrs, 2, &g_dcal_enable_props);
@@ -1271,7 +1695,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_dcal_p1_nodes[2], node_vptr, g_dcal_lvl_ptrs[A7R3_DCAL_PARAM_TEMP], A7R3_DCAL_SLIDER_STEPS, &g_dcal_temp_props);
     zero_node(&g_sub_dcal_p1_nodes[3], node_vptr, g_dcal_lvl_ptrs[A7R3_DCAL_PARAM_TINT], A7R3_DCAL_SLIDER_STEPS, &g_dcal_tint_props);
     zero_node(&g_sub_dcal_pages[0], node_vptr, g_sub_dcal_p1_ptrs, 4, &g_subpage_props);
-    zero_node(&g_sub_dcal_p2_nodes[0], node_vptr, g_dcal_lvl_ptrs[A7R3_DCAL_PARAM_SAT], A7R3_DCAL_SLIDER_STEPS, &g_dcal_sat_props);
+    zero_node(&g_sub_dcal_p2_nodes[0], node_vptr, g_dcal_lvl_ptrs[A7R3_DCAL_PARAM_SAT],  A7R3_DCAL_SLIDER_STEPS, &g_dcal_sat_props);
     zero_node(&g_sub_dcal_p2_nodes[1], node_vptr, g_dcal_lvl_ptrs[A7R3_DCAL_PARAM_CONTRAST], A7R3_DCAL_SLIDER_STEPS, &g_dcal_con_props);
     zero_node(&g_sub_dcal_p2_nodes[2], node_vptr, g_dcal_lvl_ptrs[A7R3_DCAL_PARAM_GAMMA], A7R3_DCAL_SLIDER_STEPS, &g_dcal_gamma_props);
     zero_node(&g_sub_dcal_p2_nodes[3], node_vptr, NULL, 0, &g_dcal_reset_props);
@@ -1307,7 +1731,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_lut_nodes[5], node_vptr, g_lut_fade_ptrs, 10, &g_p3_lut_fade_props);
     zero_node(&g_sub_lut_pages[1], node_vptr, g_sub_lut_ptrs, 6, &g_subpage_props);
 
-    /* V1.82: LUT Detail — dedicated submenu pages (4 rows + 3 rows). */
+    /* V1.82: LUT Detail — one-page submenus and six-field page. */
     zero_node(&g_lutdet_level_row, node_vptr, &g_lutdet_opt_ptrs[LUTDET_OPT_LEVEL], 15, &g_lutdet_level_props);
     zero_node(&g_lutdet_mode_row,  node_vptr, &g_lutdet_opt_ptrs[LUTDET_OPT_MODE],   2, &g_lutdet_mode_props);
     zero_node(&g_lutdet_vh_row,    node_vptr, &g_lutdet_opt_ptrs[LUTDET_OPT_VH],     5, &g_lutdet_vh_props);
@@ -1320,9 +1744,24 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_lut_detail_adj_page, node_vptr, g_sub_lut_detail_field_ptrs, 3, &g_subpage_props);
     zero_node(&g_sub_lut_detail_adj_root, node_vptr, g_sub_lut_detail_adj_page_ptrs, 1, &g_sub_lut_detail_adj_root_props);
     zero_node(&g_sub_lut_detail_root, node_vptr, g_sub_lut_detail_page_ptrs, 2, &g_sub_lut_detail_root_props);
-    zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 1, &g_page4_props);
 
-    /* V1.50: sub-menu page 1 — live-view sidebar settings */
+    /* Old R3 focus-bracket submenu (single child of Tab7 page 6). */
+    zero_node(&g_fb_dir_nodes[0], node_vptr, NULL, 0, &g_opt_fb_dir_far_props);
+    zero_node(&g_fb_dir_nodes[1], node_vptr, NULL, 0, &g_opt_fb_dir_near_props);
+    zero_node(&g_fb_ret_nodes[0], node_vptr, NULL, 0, &g_opt_on_fb_ret_props);
+    zero_node(&g_fb_ret_nodes[1], node_vptr, NULL, 0, &g_opt_off_fb_ret_props);
+    zero_node(&g_fb_grp_nodes[0], node_vptr, NULL, 0, &g_opt_on_fb_grp_props);
+    zero_node(&g_fb_grp_nodes[1], node_vptr, NULL, 0, &g_opt_off_fb_grp_props);
+    zero_node(&g_sub_fb_p1_nodes[0], node_vptr, NULL,              0,                   &g_fb_start_props);
+    zero_node(&g_sub_fb_p1_nodes[1], node_vptr, g_fb_shots_ptrs,   A7R3_FB_SHOTS_COUNT, &g_fb_shots_props);
+    zero_node(&g_sub_fb_p1_nodes[2], node_vptr, g_fb_step_ptrs,    A7R3_FB_STEP_COUNT,  &g_fb_step_props);
+    zero_node(&g_sub_fb_p1_nodes[3], node_vptr, g_fb_dir_ptrs,     2,                   &g_fb_dir_props);
+    zero_node(&g_sub_fb_p1_nodes[4], node_vptr, g_fb_ret_opt_ptrs, 2,                   &g_fb_ret_props);
+    zero_node(&g_sub_fb_p1_nodes[5], node_vptr, g_fb_grp_opt_ptrs, 2,                   &g_fb_grp_props);
+    zero_node(&g_sub_fb_pages[0], node_vptr, g_sub_fb_p1_ptrs, 6, &g_subpage_props);
+    zero_node(&g_sub_fb_root, node_vptr, g_sub_fb_page_ptrs, 1, &g_sub_fb_root_props);
+
+    /* V1.50/V1.82: sub-menu page 1 — live-view sidebar settings + LUT细节 */
     zero_node(&g_lutv_s1_nodes[0], node_vptr, NULL, 0, &g_opt_on_lutv_s1_props);
     zero_node(&g_lutv_s1_nodes[1], node_vptr, NULL, 0, &g_opt_off_lutv_s1_props);
     zero_node(&g_sub_lut_p1_nodes[0], node_vptr, NULL,                  0, &g_lutv_open_props);
@@ -1331,11 +1770,67 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_lut_p1_nodes[3], node_vptr, g_lutv_s1_ptrs,        2, &g_lutv_s1_props);
     zero_node(&g_sub_lut_pages[0], node_vptr, g_sub_lut_p1_ptrs, 4, &g_subpage_props);
 
+    /* Shoot-assist page 4 (5 style-3 sub-menus + stop-all) and page 5 */
+    zero_node(&g_sub_sa_dof_nodes[0], node_vptr, g_sa_dof_opt_ptrs, SA_DOF_OPT_COUNT, &g_sa_dof_opt_row_props);
+    zero_node(&g_sub_sa_dof_nodes[1], node_vptr, g_sa_step_opt_ptrs, SA_STEP_OPT_COUNT, &g_sa_step_row_props);
+    zero_node(&g_sub_sa_dof_nodes[2], node_vptr, g_sa_dof_order_opt_ptrs, SA_DOF_ORDER_COUNT, &g_sa_dof_order_row_props);
+    zero_node(&g_sub_sa_dof_nodes[3], node_vptr, g_sa_prog_opt_ptrs, 2, &g_sa_prog_row_props);
+    zero_node(&g_sub_sa_dof_nodes[4], node_vptr, NULL, 0, &g_sa_dof_stop_props);
+    zero_node(&g_sub_sa_dof_page, node_vptr, g_sub_sa_dof_ptrs, 5, &g_subpage_props);
+
+    zero_node(&g_sub_sa_fm_nodes[0], node_vptr, NULL, 0, &g_sa_fm_sava_props);
+    zero_node(&g_sub_sa_fm_nodes[1], node_vptr, NULL, 0, &g_sa_fm_goa_props);
+    zero_node(&g_sub_sa_fm_nodes[2], node_vptr, NULL, 0, &g_sa_fm_savb_props);
+    zero_node(&g_sub_sa_fm_nodes[3], node_vptr, NULL, 0, &g_sa_fm_gob_props);
+    zero_node(&g_sub_sa_fm_page, node_vptr, g_sub_sa_fm_ptrs, 4, &g_subpage_props);
+
+    zero_node(&g_sub_sa_tb_nodes[0], node_vptr, g_sa_tb_sec_ptrs, SA_TB_OPT_COUNT, &g_sa_tb_sec_row_props);
+    zero_node(&g_sub_sa_tb_nodes[1], node_vptr, g_sa_tb_cust_ptrs, TB_CUSTOM_COUNT, &g_sa_tb_cust_row_props);
+    zero_node(&g_sub_sa_tb_nodes[2], node_vptr, g_sa_tb_mode_ptrs, TB_MODE_COUNT, &g_sa_tb_mode_row_props);
+    zero_node(&g_sub_sa_tb_nodes[3], node_vptr, NULL, 0, &g_sa_tb_stop_props);
+    zero_node(&g_sub_sa_tb_page, node_vptr, g_sub_sa_tb_ptrs, 4, &g_subpage_props);
+
+    zero_node(&g_sub_sa_ivl_nodes[0], node_vptr, g_sa_ivl_count_opt_ptrs, SA_IVL_COUNT_OPT_COUNT, &g_sa_ivl_count_row_props);
+    zero_node(&g_sub_sa_ivl_nodes[1], node_vptr, g_sa_ivl_sec_opt_ptrs, SA_IVL_SEC_OPT_COUNT, &g_sa_ivl_sec_row_props);
+    zero_node(&g_sub_sa_ivl_nodes[2], node_vptr, g_sa_ivl_gap_opt_ptrs, SA_IVL_GAP_OPT_COUNT, &g_sa_ivl_gap_row_props);
+    zero_node(&g_sub_sa_ivl_nodes[3], node_vptr, g_sa_ivl_mf_opt_ptrs, 2, &g_sa_ivl_mf_row_props);
+    zero_node(&g_sub_sa_ivl_nodes[4], node_vptr, g_sa_ivl_start_opt_ptrs, 2, &g_sa_ivl_start_row_props);
+    zero_node(&g_sub_sa_ivl_nodes[5], node_vptr, NULL, 0, &g_sa_ivl_stop_row_props);
+    zero_node(&g_sub_sa_ivl_page, node_vptr, g_sub_sa_ivl_ptrs, 6, &g_subpage_props);
+
+    zero_node(&g_sub_sa_brk_nodes[0], node_vptr, g_sa_brk_mode_opt_ptrs, SA_BRK_MODE_COUNT, &g_sa_brk_mode_row_props);
+    zero_node(&g_sub_sa_brk_nodes[1], node_vptr, g_sa_brk_step_opt_ptrs, SA_BRK_STEP_OPT_COUNT, &g_sa_brk_step_row_props);
+    zero_node(&g_sub_sa_brk_nodes[2], node_vptr, g_sa_brk_enum_opt_ptrs, SA_BRK_EV_NUM_OPT_COUNT, &g_sa_brk_enum_row_props);
+    zero_node(&g_sub_sa_brk_nodes[3], node_vptr, g_sa_brk_lnum_opt_ptrs, SA_BRK_LUT_NUM_OPT_COUNT, &g_sa_brk_lnum_row_props);
+    zero_node(&g_sub_sa_brk_nodes[4], node_vptr, g_sa_brk_start_opt_ptrs, 2, &g_sa_brk_start_row_props);
+    zero_node(&g_sub_sa_brk_nodes[5], node_vptr, NULL, 0, &g_sa_brk_stop_row_props);
+    zero_node(&g_sub_sa_brk_page, node_vptr, g_sub_sa_brk_ptrs, 6, &g_subpage_props);
+
+    zero_node(&g_p4_nodes[0], node_vptr, g_sub_sa_dof_page_ptrs, 1, &g_sa_sub_dof_props);
+    zero_node(&g_p4_nodes[1], node_vptr, g_sub_sa_fm_page_ptrs,  1, &g_sa_sub_fm_props);
+    zero_node(&g_p4_nodes[2], node_vptr, g_sub_sa_tb_page_ptrs,  1, &g_sa_sub_tb_props);
+    zero_node(&g_p4_nodes[3], node_vptr, g_sub_sa_ivl_page_ptrs, 1, &g_sa_sub_ivl_props);
+    zero_node(&g_p4_nodes[4], node_vptr, g_sub_sa_brk_page_ptrs, 1, &g_sa_sub_brk_props);
+    zero_node(&g_p4_nodes[5], node_vptr, NULL, 0, &g_sa_stop_all_props);
+    zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 6, &g_page4_props);
+
+    zero_node(&g_p5_nodes[0], node_vptr, g_ev_hold_opt_ptrs, A7R3_EV_HOLD_COUNT, &g_ev_hold_row_props);
+    zero_node(&g_p5_nodes[1], node_vptr, g_p5_evsh_opt_ptrs, 2, &g_p5_evsh_row_props);
+    zero_node(&g_p5_nodes[2], node_vptr, g_cfg_auto_opt_ptrs, 2, &g_cfg_auto_row_props);
+    zero_node(&g_p5_nodes[3], node_vptr, NULL, 0, &g_cfg_save_row_props);
+    zero_node(&g_p5_nodes[4], node_vptr, g_sa_reset_opt_ptrs, 2, &g_sa_reset_row_props);
+    zero_node(&g_page_nodes[4], node_vptr, g_p5_ptrs, 5, &g_page5_props);
+    zero_node(&g_page_nodes[5], node_vptr, g_p6_ptrs, 1, &g_page6_props);
+
     zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 6, &g_page1_props);
     zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 6, &g_page2_props);
     zero_node(&g_page_nodes[2], node_vptr, g_p3_ptrs, 6, &g_page3_props);
 
-    zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 4, &g_tab7_props);
+    /* Default = 5 pages: page 4 now starts with the device-proven classic
+     * focus bracket, so the unproven SA2 direct-drive DOF entry is tucked
+     * behind an opt-in gate instead of competing with it. */
+    zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs,
+              a7r3_file_exists("/tmp_bt/addon_sa_dof") ? 6 : 5, &g_tab7_props);
 }
 
 /* =========================================================================
@@ -1416,17 +1911,121 @@ static void format_lut_scan_strings(int cnt)
 }
 
 /* V1.82: LUT Detail is a LUT-dependent adjustment: "LUT off" means no look
- * selected (get_selected() == 0), NOT merely "module installed".  The userland
- * gate /tmp_bt/addon_lutdetail and kernel ABI >= 3 are checked by
- * a7r3_lut_detail_available(). */
+ * selected (get_selected() == 0), NOT merely "module installed".  a7r3_lut_is_ready()
+ * stays true after install even when no look is selected. */
 static int lut_detail_is_available(void)
 {
     return a7r3_lut_is_ready() && a7r3_lut_get_selected() > 0 &&
            a7r3_lut_get_abi() >= 3 && a7r3_lut_detail_available();
 }
 
+static char g_sa_cust_lbl[TB_CUSTOM_COUNT][24];
+static int g_sa_cust_lbl_ready;
+static char g_sa_dyn_buf[128];
+static char g_p5_dyn_buf[128];
+static char g_cfg_dyn_buf[192];
+
+static const char *sa_cust_label(unsigned idx)
+{
+    unsigned i;
+    if (idx >= TB_CUSTOM_COUNT)
+        return "";
+    if (!g_sa_cust_lbl_ready) {
+        for (i = 0u; i < TB_CUSTOM_COUNT; i++) {
+            unsigned pos = append_uint(g_sa_cust_lbl[i], 0u, (unsigned)sizeof(g_sa_cust_lbl[i]),
+                                       sa_tb_custom_seconds(i));
+            append_cstr(g_sa_cust_lbl[i], pos, (unsigned)sizeof(g_sa_cust_lbl[i]), " 秒");
+        }
+        g_sa_cust_lbl_ready = 1u;
+    }
+    return g_sa_cust_lbl[idx];
+}
+
 static const char *lookup_synthetic_utf8(unsigned res_id)
 {
+    static const char *const dof_order_opt_labels[SA_DOF_ORDER_COUNT] = {
+        "双向（中心帧起 ±k）", "线性：近 → 远（自动预移）", "线性：远 → 近（自动预移）"
+    };
+    static const char *const onoff_opt_labels[2] = { "关闭", "开启" };
+    static const char *const ivl_count_opt_labels[SA_IVL_COUNT_OPT_COUNT] = {
+        "10 张", "30 张", "60 张", "100 张", "200 张", "300 张", "500 张"
+    };
+    static const char *const ivl_sec_opt_labels[SA_IVL_SEC_OPT_COUNT] = {
+        "相机当前快门（普通快门点拍）", "BULB 1 秒", "BULB 2 秒", "BULB 3 秒",
+        "BULB 5 秒", "BULB 8 秒", "BULB 10 秒", "BULB 15 秒", "BULB 20 秒",
+        "BULB 30 秒", "BULB 60 秒"
+    };
+    static const char *const ivl_gap_opt_labels[SA_IVL_GAP_OPT_COUNT] = {
+        "1 秒", "2 秒", "3 秒", "5 秒", "10 秒", "15 秒", "30 秒"
+    };
+    static const char *const brk_mode_opt_labels[SA_BRK_MODE_COUNT] = {
+        "曝光补偿 EV 包围", "胶片 LUT 包围"
+    };
+    static const char *const brk_step_opt_labels[SA_BRK_STEP_OPT_COUNT] = {
+        "1 刻度（0.33 / 0.5 EV）", "2 刻度（0.67 / 1.0 EV）", "3 刻度（1.0 / 1.5 EV）"
+    };
+    static const char *const brk_enum_opt_labels[SA_BRK_EV_NUM_OPT_COUNT] = {
+        "3 张（-1 ~ +1 步）", "5 张（-2 ~ +2 步）", "7 张（-3 ~ +3 步）"
+    };
+    static const char *const brk_lnum_opt_labels[SA_BRK_LUT_NUM_OPT_COUNT] = {
+        "2 张", "3 张", "4 张", "6 张"
+    };
+    static const char *const brk_start_opt_labels[2] = {
+        "未开始 / 停止（当前）", "开始包围拍摄"
+    };
+    static const char *const ivl_start_opt_labels[2] = {
+        "未开始 / 停止（当前）", "开始延时拍摄"
+    };
+    static const char *const ev_hold_opt_labels[A7R3_EV_HOLD_COUNT] = {
+        "关闭（不启用长按调 EV）", "长按 Fn", "长按 MENU", "长按 C1", "长按 C2",
+        "长按 C3", "长按 C4", "长按 AEL", "长按 录像键"
+    };
+    static const char *const sa_reset_opt_labels[2] = {
+        "取消（保持当前参数）", "确认恢复拍摄辅助默认参数"
+    };
+
+    if (res_id >= STR_SYN_SA_DOF_ORDER_BASE && res_id < STR_SYN_SA_DOF_ORDER_BASE + SA_DOF_ORDER_COUNT)
+        return dof_order_opt_labels[res_id - STR_SYN_SA_DOF_ORDER_BASE];
+    if (res_id >= STR_SYN_SA_ONOFF_BASE && res_id < STR_SYN_SA_ONOFF_BASE + 2u)
+        return onoff_opt_labels[res_id - STR_SYN_SA_ONOFF_BASE];
+    if (res_id >= STR_SYN_SA_IVL_COUNT_BASE && res_id < STR_SYN_SA_IVL_COUNT_BASE + SA_IVL_COUNT_OPT_COUNT)
+        return ivl_count_opt_labels[res_id - STR_SYN_SA_IVL_COUNT_BASE];
+    if (res_id >= STR_SYN_SA_IVL_SEC_BASE && res_id < STR_SYN_SA_IVL_SEC_BASE + SA_IVL_SEC_OPT_COUNT)
+        return ivl_sec_opt_labels[res_id - STR_SYN_SA_IVL_SEC_BASE];
+    if (res_id >= STR_SYN_SA_IVL_GAP_BASE && res_id < STR_SYN_SA_IVL_GAP_BASE + SA_IVL_GAP_OPT_COUNT)
+        return ivl_gap_opt_labels[res_id - STR_SYN_SA_IVL_GAP_BASE];
+    if (res_id >= STR_SYN_SA_BRK_MODE_BASE && res_id < STR_SYN_SA_BRK_MODE_BASE + SA_BRK_MODE_COUNT)
+        return brk_mode_opt_labels[res_id - STR_SYN_SA_BRK_MODE_BASE];
+    if (res_id >= STR_SYN_SA_BRK_STEP_BASE && res_id < STR_SYN_SA_BRK_STEP_BASE + SA_BRK_STEP_OPT_COUNT)
+        return brk_step_opt_labels[res_id - STR_SYN_SA_BRK_STEP_BASE];
+    if (res_id >= STR_SYN_SA_BRK_ENUM_BASE && res_id < STR_SYN_SA_BRK_ENUM_BASE + SA_BRK_EV_NUM_OPT_COUNT)
+        return brk_enum_opt_labels[res_id - STR_SYN_SA_BRK_ENUM_BASE];
+    if (res_id >= STR_SYN_SA_BRK_LNUM_BASE && res_id < STR_SYN_SA_BRK_LNUM_BASE + SA_BRK_LUT_NUM_OPT_COUNT)
+        return brk_lnum_opt_labels[res_id - STR_SYN_SA_BRK_LNUM_BASE];
+    if (res_id >= STR_SYN_SA_BRK_START_BASE && res_id < STR_SYN_SA_BRK_START_BASE + 2u)
+        return brk_start_opt_labels[res_id - STR_SYN_SA_BRK_START_BASE];
+    if (res_id >= STR_SYN_SA_IVL_START_BASE && res_id < STR_SYN_SA_IVL_START_BASE + 2u)
+        return ivl_start_opt_labels[res_id - STR_SYN_SA_IVL_START_BASE];
+    if (res_id >= STR_SYN_EV_HOLD_BASE && res_id < STR_SYN_EV_HOLD_BASE + A7R3_EV_HOLD_COUNT)
+        return ev_hold_opt_labels[res_id - STR_SYN_EV_HOLD_BASE];
+    if (res_id >= STR_SYN_SA_RESET_BASE && res_id < STR_SYN_SA_RESET_BASE + 2u)
+        return sa_reset_opt_labels[res_id - STR_SYN_SA_RESET_BASE];
+    static const char *const sa_dof_opt_labels[SA_DOF_OPT_COUNT] = {
+        "关闭 / 停止当前序列",
+        "双向 ±2 步（5 张）", "双向 ±3 步（7 张）", "双向 ±5 步（11 张）", "双向 ±10 步（21 张）",
+        "中心起向远 3 步（4 张）", "中心起向远 5 步（6 张）", "中心起向远 10 步（11 张）"
+    };
+    static const char *const sa_step_opt_labels[SA_STEP_OPT_COUNT] = {
+        "精细（步进档 2）", "标准（步进档 3）", "大幅（步进档 5）"
+    };
+    static const char *const sa_tb_sec_labels[SA_TB_OPT_COUNT] = {
+        "关闭 / 停止拍摄", "5 秒", "10 秒", "15 秒", "20 秒", "30 秒", "45 秒",
+        "60 秒 (1 分钟)", "90 秒", "120 秒 (2 分钟)", "180 秒 (3 分钟)",
+        "240 秒 (4 分钟)", "300 秒 (5 分钟)", "自定义秒数（由下行设定）"
+    };
+    static const char *const sa_tb_mode_labels[TB_MODE_COUNT] = {
+        "单张定时曝光", "HDR 3 张（T/4 · T · 4T）", "星轨连拍循环（间隔 2 秒）"
+    };
     /* ABI v2: 20 steps, 10%..200% (was 10 entries while the range check and the
      * option table already used 20 -- lut_lvl_labels sits right behind this
      * array in .rodata, so index 10..19 used to read back -6..+3). */
@@ -1440,6 +2039,13 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     };
     static const char *const lut_fade_labels[10] = {
         "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
+    };
+    static const char *const fb_shots_labels[A7R3_FB_SHOTS_COUNT] = {
+        "3张", "5张", "10张", "15张", "20张", "30张", "50张", "99张"
+    };
+    static const char *const fb_step_labels[A7R3_FB_STEP_COUNT] = {
+        "1 档", "2 档", "3 档", "4 档", "5 档",
+        "6 档", "7 档", "8 档", "9 档", "10 档"
     };
 
     if (res_id >= STR_SYN_SFX_ITEM_BASE &&
@@ -1463,6 +2069,12 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         return lut_lvl_labels[res_id - STR_SYN_LUT_LVL_BASE];
     if (res_id >= STR_SYN_LUT_FADE_BASE && res_id < STR_SYN_LUT_FADE_BASE + 10u)
         return lut_fade_labels[res_id - STR_SYN_LUT_FADE_BASE];
+    if (res_id >= STR_SYN_FB_SHOTS_BASE &&
+        res_id < STR_SYN_FB_SHOTS_BASE + (unsigned)A7R3_FB_SHOTS_COUNT)
+        return fb_shots_labels[res_id - STR_SYN_FB_SHOTS_BASE];
+    if (res_id >= STR_SYN_FB_STEP_BASE &&
+        res_id < STR_SYN_FB_STEP_BASE + (unsigned)A7R3_FB_STEP_COUNT)
+        return fb_step_labels[res_id - STR_SYN_FB_STEP_BASE];
     if (res_id >= STR_SYN_DCAL_PRESET_BASE && res_id < STR_SYN_DCAL_PRESET_BASE + A7R3_DCAL_PRESET_COUNT)
         return g_dcal_preset_labels[res_id - STR_SYN_DCAL_PRESET_BASE];
     if (res_id >= STR_SYN_DCAL_LVL_BASE && res_id < STR_SYN_DCAL_LVL_BASE + A7R3_DCAL_SLIDER_STEPS)
@@ -1471,8 +2083,6 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         return g_dcal_key_labels[res_id - STR_SYN_DCAL_KEY_BASE];
     if (res_id >= STR_SYN_DCAL_SIDE_BASE && res_id < STR_SYN_DCAL_SIDE_BASE + 2u)
         return g_dcal_side_labels[res_id - STR_SYN_DCAL_SIDE_BASE];
-    if (res_id >= STR_SYN_EV_HOLD_BASE && res_id < STR_SYN_EV_HOLD_BASE + 9u)
-        return g_ev_hold_labels[res_id - STR_SYN_EV_HOLD_BASE];
     if (res_id >= STR_SYN_LUTDET_LEVEL_BASE && res_id < STR_SYN_LUTDET_LEVEL_BASE + 15u)
         return g_lutdet_level_labels[res_id - STR_SYN_LUTDET_LEVEL_BASE];
     if (res_id >= STR_SYN_LUTDET_VH_BASE && res_id < STR_SYN_LUTDET_VH_BASE + 5u)
@@ -1487,6 +2097,16 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         return g_lutdet_crisp_labels[res_id - STR_SYN_LUTDET_CRISP_BASE];
     if (res_id >= STR_SYN_LUTDET_HI_BASE && res_id < STR_SYN_LUTDET_HI_BASE + 5u)
         return g_lutdet_hi_labels[res_id - STR_SYN_LUTDET_HI_BASE];
+    if (res_id >= STR_SYN_SA_DOF_OPT_BASE && res_id < STR_SYN_SA_DOF_OPT_BASE + SA_DOF_OPT_COUNT)
+        return sa_dof_opt_labels[res_id - STR_SYN_SA_DOF_OPT_BASE];
+    if (res_id >= STR_SYN_SA_STEP_OPT_BASE && res_id < STR_SYN_SA_STEP_OPT_BASE + SA_STEP_OPT_COUNT)
+        return sa_step_opt_labels[res_id - STR_SYN_SA_STEP_OPT_BASE];
+    if (res_id >= STR_SYN_SA_TB_SEC_BASE && res_id < STR_SYN_SA_TB_SEC_BASE + SA_TB_OPT_COUNT)
+        return sa_tb_sec_labels[res_id - STR_SYN_SA_TB_SEC_BASE];
+    if (res_id >= STR_SYN_SA_TB_CUST_BASE && res_id < STR_SYN_SA_TB_CUST_BASE + TB_CUSTOM_COUNT)
+        return sa_cust_label(res_id - STR_SYN_SA_TB_CUST_BASE);
+    if (res_id >= STR_SYN_SA_TB_MODE_BASE && res_id < STR_SYN_SA_TB_MODE_BASE + TB_MODE_COUNT)
+        return sa_tb_mode_labels[res_id - STR_SYN_SA_TB_MODE_BASE];
 
     switch (res_id) {
     case STR_SYN_TAB_TITLE:   return "拓展菜单";
@@ -1699,11 +2319,11 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_DCAL_SAT_G:   return "调整屏幕色彩饱和度（-30 至 +30）";
     case STR_SYN_DCAL_CONTRAST_T: return "对比度";
     case STR_SYN_DCAL_CONTRAST_G: return "调整屏幕中间调反差（-30 至 +30）";
-    case STR_SYN_DCAL_GAMMA_T: return "伽马";
-    case STR_SYN_DCAL_GAMMA_G: return "调整屏幕 Gamma（-30 至 +30）";
-    case STR_SYN_DCAL_RESET_T: return "恢复默认配方";
-    case STR_SYN_DCAL_RESET_G: return "关闭屏幕校色并恢复 Apple P3 默认参数";
-    /* V1.83 (P1-1): new axes + live sidebar */
+    case STR_SYN_DCAL_GAMMA_T:  return "伽马";
+    case STR_SYN_DCAL_GAMMA_G:  return "调整屏幕 Gamma（-30 至 +30）";
+    case STR_SYN_DCAL_RESET_T:  return "恢复默认配方";
+    case STR_SYN_DCAL_RESET_G:  return "关闭屏幕校色并恢复 Apple P3 默认参数";
+    /* P1-1: new axes + live sidebar */
     case STR_SYN_DCAL_HUE_T:    return "色相";
     case STR_SYN_DCAL_HUE_G:    return "按亮度保持方式旋转屏幕色相（-30 至 +30，映射 ±10°）";
     case STR_SYN_DCAL_RGAIN_T:  return "红增益";
@@ -1730,18 +2350,148 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         return a7r3_display_cal_is_ready()
             ? "开启后半按快门关闭浮窗，对焦事件照常透传"
             : "校色模块未就绪，当前不可用";
-    case STR_SYN_EV_HOLD_T: return "长按按键调曝光补偿";
-    case STR_SYN_EV_HOLD_G:
-        return a7r3_ev_dial_is_ready()
-            ? (a7r3_input_get_ev_dial_shield()
-                ? "按住所选按键并转任意波轮调曝光（需同时开启 EV 波轮屏蔽）"
-                : "需先开启“屏蔽曝光补偿波轮”")
-            : "EV 调曝光模块未就绪（/tmp_bt/addon_evdial）";
+    /* Old R3 v3.1 focus-bracket submenu strings. */
+    case STR_SYN_FB_SUB_T:    return "经典对焦包围";
+    case STR_SYN_FB_SUB_G:    return "旧 R3 版：可拍 3-99 张，每张移焦 1-10 档，可选方向、拍完回起点、连拍组显示。只拍不叠图";
+    case STR_SYN_FB_START_T:
+        return a7r3_focus_bracket_is_running() ? "停止包围对焦" : "开始包围对焦";
+    case STR_SYN_FB_START_G:
+        return "对好焦按一下快门：第 1 张由你按，之后相机自动移焦并拍完。拍摄中按 MENU 可停止";
+    case STR_SYN_FB_SHOTS_T:  return "拍摄张数";
+    case STR_SYN_FB_SHOTS_G:  return "这一组一共拍几张（含你按快门拍的第 1 张）。张数越多，覆盖的清晰范围越大";
+    case STR_SYN_FB_STEP_T:   return "每张移焦幅度";
+    case STR_SYN_FB_STEP_G:   return "每拍一张，焦点挪多少（1-10 档）：数字越大相邻两张焦点相差越远，数字小更细密";
+    case STR_SYN_FB_DIR_T:    return "移焦方向";
+    case STR_SYN_FB_DIR_G:    return "焦点移动的方向：从近处到远处，或从远处到近处。开始前请先把焦点对在起点上";
+    case STR_SYN_FB_DIR_FAR:  return "近 -> 远";
+    case STR_SYN_FB_DIR_NEAR: return "远 -> 近";
+    case STR_SYN_FB_RET_T:    return "拍完回到起点";
+    case STR_SYN_FB_RET_G:    return "开：拍完自动回到开始时的焦点；关：停在最后一张的焦点";
+    case STR_SYN_FB_GRP_T:    return "照片以组显示";
+    case STR_SYN_FB_GRP_G:    return "开：这组照片在回放时显示为一个连拍组（需开启连拍组显示）；关：逐张分开";
+    case STR_SYN_SA_DOF_SUB_T:     return "直驱对焦包围";
+    case STR_SYN_SA_DOF_SUB_G:     return "新版：选档位后自动移焦连拍；双向或线性、拍完闭环回中。需镜头距离回读，只拍不叠图";
+    case STR_SYN_SA_DOF_OPT_T:     return "拍摄档位";
+    case STR_SYN_SA_STEP_T:        return "移焦步幅";
+    case STR_SYN_SA_STEP_G:        return "单次直驱步进档（2/3/5），每步默认连驱 2 次";
+    case STR_SYN_SA_DOF_STOP_T:    return "停止直驱包围";
+    case STR_SYN_SA_FMEM_SUB_T:    return "焦点记忆 A/B";
+    case STR_SYN_SA_FMEM_SUB_G:    return "记录当前镜头对焦刻度并闭环回位（需镜头距离回读）";
+    case STR_SYN_SA_FMEM_SAVE_A_T: return "记录焦点 A";
+    case STR_SYN_SA_FMEM_GO_A_T:   return "回到焦点 A";
+    case STR_SYN_SA_FMEM_SAVE_B_T: return "记录焦点 B";
+    case STR_SYN_SA_FMEM_GO_B_T:   return "回到焦点 B";
+    case STR_SYN_SA_TB_SUB_T:      return "定时 B 门 HDR";
+    case STR_SYN_SA_TB_SEC_T:      return "定时曝光秒数";
+    case STR_SYN_SA_TB_SEC_G:      return "需 M 档且快门设为 BULB；第 2/3 张自动切 MF 锁焦防跑焦";
+    case STR_SYN_SA_TB_CUST_T:     return "自定义秒数";
+    case STR_SYN_SA_TB_CUST_G:     return "设定「自定义秒数」选项所用的秒数（1 至 600 秒）";
+    case STR_SYN_SA_TB_MODE_T:     return "B 门拍摄模式";
+    case STR_SYN_SA_TB_MODE_G:     return "单张 / HDR 3 张（自动锁焦并恢复）/ 星轨循环（开菜单停）";
+    case STR_SYN_SA_TB_STOP_T:     return "停止定时 B 门";
+    case STR_SYN_SA_STOP_ALL_T:    return "停止当前拍摄任务";
+    case STR_SYN_SA_STOP_ALL_G:    return "中止进行中的景深/定时 B 门/焦点回位并恢复原对焦参数";
+    case STR_SYN_SA_DOF_LIVE:
+        a7r3_shoot_assist_dof_status(g_sa_dyn_buf, (unsigned)sizeof(g_sa_dyn_buf));
+        return g_sa_dyn_buf;
+    case STR_SYN_SA_FMEM_A_LIVE:
+        a7r3_shoot_assist_fmem_guide(0, g_sa_dyn_buf, (unsigned)sizeof(g_sa_dyn_buf));
+        return g_sa_dyn_buf;
+    case STR_SYN_SA_FMEM_B_LIVE:
+        a7r3_shoot_assist_fmem_guide(1, g_sa_dyn_buf, (unsigned)sizeof(g_sa_dyn_buf));
+        return g_sa_dyn_buf;
+    case STR_SYN_SA_TB_LIVE:
+        a7r3_shoot_assist_tb_status(g_sa_dyn_buf, (unsigned)sizeof(g_sa_dyn_buf));
+        return g_sa_dyn_buf;
+    case STR_SYN_SA_STATUS_MSG:
+        return a7r3_shoot_assist_status_msg();
+    case STR_SYN_TAB5_TITLE:       return "操控与记忆";
+    case STR_SYN_SA_DOF_ORDER_T:   return "拍摄顺序";
+    case STR_SYN_SA_DOF_ORDER_G:   return "双向/向远先拍中心帧；线性模式免按中心帧、自动预移端点后严格按张序单调拍摄";
+    case STR_SYN_SA_PROG_T:        return "拍摄进度小窗";
+    case STR_SYN_SA_PROG_G:        return "拍摄时在屏幕左下角叠加当前张数与总张数（开菜单自动隐藏，不覆盖原生 OSD）";
+    case STR_SYN_SA_IVL_SUB_T:     return "延时摄影间隔定时";
+    case STR_SYN_SA_IVL_SUB_G:     return "设定总张数、单张曝光与间隔后自动连拍；开菜单或选停止即可安全结束";
+    case STR_SYN_SA_IVL_COUNT_T:   return "延时总张数";
+    case STR_SYN_SA_IVL_SEC_T:     return "单张曝光时间";
+    case STR_SYN_SA_IVL_SEC_G:     return "「相机当前快门」用普通快门点拍（A/S/P/M 均可）；指定秒数走 BULB（需 M 档）";
+    case STR_SYN_SA_IVL_GAP_T:     return "张间间隔";
+    case STR_SYN_SA_IVL_GAP_G:     return "上一张曝光写卡完成后到下一张开拍前的等待秒数";
+    case STR_SYN_SA_IVL_MF_T:      return "延时全程锁定对焦";
+    case STR_SYN_SA_IVL_MF_G:      return "开启后开拍切 MF 锁定焦点，全部完成或中止后恢复原对焦模式";
+    case STR_SYN_SA_IVL_START_T:   return "启动延时拍摄";
+    case STR_SYN_SA_IVL_START_G:   return "选「开始延时拍摄」自动退菜单连拍；拍摄中按 MENU 或选第 1 项即安全停止";
+    case STR_SYN_SA_IVL_STOP_T:    return "停止延时摄影";
+    case STR_SYN_SA_BRK_SUB_T:     return "包围曝光 / 胶片包围";
+    case STR_SYN_SA_BRK_SUB_G:     return "EV 包围或 LUT 胶片包围自动连拍，结束或中止自动恢复原补偿 / 原 LUT";
+    case STR_SYN_SA_BRK_MODE_T:    return "包围模式";
+    case STR_SYN_SA_BRK_MODE_G:    return "EV 包围偏移曝光补偿（建议 A/S/P 或自动 ISO 的 M 档）；LUT 包围逐张切换胶片滤镜";
+    case STR_SYN_SA_BRK_STEP_T:    return "EV 步长刻度";
+    case STR_SYN_SA_BRK_STEP_G:    return "以机身补偿刻度为单位（1/3 档机身每刻度 0.33EV，1/2 档机身每刻度 0.5EV）";
+    case STR_SYN_SA_BRK_ENUM_T:    return "EV 包围张数";
+    case STR_SYN_SA_BRK_ENUM_G:    return "按「负补偿 → 基准 → 正补偿」顺序拍摄，范围夹紧 ±5EV，结束恢复原补偿";
+    case STR_SYN_SA_BRK_LNUM_T:    return "LUT 包围张数";
+    case STR_SYN_SA_BRK_LNUM_G:    return "从当前已选 LUT 起依次轮换胶片 LUT（不含 0 号原片），结束恢复原选中 LUT";
+    case STR_SYN_SA_BRK_START_T:   return "启动包围拍摄";
+    case STR_SYN_SA_BRK_START_G:   return "选「开始包围拍摄」自动退菜单连拍；中途开菜单写完当前张即停并恢复参数";
+    case STR_SYN_SA_BRK_STOP_T:    return "停止包围拍摄";
+    case STR_SYN_EV_HOLD_T:        return "长按按键+拨轮调曝光补偿";
+    case STR_SYN_EV_HOLD_G:        return "按住所选按键同时转拨轮调 EV（320ms 内短按透传原键功能；自动开启物理拨盘屏蔽）";
+    case STR_SYN_CFG_AUTO_T:       return "参数自动保存到 SD 卡";
+    case STR_SYN_CFG_AUTO_G:       return "参数改动后防抖写入 SD 卡 A7R3EXT\\CONFIG.CFG（只写 SD 卡 /dev/mmc，绝不写机身 Flash）";
+    case STR_SYN_CFG_SAVE_T:       return "立即保存参数到 SD 卡";
+    case STR_SYN_CFG_SAVE_G:       return "立即把当前扩展参数写入 SD 卡（重新注入扩展后自动恢复）";
+    case STR_SYN_SA_RESET_T:       return "恢复拍摄辅助默认参数";
+    case STR_SYN_SA_RESET_G:       return "仅恢复本扩展拍摄辅助菜单默认参数（不清焦点记忆 A/B、不改机身参数）";
+    case STR_SYN_SA_ONOFF_G:       return "选择「开启」或「关闭」后按确定生效";
+    case STR_SYN_EV_HOLD_LIVE: {
+        static const char *const k_hold_names[A7R3_EV_HOLD_COUNT] = {
+            "关闭", "Fn", "MENU", "C1", "C2", "C3", "C4", "AEL", "录像"
+        };
+        int hk = a7r3_ev_dial_get_hold_key();
+        unsigned p = 0u;
+        if (hk < 0 || hk >= A7R3_EV_HOLD_COUNT)
+            hk = 0;
+        g_p5_dyn_buf[0] = '\0';
+        p = append_cstr(g_p5_dyn_buf, p, (unsigned)sizeof(g_p5_dyn_buf), "当前长按 ");
+        p = append_cstr(g_p5_dyn_buf, p, (unsigned)sizeof(g_p5_dyn_buf), k_hold_names[hk]);
+        p = append_cstr(g_p5_dyn_buf, p, (unsigned)sizeof(g_p5_dyn_buf), " | 物理拨盘屏蔽:");
+        p = append_cstr(g_p5_dyn_buf, p, (unsigned)sizeof(g_p5_dyn_buf),
+                        a7r3_input_get_ev_dial_shield() ? "开" : "关");
+        p = append_cstr(g_p5_dyn_buf, p, (unsigned)sizeof(g_p5_dyn_buf), " | EV接口:");
+        p = append_cstr(g_p5_dyn_buf, p, (unsigned)sizeof(g_p5_dyn_buf),
+                        a7r3_ev_dial_is_ready() ? "就绪" : "未就绪");
+        return g_p5_dyn_buf;
+    }
+    case STR_SYN_CFG_LIVE:
+        a7r3_config_guide(g_cfg_dyn_buf, (unsigned)sizeof(g_cfg_dyn_buf));
+        return g_cfg_dyn_buf;
+    case STR_SYN_SA_BRK_LIVE:
+        a7r3_shoot_assist_brk_status(g_sa_dyn_buf, (unsigned)sizeof(g_sa_dyn_buf));
+        return g_sa_dyn_buf;
+    case STR_SYN_SA_IVL_LIVE:
+        a7r3_shoot_assist_ivl_status(g_sa_dyn_buf, (unsigned)sizeof(g_sa_dyn_buf));
+        return g_sa_dyn_buf;
     case STR_SYN_VOL_LOW:     return "低";
     case STR_SYN_VOL_MID:     return "中";
     case STR_SYN_VOL_HIGH:    return "高";
     default:                  return NULL;
     }
+}
+
+/* 2026-12-28: show only the actually available SFX choices (1 builtin + N
+ * SD files).  With the enlarged 63-file pool a fixed count would leave many
+ * blank/gray rows after the real names; keep at least the builtin + the
+ * "no SD WAV, tap refresh" placeholder. */
+static void sfx_sync_opt_count(void)
+{
+    unsigned cnt = (unsigned)a7r3_shutter_sfx_count();
+    if (cnt < 2u)
+        cnt = 2u;
+    if (cnt > (unsigned)A7R3_SFX_MAX_TOTAL)
+        cnt = (unsigned)A7R3_SFX_MAX_TOTAL;
+    if (NODE_SFX_SEL->count != (int)cnt)
+        NODE_SFX_SEL->count = (int)cnt;
 }
 
 __attribute__((noinline))
@@ -1755,6 +2505,7 @@ static int tab7_popup_open_hook(void *popup, void *open_info, void *node)
         if (node == NODE_SFX_SCAN) {
             int cnt = a7r3_shutter_sfx_rescan_sd_sync();
             format_scan_strings(cnt);
+            sfx_sync_opt_count();
         } else {
             int cnt = a7r3_lut_rescan_sd_sync();
             format_lut_scan_strings(cnt);
@@ -1770,11 +2521,13 @@ static int tab7_popup_open_hook(void *popup, void *open_info, void *node)
         int cnt = a7r3_shutter_sfx_rescan_sd_sync();
         format_scan_strings(cnt);
     }
+    if (node == NODE_SFX_SEL)
+        sfx_sync_opt_count();
     if (node == NODE_LUT_PACK) {
         int n;
 
-        /* LUT SD scan is deferred at install, so a fresh inject has an empty
-         * catalog.  Auto-scan on opening SD LUT pack, exactly like
+        /* LUT SD scan is deferred at install (92c3c58), so a fresh inject has
+         * an empty catalog.  Auto-scan on opening SD LUT pack, exactly like
          * NODE_LUT_SEL below; the explicit scan row remains for re-scans. */
         if (a7r3_lut_count() <= 1) {
             int cnt = a7r3_lut_rescan_sd_sync();
@@ -1803,7 +2556,7 @@ __attribute__((noinline))
 static void tab7_text_setstr_hook(void *sprite, unsigned res_id)
 {
     T7_MARK(0x36);
-    if (res_id >= STR_SYN_BASE && res_id <= 0x7f0103ffu && g_real_text_setstr_cstr) {
+    if (res_id >= STR_SYN_BASE && res_id <= 0x7f0107ffu && g_real_text_setstr_cstr) {
         const char *utf8 = lookup_synthetic_utf8(res_id);
         /* A synthetic id must never reach the firmware as an id: its resource
          * table has no such entry, and indexing it with 0x7f01xxxx jumps into
@@ -1829,14 +2582,22 @@ __attribute__((noinline))
 static int tab7_mlt_update_hook(void *self)
 {
     int rc;
+    int cur_cat_now = -1;
 
-    /* v2.4.2 LUT style list fix: the native page layout snapshots the LUT
+    /* touchfix candidate31: only scan when actually entering the 7th category
+     * (the expanded menu / LUT page), not every time another category repaints. */
+    if (self)
+        cur_cat_now = *(const int *)((const uint8_t *)self + 0x1d4u);
+
+    /* v2.4 LUT style list fix: the native page layout snapshots the LUT
      * option count/names when page 3 is first rendered.  If the SD catalog
      * is still empty at that point, the LUT style row stays stuck at
-     * "关闭 + first item" until the page is left and re-entered.  Scan when
-     * Tab7 first appears, BEFORE the layout is built, so page 3 sees the full
-     * catalog immediately.  (Explicit scan hooks remain as fallback.) */
-    if (!g_tab7_lut_autoscan_done && a7r3_lut_is_ready() && a7r3_lut_count() <= 1 &&
+     * "关闭 + first item" until the page is left and re-entered.  Scan once
+     * when Tab7 first appears, BEFORE the layout is built, so page 3 sees
+     * the full catalog immediately.  (The explicit SD-pack/style scan hooks
+     * remain as fallback for a card inserted later.) */
+    if (cur_cat_now == 7 && !g_tab7_lut_autoscan_done &&
+        a7r3_lut_is_ready() && a7r3_lut_count() <= 1 &&
         g_tab7_lut_autoscan_tries < 8) {
         int cnt;
         g_tab7_lut_autoscan_tries++;
@@ -1930,6 +2691,11 @@ static int is_lut_detail_proc(int proc_id)
            proc_id <= PROC_ID_EXT_LUTDETAIL_ADJ_SUBMENU;
 }
 
+static int is_fb_proc(int proc_id)
+{
+    return proc_id >= PROC_ID_EXT_FB_SUBMENU && proc_id <= PROC_ID_EXT_FB_GROUP;
+}
+
 static int is_lutview_proc(int proc_id)
 {
     return proc_id >= PROC_ID_EXT_LUTVIEW_OPEN && proc_id <= PROC_ID_EXT_LUTVIEW_S1;
@@ -1941,12 +2707,74 @@ static int is_dcal_proc(int proc_id)
            (proc_id >= PROC_ID_EXT_DCAL_HUE && proc_id <= PROC_ID_EXT_DCAL_S1);
 }
 
+static int is_sa_proc(int proc_id)
+{
+    return proc_id >= PROC_ID_EXT_SA_DOF_SUB && proc_id <= PROC_ID_EXT_SA_BRK_STOP;
+}
+
+static int sa_item_for_proc(int proc_id)
+{
+    switch (proc_id) {
+    case PROC_ID_EXT_SA_DOF_OPT:       return SA_ITEM_DOF_OPT;
+    case PROC_ID_EXT_SA_STEP_OPT:      return SA_ITEM_STEP_OPT;
+    case PROC_ID_EXT_SA_TB_SEC_OPT:    return SA_ITEM_TB_SEC_OPT;
+    case PROC_ID_EXT_SA_TB_CUSTOM_IDX: return SA_ITEM_TB_CUSTOM_IDX;
+    case PROC_ID_EXT_SA_TB_MODE:       return SA_ITEM_TB_MODE;
+    case PROC_ID_EXT_SA_DOF_ORDER:     return SA_ITEM_DOF_ORDER;
+    case PROC_ID_EXT_SA_PROGRESS:      return SA_ITEM_PROGRESS_OSD;
+    case PROC_ID_EXT_SA_IVL_COUNT:     return SA_ITEM_IVL_COUNT_OPT;
+    case PROC_ID_EXT_SA_IVL_SEC:       return SA_ITEM_IVL_SEC_OPT;
+    case PROC_ID_EXT_SA_IVL_GAP:       return SA_ITEM_IVL_GAP_OPT;
+    case PROC_ID_EXT_SA_IVL_MF:        return SA_ITEM_IVL_MF_LOCK;
+    case PROC_ID_EXT_SA_IVL_START:     return SA_ITEM_IVL_START;
+    case PROC_ID_EXT_SA_BRK_MODE:      return SA_ITEM_BRK_MODE;
+    case PROC_ID_EXT_SA_BRK_EVSTEP:    return SA_ITEM_BRK_EV_STEP;
+    case PROC_ID_EXT_SA_BRK_EVNUM:     return SA_ITEM_BRK_EV_NUM;
+    case PROC_ID_EXT_SA_BRK_LNUM:      return SA_ITEM_BRK_LUT_NUM;
+    case PROC_ID_EXT_SA_BRK_START:     return SA_ITEM_BRK_START;
+    default:                           return -1;
+    }
+}
+
+static int sa_grayout_for_proc(int proc_id)
+{
+    int item = sa_item_for_proc(proc_id);
+    return (item >= 0) ? a7r3_shoot_assist_item_grayout(item) : 0;
+}
+
+static void *g_mgr_self;
+
+int a7r3_tab7_model_get(int proc_id, int *out_val)
+{
+    void *m;
+    int rc;
+    if (!out_val || !g_real_get_value)
+        return 0;
+    m = g_mgr_self ? g_mgr_self
+                   : (void *)(uintptr_t)(g_vu2_base + VU2_PROC_MGR_INST);
+    *out_val = 0x7fffffff;
+    rc = g_real_get_value(m, proc_id, out_val);
+    return (rc || *out_val != 0x7fffffff) ? 1 : 0;
+}
+
+void a7r3_tab7_model_set(int proc_id, int val)
+{
+    void *m;
+    if (!g_real_set_value)
+        return;
+    m = g_mgr_self ? g_mgr_self
+                   : (void *)(uintptr_t)(g_vu2_base + VU2_PROC_MGR_INST);
+    (void)g_real_set_value(m, proc_id, val);
+}
+
 static void do_reset_all(void);
 
 __attribute__((noinline))
 static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
 {
     T7_MARK(0x31);
+    if (mgr)
+        g_mgr_self = mgr;
     if (is_ext_proc(proc_id)) {
         g_mgr_hits++;
         if (!out_val)
@@ -2051,6 +2879,21 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
         case PROC_ID_EXT_LUTVIEW_OPEN:
             *out_val = 0;
             return 1;
+        case PROC_ID_EXT_FB_SHOTS:
+            *out_val = a7r3_focus_bracket_get_shots_idx();
+            return 1;
+        case PROC_ID_EXT_FB_STEP:
+            *out_val = a7r3_focus_bracket_get_step_idx();
+            return 1;
+        case PROC_ID_EXT_FB_DIR:
+            *out_val = a7r3_focus_bracket_get_dir();
+            return 1;
+        case PROC_ID_EXT_FB_RETURN:
+            *out_val = a7r3_focus_bracket_get_auto_return() ? 0 : 1;
+            return 1;
+        case PROC_ID_EXT_FB_GROUP:
+            *out_val = a7r3_focus_bracket_get_group_photos() ? 0 : 1;
+            return 1;
         case PROC_ID_EXT_LUTVIEW_KEY:
             *out_val = a7r3_lut_view_get_shortcut();
             return 1;
@@ -2059,9 +2902,6 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
             return 1;
         case PROC_ID_EXT_LUTVIEW_S1:
             *out_val = a7r3_lut_view_get_s1_exit() ? 0 : 1;
-            return 1;
-        case PROC_ID_EXT_EV_HOLD_KEY:
-            *out_val = a7r3_ev_dial_get_hold_key();
             return 1;
         case PROC_ID_EXT_DCAL_ENABLE:
             *out_val = a7r3_display_cal_get_enabled() ? 0 : 1;
@@ -2111,7 +2951,22 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
         case PROC_ID_EXT_DCAL_RESET:
             *out_val = 0;
             return 1;
+        case PROC_ID_EXT_EV_HOLD_KEY:
+            *out_val = a7r3_ev_dial_get_hold_key();
+            return 1;
+        case PROC_ID_EXT_CFG_AUTOSAVE:
+            *out_val = a7r3_config_get_auto_save() ? 1 : 0;
+            return 1;
+        case PROC_ID_EXT_CFG_SAVE_NOW:
+        case PROC_ID_EXT_SA_RESET_DEFAULT:
+            *out_val = 0;
+            return 1;
         default:
+            if (is_sa_proc(proc_id)) {
+                int item = sa_item_for_proc(proc_id);
+                *out_val = (item >= 0) ? a7r3_shoot_assist_menu_get(item) : 0;
+                return 1;
+            }
             *out_val = 0;
             return 1;
         }
@@ -2123,6 +2978,8 @@ __attribute__((noinline))
 static int mgr_set_value_hook(void *mgr, int proc_id, int val)
 {
     T7_MARK(0x32);
+    if (mgr)
+        g_mgr_self = mgr;
     if (is_ext_proc(proc_id)) {
         g_mgr_hits++;
         a7r3_log_hex("SDK_TAB7_SET=", ((unsigned long)(unsigned)proc_id << 16) | ((unsigned)val & 0xffffu));
@@ -2236,9 +3093,24 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
             return 1;
         case PROC_ID_EXT_LUTVIEW_OPEN:
             return 1;
+        case PROC_ID_EXT_FB_SHOTS:
+            a7r3_focus_bracket_set_shots_idx(val);
+            return 1;
+        case PROC_ID_EXT_FB_STEP:
+            a7r3_focus_bracket_set_step_idx(val);
+            return 1;
+        case PROC_ID_EXT_FB_DIR:
+            a7r3_focus_bracket_set_dir(val);
+            return 1;
+        case PROC_ID_EXT_FB_RETURN:
+            a7r3_focus_bracket_set_auto_return(val == 0 ? 1 : 0);
+            return 1;
+        case PROC_ID_EXT_FB_GROUP:
+            a7r3_focus_bracket_set_group_photos(val == 0 ? 1 : 0);
+            return 1;
         case PROC_ID_EXT_LUTVIEW_KEY:
             if (val >= 1 && val <= 6 && a7r3_ev_dial_get_hold_key() == val)
-                a7r3_ev_dial_set_hold_key(0);
+                a7r3_ev_dial_apply_hold_key(0);
             if (val >= 1 && val <= 6 && a7r3_display_cal_get_shortcut() == val)
                 a7r3_display_cal_set_shortcut(0);
             a7r3_lut_view_set_shortcut(val);
@@ -2250,12 +3122,16 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
             a7r3_lut_view_set_s1_exit(val == 0 ? 1 : 0);
             return 1;
         case PROC_ID_EXT_EV_HOLD_KEY:
-            if (val >= 1 && val <= 6 && a7r3_lut_view_get_shortcut() == val)
-                a7r3_lut_view_set_shortcut(0);
             if (val >= 1 && val <= 6 && a7r3_display_cal_get_shortcut() == val)
                 a7r3_display_cal_set_shortcut(0);
-            if (val >= 0 && val < A7R3_EV_HOLD_COUNT)
-                a7r3_ev_dial_set_hold_key(val);
+            a7r3_ev_dial_apply_hold_key(val);
+            return 1;
+        case PROC_ID_EXT_CFG_AUTOSAVE:
+            a7r3_config_set_auto_save(val == 1 ? 1 : 0);
+            return 1;
+        case PROC_ID_EXT_SA_RESET_DEFAULT:
+            if (val == 1)
+                a7r3_shoot_assist_reset_defaults();
             return 1;
         case PROC_ID_EXT_DCAL_ENABLE:
             a7r3_display_cal_set_enabled(val == 0 ? 1 : 0);
@@ -2292,8 +3168,7 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
             return 1;
         case PROC_ID_EXT_DCAL_SHORTCUT:
             /* One physical key has one owner: picking it for dcal clears the
-             * same key on EV hold and on the LUT sidebar (menu edits are
-             * "last set wins"; CONFIG.CFG load keeps EV > LUT > dcal). */
+             * same key on EV hold and on the LUT sidebar. */
             if (val >= 1 && val <= 6) {
                 if (a7r3_ev_dial_get_hold_key() == val)
                     a7r3_ev_dial_set_hold_key(0);
@@ -2309,6 +3184,17 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
             a7r3_display_cal_set_s1_exit(val == 0 ? 1 : 0);
             return 1;
         default:
+            if (is_sa_proc(proc_id)) {
+                int item = sa_item_for_proc(proc_id);
+                /* The classic R3 focus-bracket engine owns the lens while it
+                 * runs: do not let any SA2 task (DOF/TB/interval/bracket) start
+                 * or change parameters underneath it. */
+                if (a7r3_focus_bracket_is_running())
+                    return 1;
+                if (item >= 0)
+                    a7r3_shoot_assist_menu_set(item, val);
+                return 1;
+            }
             return 1;
         }
     }
@@ -2319,12 +3205,19 @@ __attribute__((noinline))
 static int mgr_is_grayout_hook(void *mgr, int proc_id)
 {
     T7_MARK(0x33);
+    /* Cross-engine interlock (2026-12-28): classic 包围对焦 and SA2 直驱包围
+     * share the lens; gray the other engine's rows while one is busy. */
+    if (is_sa_proc(proc_id) && a7r3_focus_bracket_is_running())
+        return 1;
+    if (is_fb_proc(proc_id) && a7r3_shoot_assist_is_busy())
+        return 1;
     if (proc_id == PROC_ID_EXT_DUAL_HUD && !a7r3_dual_hud_has_payload())
         return 1;
     if (is_lut_proc(proc_id) && !a7r3_lut_is_ready())
         return 1;
-    /* V1.82: LUT Detail is usable only while a LUT is selected, the userland
-     * gate is on and the loaded kernel ABI is >= 3. */
+    if (is_fb_proc(proc_id) && !a7r3_focus_bracket_is_ready())
+        return 1;
+    /* V1.82: LUT Detail is only usable while a LUT is actually selected. */
     if (is_lut_detail_proc(proc_id) && !lut_detail_is_available())
         return 1;
     if (proc_id == PROC_ID_EXT_PERF_FIX && !a7r3_perf_fix_is_ready())
@@ -2337,13 +3230,13 @@ static int mgr_is_grayout_hook(void *mgr, int proc_id)
         return 1;
     if (is_dcal_proc(proc_id) && !a7r3_display_cal_is_ready())
         return 1;
+    if (proc_id == PROC_ID_EXT_EV_HOLD_KEY)
+        return !a7r3_ev_dial_is_ready();
+    if (is_sa_proc(proc_id))
+        return sa_grayout_for_proc(proc_id);
     if ((proc_id == PROC_ID_EXT_MASK_SUBMENU ||
-         proc_id == PROC_ID_EXT_FRAME_MASK ||
-         proc_id == PROC_ID_EXT_FRAME_MASK_STYLE) &&
+         proc_id == PROC_ID_EXT_FRAME_MASK || proc_id == PROC_ID_EXT_FRAME_MASK_STYLE) &&
         !a7r3_frame_mask_is_ready())
-        return 1;
-    if (proc_id == PROC_ID_EXT_EV_HOLD_KEY &&
-        (!a7r3_ev_dial_is_ready() || !a7r3_input_get_ev_dial_shield()))
         return 1;
     if (is_ext_proc(proc_id))
         return 0;
@@ -2353,12 +3246,17 @@ static int mgr_is_grayout_hook(void *mgr, int proc_id)
 __attribute__((noinline))
 static int mgr_is_grayout_val_hook(void *mgr, int proc_id, int val)
 {
+    if (is_sa_proc(proc_id) && a7r3_focus_bracket_is_running())
+        return 1;
+    if (is_fb_proc(proc_id) && a7r3_shoot_assist_is_busy())
+        return 1;
     if (proc_id == PROC_ID_EXT_DUAL_HUD && !a7r3_dual_hud_has_payload())
         return 1;
     if (is_lut_proc(proc_id) && !a7r3_lut_is_ready())
         return 1;
-    /* V1.82: LUT Detail is usable only while a LUT is selected, the userland
-     * gate is on and the loaded kernel ABI is >= 3. */
+    if (is_fb_proc(proc_id) && !a7r3_focus_bracket_is_ready())
+        return 1;
+    /* V1.82: LUT Detail is only usable while a LUT is actually selected. */
     if (is_lut_detail_proc(proc_id) && !lut_detail_is_available())
         return 1;
     if (proc_id == PROC_ID_EXT_PERF_FIX && !a7r3_perf_fix_is_ready())
@@ -2371,13 +3269,13 @@ static int mgr_is_grayout_val_hook(void *mgr, int proc_id, int val)
         return 1;
     if (is_dcal_proc(proc_id) && !a7r3_display_cal_is_ready())
         return 1;
+    if (proc_id == PROC_ID_EXT_EV_HOLD_KEY)
+        return !a7r3_ev_dial_is_ready();
+    if (is_sa_proc(proc_id))
+        return sa_grayout_for_proc(proc_id);
     if ((proc_id == PROC_ID_EXT_MASK_SUBMENU ||
-         proc_id == PROC_ID_EXT_FRAME_MASK ||
-         proc_id == PROC_ID_EXT_FRAME_MASK_STYLE) &&
+         proc_id == PROC_ID_EXT_FRAME_MASK || proc_id == PROC_ID_EXT_FRAME_MASK_STYLE) &&
         !a7r3_frame_mask_is_ready())
-        return 1;
-    if (proc_id == PROC_ID_EXT_EV_HOLD_KEY &&
-        (!a7r3_ev_dial_is_ready() || !a7r3_input_get_ev_dial_shield()))
         return 1;
     if (is_ext_proc(proc_id))
         return 0;
@@ -2418,7 +3316,6 @@ static int mgr_is_disable_val_hook(void *mgr, int proc_id, int val)
 static void do_reset_all(void)
 {
     a7r3_input_set_ev_dial_shield(0);
-    a7r3_ev_dial_reset();
     a7r3_dual_hud_set_enabled(0);
     a7r3_pb_focus_set_mode(0);
     a7r3_menu_touch_set_enabled(0);
@@ -2426,6 +3323,7 @@ static void do_reset_all(void)
     a7r3_frame_mask_set_style(0);
     a7r3_lut_reset();
     a7r3_lut_view_reset();
+    a7r3_focus_bracket_reset();
     a7r3_bulb14_reset();
     a7r3_staple_track_reset();
     a7r3_shutter_sfx_reset();
@@ -2434,11 +3332,13 @@ static void do_reset_all(void)
     a7r3_pb_wave_set_mode(0);
     a7r3_display_cal_reset();
     /* P1-1: global reset also puts the dcal sidebar back to its defaults
-     * (shortcut off, left, S1 exit on); the dcal submenu's own "reset recipe"
-     * keeps the legacy semantics of only restoring the Apple P3 recipe. */
+     * (shortcut off, left, S1 exit on). */
     a7r3_display_cal_set_shortcut(A7R3_DCAL_SHORTCUT_OFF);
     a7r3_display_cal_set_side(A7R3_DCAL_SIDE_LEFT);
     a7r3_display_cal_set_s1_exit(1);
+    a7r3_shoot_assist_abort_all();
+    a7r3_ev_dial_reset();
+    a7r3_shoot_assist_reset_defaults();
     /* V1.50: UI 60 fps is the default state, so "restore all defaults" turns it
      * back on (perf_fix_reset() itself restores the module's stock state). */
     if (a7r3_perf_fix_is_ready())
@@ -2460,6 +3360,12 @@ static int mgr_exec_hook(void *mgr, int proc_id)
         case PROC_ID_EXT_SFX_RESCAN:
             a7r3_shutter_sfx_rescan_sd();
             return 1;
+        case PROC_ID_EXT_FB_START:
+            /* Cross-engine interlock: never start classic focus bracket while
+             * any SA2 shoot-assist task is running. */
+            if (!a7r3_shoot_assist_is_busy())
+                a7r3_focus_bracket_start_or_stop();
+            return 1;
         case PROC_ID_EXT_RESET_ALL:
             do_reset_all();
             return 1;
@@ -2473,6 +3379,39 @@ static int mgr_exec_hook(void *mgr, int proc_id)
         case PROC_ID_EXT_DCAL_OPEN:
             a7r3_display_cal_request_open_from_menu();
             a7r3_log_hex("SDK_TAB7_DCOPEN=", 1UL);
+            return 1;
+        case PROC_ID_EXT_SA_FMEM_SAVE_A:
+            a7r3_shoot_assist_menu_exec(SA_EXEC_FMEM_SAVE_A);
+            return 1;
+        case PROC_ID_EXT_SA_FMEM_GO_A:
+            a7r3_shoot_assist_menu_exec(SA_EXEC_FMEM_GO_A);
+            return 1;
+        case PROC_ID_EXT_SA_FMEM_SAVE_B:
+            a7r3_shoot_assist_menu_exec(SA_EXEC_FMEM_SAVE_B);
+            return 1;
+        case PROC_ID_EXT_SA_FMEM_GO_B:
+            a7r3_shoot_assist_menu_exec(SA_EXEC_FMEM_GO_B);
+            return 1;
+        case PROC_ID_EXT_SA_STOP_ALL:
+            a7r3_shoot_assist_abort_all();
+            /* "停止当前拍摄任务" also stops the classic focus bracket. */
+            if (a7r3_focus_bracket_is_running())
+                a7r3_focus_bracket_start_or_stop();
+            return 1;
+        case PROC_ID_EXT_SA_DOF_STOP:
+            a7r3_shoot_assist_menu_set(SA_ITEM_DOF_OPT, 0);
+            return 1;
+        case PROC_ID_EXT_SA_TB_STOP:
+            a7r3_shoot_assist_menu_set(SA_ITEM_TB_SEC_OPT, 0);
+            return 1;
+        case PROC_ID_EXT_SA_IVL_STOP:
+            a7r3_shoot_assist_menu_set(SA_ITEM_IVL_START, 0);
+            return 1;
+        case PROC_ID_EXT_SA_BRK_STOP:
+            a7r3_shoot_assist_menu_set(SA_ITEM_BRK_START, 0);
+            return 1;
+        case PROC_ID_EXT_CFG_SAVE_NOW:
+            a7r3_config_request_save_now();
             return 1;
         default:
             return 1;

@@ -46,14 +46,15 @@ OLD_PARAMS = ["TEMP", "TINT", "SAT", "CONTRAST", "GAMMA"]
 NEW_PARAMS = ["HUE", "RGAIN", "GGAIN", "BGAIN"]
 ALL_PARAMS = OLD_PARAMS + NEW_PARAMS
 NEW_PROCS = {
-    "PROC_ID_EXT_DCAL_HUE": 0x7F41,
-    "PROC_ID_EXT_DCAL_RGAIN": 0x7F42,
-    "PROC_ID_EXT_DCAL_GGAIN": 0x7F43,
-    "PROC_ID_EXT_DCAL_BGAIN": 0x7F44,
-    "PROC_ID_EXT_DCAL_OPEN": 0x7F45,
-    "PROC_ID_EXT_DCAL_SHORTCUT": 0x7F46,
-    "PROC_ID_EXT_DCAL_SIDE": 0x7F47,
-    "PROC_ID_EXT_DCAL_S1": 0x7F48,
+    # SA2 uses 0x7f41..0x7f63; the dcal block was moved above it (0x7f64..).
+    "PROC_ID_EXT_DCAL_HUE": 0x7F64,
+    "PROC_ID_EXT_DCAL_RGAIN": 0x7F65,
+    "PROC_ID_EXT_DCAL_GGAIN": 0x7F66,
+    "PROC_ID_EXT_DCAL_BGAIN": 0x7F67,
+    "PROC_ID_EXT_DCAL_OPEN": 0x7F68,
+    "PROC_ID_EXT_DCAL_SHORTCUT": 0x7F69,
+    "PROC_ID_EXT_DCAL_SIDE": 0x7F6A,
+    "PROC_ID_EXT_DCAL_S1": 0x7F6B,
 }
 NEW_STRS = {
     "STR_SYN_DCAL_HUE_T": 0x7F0102C4,
@@ -285,7 +286,7 @@ class DcalUpgradeStatic(unittest.TestCase):
         procs = {}
         for m in re.finditer(r"#define\s+(PROC_ID_EXT_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+)", self.tab):
             procs[m.group(1)] = int(m.group(2), 16)
-        self.assertEqual(procs["PROC_ID_EXT_MAX"], 0x7F48)
+        self.assertEqual(procs["PROC_ID_EXT_MAX"], 0x7F72)
         for name, val in NEW_PROCS.items():
             self.assertEqual(procs[name], val)
             others = [v for k, v in procs.items() if k not in (name, "PROC_ID_EXT_MAX")]
@@ -419,10 +420,13 @@ class DcalUpgradeStatic(unittest.TestCase):
         self.assertIn("a7r3_display_cal_set_shortcut(0);", install)
         # a non-installed LUT sidebar must not "own" its static default Fn
         self.assertIn("int lk = a7r3_lut_view_is_ready() ? a7r3_lut_view_get_shortcut() : 0;", install)
-        # the old file path (values absent) still parses+applies only known keys
-        self.assertIn("if (e->ready && !e->ready()) break;", self.cfg)
-        self.assertIn("if (v < e->min_v) v = e->min_v;", self.cfg)
-        self.assertIn("if (v > e->max_v) v = e->max_v;", self.cfg)
+        # SA2's parser (config_parse.c) validates ints, clamps to [min,max] and
+        # ignores truncated files unless the end=1 marker is present.
+        self.assertIn("sa_cfg_parse(g_readbuf, n, g_kvs, CFG_N, vals, g_minv, g_maxv, 1)", install)
+        parse = read("local/modules/a7r3_config_parse.c")
+        self.assertIn("if (min_v && v < min_v[i])", parse)
+        self.assertIn("if (max_v && v > max_v[i])", parse)
+        self.assertIn("if (require_end && !seen_end)", parse)
 
     def test_weak_stubs_cover_new_dcal_api(self) -> None:
         stubs = read(STUBS)

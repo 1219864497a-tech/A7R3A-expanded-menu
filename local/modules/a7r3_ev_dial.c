@@ -4,6 +4,7 @@
 #include "a7r3_lut_view.h"
 #include "a7r3_menu_touch.h"
 #include "a7r3_sys.h"
+#include "a7r3_shoot_assist.h"
 #include <stdint.h>
 
 /* A7R3A fw1.00 viewUnified2.so CmnViewModelWrpCameraExposureBias offsets.
@@ -210,15 +211,50 @@ static int ev_hold_raw_cb(unsigned code, unsigned w1, unsigned w2)
     return 0;
 }
 
+/* Resolve setExposureBias / getExposureBias / getExposureBiasStep:
+ * dynamic ELF symbol lookup first, then A7R3A fw1.00 viewUnified2.so verified
+ * offsets with first-halfword instruction checks. */
+static int ev_bias_resolve(void)
+{
+    uintptr_t set_a, get_a, step_a;
+    unsigned long vu2;
+
+    set_a = a7r3_shoot_assist_find_symbol(
+        "_ZN33CmnViewModelWrpCameraExposureBias15setExposureBiasEiib");
+    get_a = a7r3_shoot_assist_find_symbol(
+        "_ZN33CmnViewModelWrpCameraExposureBias15getExposureBiasEv");
+    step_a = a7r3_shoot_assist_find_symbol(
+        "_ZN33CmnViewModelWrpCameraExposureBias19getExposureBiasStepEv");
+
+    vu2 = a7r3_mod_base("/viewUnified2.so");
+    if (vu2) {
+        if (!set_a) {
+            const uint16_t *p = (const uint16_t *)(vu2 + (VU2_EV_SET_BIAS_REAL & ~1UL));
+            if (a7r3_pm_readable(p, 4u) && *p == 0xe92du)
+                set_a = vu2 + VU2_EV_SET_BIAS_REAL;
+        }
+        if (!get_a) {
+            const uint16_t *p = (const uint16_t *)(vu2 + (VU2_EV_GET_BIAS_REAL & ~1UL));
+            if (a7r3_pm_readable(p, 4u) && *p == 0xb590u)
+                get_a = vu2 + VU2_EV_GET_BIAS_REAL;
+        }
+        if (!step_a) {
+            const uint16_t *p = (const uint16_t *)(vu2 + (VU2_EV_GET_STEP_REAL & ~1UL));
+            if (a7r3_pm_readable(p, 4u) && *p == 0xb590u)
+                step_a = vu2 + VU2_EV_GET_STEP_REAL;
+        }
+    }
+
+    g_ev_set_bias = (ev_set_bias_fn)set_a;
+    g_ev_get_bias = (ev_get_int_fn)get_a;
+    g_ev_get_step = (ev_get_int_fn)step_a;
+    return (set_a && get_a && step_a) ? 0 : -1;
+}
+
 int a7r3_ev_dial_install(void)
 {
-    unsigned long vu2;
-    const uint16_t *p_set;
-    const uint16_t *p_get;
-    const uint16_t *p_step;
-
     if (g_installed)
-        return 0;
+        return g_ready ? 0 : -1;
     g_installed = 1;
     g_ready = 0;
     g_hold_down = 0;
@@ -228,26 +264,13 @@ int a7r3_ev_dial_install(void)
     g_step_head = 0u;
     g_step_tail = 0u;
 
-    vu2 = a7r3_mod_base("/viewUnified2.so");
-    if (!vu2) {
-        a7r3_log_hex("SDK_EVDIAL_READY=", 0UL);
-        return -1;
-    }
-
-    p_set  = (const uint16_t *)(vu2 + (VU2_EV_SET_BIAS_REAL & ~1UL));
-    p_get  = (const uint16_t *)(vu2 + (VU2_EV_GET_BIAS_REAL & ~1UL));
-    p_step = (const uint16_t *)(vu2 + (VU2_EV_GET_STEP_REAL & ~1UL));
-
-    if (!a7r3_pm_readable(p_set, 4u) || *p_set != 0xe92du ||
-        !a7r3_pm_readable(p_get, 4u) || *p_get != 0xb590u ||
-        !a7r3_pm_readable(p_step, 4u) || *p_step != 0xb590u) {
+    if (ev_bias_resolve() != 0) {
+        g_ev_set_bias = NULL;
+        g_ev_get_bias = NULL;
+        g_ev_get_step = NULL;
         a7r3_log_hex("SDK_EVDIAL_READY=", 0UL);
         return -2;
     }
-
-    g_ev_set_bias = (ev_set_bias_fn)(vu2 + VU2_EV_SET_BIAS_REAL);
-    g_ev_get_bias = (ev_get_int_fn)(vu2 + VU2_EV_GET_BIAS_REAL);
-    g_ev_get_step = (ev_get_int_fn)(vu2 + VU2_EV_GET_STEP_REAL);
     a7r3_dsb();
 
     a7r3_input_set_ev_hold_cb(ev_hold_raw_cb);
@@ -283,6 +306,18 @@ int a7r3_ev_dial_is_ready(void)
     return g_ready;
 }
 
+/* Retry symbol resolution lazily if cold-boot module visibility was delayed. */
+void a7r3_ev_dial_retry_symbols(void)
+{
+    if (g_installed && !g_ready && ev_bias_resolve() == 0) {
+        a7r3_dsb();
+        a7r3_input_set_ev_hold_cb(ev_hold_raw_cb);
+        g_ready = 1;
+        a7r3_dsb();
+        a7r3_log_hex("SDK_EVDIAL_RETRY_OK=", 1UL);
+    }
+}
+
 int a7r3_ev_dial_get_hold_key(void)
 {
     return g_hold_mode;
@@ -299,6 +334,20 @@ void a7r3_ev_dial_set_hold_key(int mode)
     g_step_tail = g_step_head;
     a7r3_dsb();
     a7r3_log_hex("SDK_EVDIAL_KEY=", (unsigned long)mode);
+}
+
+void a7r3_ev_dial_apply_hold_key(int mode)
+{
+    if (mode < 0 || mode >= A7R3_EV_HOLD_COUNT)
+        mode = A7R3_EV_HOLD_OFF;
+    if (mode >= 1 && mode <= 6 && a7r3_lut_view_is_ready() &&
+        a7r3_lut_view_get_shortcut() == mode) {
+        a7r3_lut_view_set_shortcut(A7R3_LUTVIEW_SHORTCUT_OFF);
+        a7r3_log_hex("SDK_EVDIAL_CLR_LUT=", (unsigned long)mode);
+    }
+    if (mode != A7R3_EV_HOLD_OFF && !a7r3_input_get_ev_dial_shield())
+        a7r3_input_set_ev_dial_shield(1);
+    a7r3_ev_dial_set_hold_key(mode);
 }
 
 void a7r3_ev_dial_reset(void)

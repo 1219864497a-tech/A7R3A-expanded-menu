@@ -774,8 +774,11 @@ void a7r3_fb_pb_box_show(int cx, int cy, int half_w, int half_h, int style)
 }
 
 /* ---- 1/4-screen panel overlay + optional status toast (upstream v3.1) ---- */
+/* 2026-12-27: A7R3A build had this at 0 (saves 136 KB BSS) so every
+ * a7r3_fb_toast_show() call was a no-op.  Focus-bracket per-shot hints
+ * (SHOT n/N  FOCUS #n) need it compiled in. */
 #ifndef A7R3_FB_ENABLE_TOAST
-#define A7R3_FB_ENABLE_TOAST 0
+#define A7R3_FB_ENABLE_TOAST 1
 #endif
 
 #if A7R3_FB_ENABLE_TOAST

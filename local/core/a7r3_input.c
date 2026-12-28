@@ -46,6 +46,10 @@ static volatile int g_tp_tap_watch;
 static int g_tap_down;
 static unsigned g_tap_last_w1;
 static unsigned g_tap_start_w1;   /* first press of the current touch */
+/* touchfix candidate31: orphan-release recovery / 250 ms same-position dedupe */
+static int g_tap_orphan_pending;
+static int g_tap_orphan_x, g_tap_orphan_y;
+static unsigned g_tap_orphan_ms;
 
 #define GES_RING_SZ  64u
 #define GES_MAX_FIDS 16u
@@ -86,6 +90,9 @@ static get_ev_fn g_real_get_ev;
 static volatile int g_hook_active;
 static volatile int g_swallow_keys;
 static volatile int g_swallow_touch;
+/* touchfix candidate31: separate from the general swallow flag; only used
+ * while the extension settings menu owns the touch ring. */
+static volatile int g_menu_touch_swallow;
 static volatile int g_ev_dial_shield;
 static volatile int g_ev_need_zero_sync[2];
 static volatile unsigned g_ev_getev_spoof_cnt;
@@ -345,7 +352,14 @@ static int nm_osal_rcv_hook(unsigned qid, void **msg_out, int timeout)
                         unsigned h = g_tap_head;
                         calibrate_touch(raw, &tx, &ty);
                         calibrate_touch(raw0, &tx0, &ty0);
-                        if ((h - g_tap_tail) < EVQ_SZ) {
+                        if (g_tap_orphan_pending &&
+                            (unsigned)(a7r3_now_ms() - g_tap_orphan_ms) < 250u &&
+                            tx == g_tap_orphan_x && ty == g_tap_orphan_y) {
+                            /* touchfix candidate31: the orphan release was
+                             * already delivered as a tap; a normal touch at
+                             * the same place within 250 ms is the same event. */
+                            g_tap_orphan_pending = 0;
+                        } else if ((h - g_tap_tail) < EVQ_SZ) {
                             struct tap_ev *e = &g_tap_ring[h & (EVQ_SZ - 1u)];
                             e->x = tx;
                             e->y = ty;
@@ -356,6 +370,33 @@ static int nm_osal_rcv_hook(unsigned qid, void **msg_out, int timeout)
                         }
                         g_tap_down = 0;
                         g_tap_start_w1 = 0u;
+                        g_tap_last_w1 = 0u;
+                    } else {
+                        /* touchfix candidate31: very short / debounced touches
+                         * may only deliver an orphan up event.  Recover it,
+                         * then de-duplicate a following normal tap at the
+                         * same position within 250 ms (see above). */
+                        unsigned raw = (w[1] != 0xffffffffu && w[1] != 0u)
+                                           ? w[1] : g_tap_last_w1;
+                        if (raw != 0u) {
+                            int tx = 0, ty = 0;
+                            unsigned h = g_tap_head;
+                            calibrate_touch(raw, &tx, &ty);
+                            if ((h - g_tap_tail) < EVQ_SZ) {
+                                struct tap_ev *e = &g_tap_ring[h & (EVQ_SZ - 1u)];
+                                e->x = tx;
+                                e->y = ty;
+                                e->x0 = tx;
+                                e->y0 = ty;
+                                a7r3_dsb();
+                                g_tap_head = h + 1u;
+                                g_tap_orphan_x = tx;
+                                g_tap_orphan_y = ty;
+                                g_tap_orphan_ms = a7r3_now_ms();
+                                g_tap_orphan_pending = 1;
+                            }
+                            g_tap_last_w1 = 0u;
+                        }
                     }
                 }
             }
@@ -389,6 +430,13 @@ static int nm_osal_rcv_hook(unsigned qid, void **msg_out, int timeout)
                         }
                     }
                 }
+            }
+            /* touchfix candidate31: after the tap/gesture rings have captured
+             * this event, consume it so the native menu does not process the
+             * same physical touch a second time. */
+            if (g_menu_touch_swallow && g_osal_free_msg) {
+                g_osal_free_msg(qid, msg);
+                continue;
             }
             g_native_act_seq++;
             return rc;
@@ -608,6 +656,7 @@ void a7r3_input_remove(void)
     g_hook_active = 0;
     g_swallow_keys = 0;
     g_swallow_touch = 0;
+    g_menu_touch_swallow = 0;
     g_tp_tap_watch = 0;
     g_tap_down = 0;
     g_gesture_watch = 0;
@@ -740,6 +789,12 @@ void a7r3_input_set_swallow(int swallow_keys, int swallow_touch)
 {
     g_swallow_keys = swallow_keys ? 1 : 0;
     g_swallow_touch = swallow_touch ? 1 : 0;
+    a7r3_dsb();
+}
+
+void a7r3_input_set_menu_touch_swallow(int swallow)
+{
+    g_menu_touch_swallow = swallow ? 1 : 0;
     a7r3_dsb();
 }
 
@@ -943,6 +998,10 @@ void a7r3_input_set_touch_tap_watch(int enable)
     g_tap_down = 0;
     g_tap_last_w1 = 0u;
     g_tap_start_w1 = 0u;
+    g_tap_orphan_pending = 0;
+    g_tap_orphan_ms = 0u;
+    g_tap_orphan_x = 0;
+    g_tap_orphan_y = 0;
     a7r3_dsb();
     g_tp_tap_watch = on;
     a7r3_dsb();

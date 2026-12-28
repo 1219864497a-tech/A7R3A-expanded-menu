@@ -489,6 +489,44 @@ static int wait_int_eq(const volatile int *addr, int target, unsigned timeout_ms
     return (*addr == target);
 }
 
+/* touchfix candidate31: one MENU press, held 60 ms, then wait for the visible
+ * menu state to change.  Never automatically press MENU again: the first press
+ * may just be slow, and a second one would step back two levels. */
+static void send_menu_back_and_wait(const uint8_t *vsm)
+{
+    unsigned start;
+    int old_state = -1, old_level = -1, old_cat = -1, old_page = -1, old_row = -1;
+
+    if (vsm && a7r3_pm_readable(vsm, 0x148u)) {
+        old_state = *(const int *)(vsm + 0x04u);
+        old_level = *(const int *)(vsm + 0x130u);
+        old_cat = *(const int *)(vsm + 0x134u);
+        old_page = *(const int *)(vsm + 0x138u);
+        old_row = *(const int *)(vsm + 0x13cu);
+    }
+    a7r3_input_send_key_click(A7R3_KEY_MENU, 60u);
+    if (!vsm) {
+        a7r3_log_hex("SDK_MTOUCH_BACK_RX=", 1UL);
+        return;
+    }
+
+    start = a7r3_now_ms();
+    while ((unsigned)(a7r3_now_ms() - start) < 500u) {
+        const uint8_t *cur = NULL;
+        if (!setting_view_valid(&cur) || cur != vsm ||
+            *(const int *)(cur + 0x04u) != old_state ||
+            *(const int *)(cur + 0x130u) != old_level ||
+            *(const int *)(cur + 0x134u) != old_cat ||
+            *(const int *)(cur + 0x138u) != old_page ||
+            *(const int *)(cur + 0x13cu) != old_row) {
+            a7r3_log_hex("SDK_MTOUCH_BACK_RX=", 1UL);
+            return;
+        }
+        a7r3_nanosleep_ms(10u);
+    }
+    a7r3_log_hex("SDK_MTOUCH_BACK_NOEFFECT=", 1UL);
+}
+
 /* =========================================================================
  * Fn belt (ViewFnMenu): live-view 2x6 tile touch selection
  *
@@ -849,8 +887,10 @@ void a7r3_menu_touch_fn_report(void)
 
 static int is_bottom_right_back(int x, int y)
 {
-    /* A7R3A: upstream's touch-back corner (same 640x480 panel). */
-    return (x >= 480 && x < 640 && y >= 430 && y < 480);
+    /* touchfix candidate31: 120x50 corner only (x=520..639, y=430..479).
+     * Older 160px-wide corner covered controls/text near the bottom-right of
+     * the deepest menu page. */
+    return (x >= 520 && x < 640 && y >= 430 && y < 480);
 }
 
 static int popup_cur_item(const uint8_t *popup)
@@ -935,7 +975,7 @@ static int handle_popup_tap(const uint8_t *vsm, const uint8_t *popup,
     /* Outside the modal popup box, or the bottom-right touch-back corner:
      * MENU closes the popup (and exits the menu when nothing is open). */
     if (x < 49 || x >= 592 || y < 21 || y >= 456 || is_bottom_right_back(x, y)) {
-        a7r3_input_send_key_click(A7R3_KEY_MENU, 20u);
+        send_menu_back_and_wait(vsm);
         return 1;
     }
 
@@ -1247,9 +1287,9 @@ static void process_one_tap(int x, int y)
                 acted = 1;
             }
         } else if (is_bottom_right_back(x, y)) {
-            /* A7R3A: upstream's touch-back corner. */
+            /* touchfix candidate31: 120x50 corner, 60ms MENU + wait, no retry. */
             dbg |= 0x20000000u;
-            a7r3_input_send_key_click(A7R3_KEY_MENU, 20u);
+            send_menu_back_and_wait(vsm);
             acted = 1;
         } else if (state == 1) {
             const uint8_t *mlt = (const uint8_t *)g_cur_mlt;
@@ -1297,7 +1337,7 @@ static void process_one_tap(int x, int y)
                 *(const unsigned long *)wb == (g_vu7_base + VU7_VIEW_WB_VPTR) &&
                 *(const int *)(wb + 0x04u) == 1) {
                 dbg |= 0x20000000u;
-                a7r3_input_send_key_click(A7R3_KEY_MENU, 20u);
+                send_menu_back_and_wait(NULL);
                 acted = 1;
             } else {
                 acted = handle_wb_tap(x, y);
@@ -1368,6 +1408,7 @@ int a7r3_menu_touch_install(void)
 void a7r3_menu_touch_remove(void)
 {
     a7r3_menu_touch_set_enabled(0);
+    a7r3_input_set_menu_touch_swallow(0);
 
     unhook_vtable_slot(&g_hk_fn_act);
     unhook_vtable_slot(&g_hk_fn_ev);
@@ -1414,6 +1455,8 @@ void a7r3_menu_touch_set_enabled(int enable)
     if (on == g_menu_touch_enabled)
         return;
     g_menu_touch_enabled = on;
+    if (!on)
+        a7r3_input_set_menu_touch_swallow(0);
     a7r3_input_set_touch_tap_watch(on);
     a7r3_gesture_set_enabled(on);
     drain_taps();
@@ -1486,6 +1529,15 @@ void a7r3_menu_touch_tick(void)
     if (!g_mt_installed || !g_menu_touch_enabled)
         return;
 
+    /* touchfix candidate31: while the settings menu is visible, consume the
+     * raw touch in a7r3_input.c after capturing its tap; native UI must not
+     * also act on the same physical touch.  Cleared as soon as the menu closes. */
+    {
+        const uint8_t *swallow_vp = NULL;
+        a7r3_input_set_menu_touch_swallow(
+            g_cur_setting_view && setting_view_valid(&swallow_vp) ? 1 : 0);
+    }
+
     now = a7r3_now_ms();
     if (!g_wb_hooked && (unsigned)(now - last_wb_probe_ms) >= 500u) {
         last_wb_probe_ms = now;
@@ -1550,7 +1602,10 @@ void a7r3_menu_touch_tick(void)
             continue;
         }
 
-        if (dx >= -4 && dx <= 4 && dy >= -4 && dy <= 4 &&
+        /* touchfix candidate31: top category-tab taps are never merged away;
+         * a quick second tap on a tab must be delivered (the tab still waits
+         * for the native page redraw, so it is not an instant switch). */
+        if (y >= 65 && dx >= -4 && dx <= 4 && dy >= -4 && dy <= 4 &&
             (unsigned)(now - g_last_tap_ms) < 350u) {
             continue;
         }

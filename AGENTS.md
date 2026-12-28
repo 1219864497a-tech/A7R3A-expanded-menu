@@ -5,18 +5,171 @@ Latest reference pull + prioritized port plan: `docs/PORT-DEV-PLAN-2026-12-21.md
 and candidate details/risks: `docs/PORT-V1.82-CANDIDATE.md`.
 Persistence feasibility / staged plan (read-only recon; no Flash writes yet):
 `docs/PERSISTENCE-FEASIBILITY.md`.
-(A7R3A-customized pulled to v2.4.2; P0 LUT Detail / ABI3 / CS Sharpness and P1 dcal upgrade implemented.)
+(A7R3A-customized pulled to v2.4.4 on 2026-12-28; P0 LUT Detail / ABI3 / CS Sharpness and P1 dcal upgrade implemented; v2.4.4 default/latch delta ported to main tree — see `docs/PORT-V2.4.4-20261228.md`.)
 Project: `D:\opencode\A7R3A-expanded-menu`; pure-RAM A7R3A fw1.00 menu port.
 Working tree is dirty from many deliberate edits; never reset unrelated changes.
 
-## Current build (V1.82 — two real-device rounds; partially validated)
+## Current build (V1.82 + v2.4.4 sync, 2026-12-28 — v2.4.4 delta NOT yet device-tested)
 
-- `build/addon_lut.so`: **1,987,060 B**, SHA-256
-  `E793A3DA78A357A4427936BC6DF51AB68B1A690CD7AF8C88A1189F0B01CA4CE2`
+- **UPDATE 2026-12-28 SFX Chinese filename fix (final build after first real test).**
+  Device test showed 9 Chinese-named WAVs displayed as `###` and were unusable: PrFILE2
+  converts non-ASCII SD long filenames to `#`, making fopen path invalid. (The original
+  names were ≤24 bytes, so the old 28-byte buffer was NOT the cause; 96-byte buffer is
+  harmless headroom.) Fix: renamed 9 WAVs to pinyin ASCII in repo `SHUTTER_SFX/` **and**
+  on camera SD `F:\SHUTTER_SFX/` (WAV bytes unchanged): BingBingBing/ManBo/ManBoWow/
+  ManBoShaXiao/LaoDaMambaOut/LaoDaMan/LaoDaWhatCanISay/AMiNuoSi/FeiQiLai.wav.
+  Added Chinese UTF-8 alias table in `a7r3_shutter_sfx_name` (sfx_display_name) so new
+  build shows original Chinese labels while opening ASCII path. New final
+  `build/addon_lut.so` = `build/addon_sfx_alias.so`: **2,326,724 B**, SHA-256
+  `691A6450F08B2F1AAC47C64EF6B388ABDDB5F87FEB2AF98DD5EF06E1198B3A93`.
+  prebuilt/addon_lut.so, oneclick pin, SHA256SUMS, README/ONE-CLICK-PERSIST updated.
+  654 tests OK (`build/sfx_alias_full_tests.log`); only full rebuilt (Core/Release not
+  yet for alias build). **Camera was RAM-injected with previous build B1D964C8…**; the
+  running instance will show pinyin ASCII names after 「刷新 SD 卡音效」; Chinese
+  aliases require re-inject of 691A6450…. SD already holds renamed files.
+  - **Device outcome 2026-12-28:** this build (691A6450…) plus FL4 are in SD slot A
+    seq=15; after the auto-loader one-click succeeded (backup
+    `build/oneclick-backup-20261228-202543`, old loader in /etc/A7R3PRE.PREV) and the
+    user cold-booted, **user confirmed 可以了** (automatic load works, no CertificationLogo
+    press). One-click default now needs no EXEC trigger. SD PERSIST: STATE was B seq14
+    before the cold boot; A seq15 is the validated new slot. `host/win_usb_driver.py`
+    Service-Mode bind wait raised 15s→45s; the successful run required booting with
+    0x0D99 already on libusb0 (one-click auto-bind worked then). Backup dir is personal
+    (in build/, untracked).
+
+- **UPDATE 2026-12-28 custom shutter WAV assets + bigger SFX list (final build).**
+  Copied all 34 WAVs from `D:\default\自制的自定义快门声与对焦声` into top-level
+  `SHUTTER_SFX/` (preserve names; 3,522,792 B; all PCM 16-bit stereo 44.1/48k, max
+  file 249,934 B < WAV_RAW_CAP 262,144). `A7R3_SFX_MAX_SD_FILES` 16 → **63**
+  (total 64 incl builtin; SFX string ids 0x7f010080..0xbf, free below LUT 0x100).
+  `sfx_sd_entry.name` 28 → **96** bytes (long Chinese names like 牢大what can i say.wav
+  24 B were cut mid-UTF-8); added `sfx_sync_opt_count()` called in
+  `tab7_popup_open_hook` so the popup lists only actual `a7r3_shutter_sfx_count()`
+  entries (min 2) instead of 64 blank rows. Docs: `SHUTTER_SFX/README.md`, FAQ.
+  Final addon `build/addon_sfx_assets.so` = `build/addon_lut.so` = prebuilt default:
+  **2,325,260 B**, SHA-256
+  `B1D964C8A208BCF99F31EF972A9808BD60DA9127FEB68A461E4744F60077E6D5`;
+  Core/Release rerun for this final build: `addon_sfx_assets_core.so` and
+  `addon_release.so` **687,528 B** (strong undefined 0). 654 Python tests OK
+  (`build/sfx_final_tests.log`). oneclick pins updated to this hash/size and
+  prebuilt/addon_lut.so replaced. **Only shutter-start playback exists; no separate
+  half-press AF sound trigger hook.** NOT device-tested; SD copy of `SHUTTER_SFX/` is
+  manual (repo directory -> SD root).
+
+- **UPDATE 2026-12-28 national-menu auto-trigger persistence loader merged (binary + host/pins).**
+  Snapshot `D:\opencode\A7R3A-一键固化-分享包-20261227-国行自动版` is a full repo snapshot
+  at 7ba3bf0 plus newer host/docs/binary; its `persist/port/*.c` are still the old EXEC
+  source (auto changes were only in binary/docs; source workdir `auto-src` not included).
+  Integrated:
+  - copied `prebuilt/oneclick-a7r3a-20261226/a7r3_auto_preload_cn.so` 225,952 B
+    SHA `DD718A0E…D50B14`, MD5 `1a2a70722635c77edf064b3deaf2a7b1` (auto boot waits 5s,
+    retries every 1s ≤300s, settles 1.5s, remounts existing <4 MiB /tmp_bt tmpfs to 16M);
+    old EXEC loader `a7r3_persist_preload_worker_port_armed_smoke.so` kept as fallback.
+  - `host/oneclick_persist_a7r3a.py`: `LOADER` now auto binary + new size/sha/md5;
+    default plugin now `prebuilt/.../addon_lut.so` (**2,327,832 B**, SHA
+    `556FDB3C…A67AAE`, copied from current `build/addon_lut.so`), FL4 pin now 34,652 B
+    SHA `A54701B4…` (copied current `build/a7r3_fl4_r3a.ko`). Old prebuilt
+    `addon_lut_zh_label.so` (2,132,592 B) and old FL4 backed up in `build/pre-auto/`;
+    old plugin retained in prebuilt as fallback. Also took snapshot's py3.11 f-string fix.
+  - `prebuilt/.../SHA256SUMS.txt` updated; docs/AUTO-LOADER-CN-20261227.md +
+    docs/ONE-CLICK-PERSIST.md replaced by snapshot auto version then pins edited;
+    tests/test_oneclick_persist.py updated (18 tests OK; full 654 OK after change).
+  - Default one-click now has no TextSprite「认证标识」rename hook in new plugin;
+    auto loader does not need it. Old labeled plugin remains.
+  - **Auto-loader/tmpfs-remount C source is NOT in repo** (only the proven binary was
+    shared); do NOT rebuild `a7r3_auto_preload_cn.so` from `persist/port` (that would
+    produce the old EXEC loader). Not device-tested this round (binary was tested by donor).
+
+- **UPDATE 2026-12-28 touchfix candidate31 touch optimizations merged (reconstructed, final build).**
+  Share package has ONLY `addon_touchfix_candidate31.so` (archived
+  `build/addon_touchfix_candidate31.so`, SHA 78753E8F…F16763) + README + persist scripts;
+  no `A7R3A-touchfix-work` source/diff. It also lacks SA2/menu-optimized code, so it was
+  not used as a drop-in. Reimplemented the README-listed behavior in current source:
+  `is_bottom_right_back` now x>=520 (120x50); new `send_menu_back_and_wait()` sends
+  MENU 60ms once and polls state/level/cat/page/row (500ms max, never auto-repeat);
+  new `a7r3_input_set_menu_touch_swallow()` + `g_menu_touch_swallow` swallows raw touch
+  after tap/gesture rings capture it, set/cleared from `a7r3_menu_touch_tick()` when
+  `g_cur_setting_view` valid; top tabs (y<65) exempt from the 350ms same-position
+  dedupe; input.c orphan-release recovery + 250ms same-position dedupe
+  (`g_tap_orphan_pending`); LUT autoscan gated by `cur_cat_now == 7` in
+  `tab7_mlt_update_hook`. Existing 一键固化 title hook untouched. **Not byte-identical
+  to candidate31** (its selftest/screen-state debug code not copied). NOT device-tested.
+  Final `build/addon_lut.so` = `build/addon_touchmerge.so`: **2,327,832 B**, SHA-256
+  `556FDB3C4DEA854D87AF40539B46AC874289DDA9C6586D66615946AEC7A67AAE`;
+  Core/Release `addon_touchmerge_core.so` 690,096 B; 654 tests OK
+  (`build/touchmerge_full_tests2.log`). Docs: `docs/TOUCHFIX-MERGE-20261228.md`.
+
+- **UPDATE 2026-12-28 menu optimization (final build).** `build/addon_lut.so` =
+  `build/addon_sa2_opt.so`: **2,324,472 B**, SHA-256
+  `38C2F2A5E1EE2CF13C8844DE1E4C7C96D6851861AFCC75F5A219A8AB85359C68`.
+  - 文案: SA2「景深合成」→「直驱对焦包围」(subitems 拍摄档位/移焦步幅/停止直驱包围),
+    旧「包围对焦设置」→「经典对焦包围」; both descriptions say 只拍不叠图.
+  - 结构: default back to **5 pages**. Page4 row0 now classic `&g_sub_fb_root`
+    (replaces `&g_p4_nodes[0]`); SA2 direct-drive DOF node moved to page6 via
+    `g_p6_ptrs[0] = &g_p4_nodes[0]`, only shown when `/tmp_bt/addon_sa_dof`
+    exists (`g_tab7_node.count` 5 or 6). Page5 unchanged.
+  - 互斥: grayout hooks + SA setter block classic running; FB_START blocked while
+    `a7r3_shoot_assist_is_busy()`; `SA_STOP_ALL` also stops classic FB.
+  - Tests: 654 OK (`build/sa2_opt_full_tests2.log`), Core/Release (686,716 B) compile OK.
+  - Previous builds kept: `addon_sa2_focus.so` (6-page, `D7D20279…B663C`),
+    `addon_sa2.so` (5-page SA2-only, `CCB2DF13…C9E91C`). **NOT device-tested.**
+
+- **UPDATE 2026-12-28 late — old worktree focus bracket merged as PAGE 6 (current final build).**
+  `build/addon_lut.so` = `build/addon_sa2_focus.so`: **2,323,724 B**, SHA-256
+  `D7D20279884833AEFCD80277DA249E8E1800B2BABCC9E8158A14DE8E405B663C`.
+  Copied `a7r3_focus_bracket.c/.h` from `build/addon-label-work`; added
+  `PROC_ID_EXT_FB_*` 0x7f6c..0x7f72 / `STR_SYN_FB_*` 0x1d4..0x1f5 / page-6 node
+  in `a7r3_native_tab7.c`; `A7R3A_LIFE_FOCUS_BRACKET=1u<<22`, `LIFE_ALL=0x7fffff`;
+  default `want_focus=full_features && !/tmp_bt/addon_nofocus`; old `addon_focus`
+  gate no longer needed. Focus bracket uses SFX `a7r3_shutter_sfx_get_shot_seq()`
+  (new shot counter before SFX mode gate) so default full config now installs the
+  SFX hook when focus is on; SFX mode default is now **BOTH** (user request from
+  worktree), `A7R3_FB_ENABLE_TOAST=1`, new `local/modules/a7r3_shutter_sfx.h`.
+  Weak stubs for focus bracket added (Core/Release build OK). 654 tests OK
+  (`build/sa2_focus_full_tests3.log`). Previous 5-page SA2 build kept at
+  `build/addon_sa2.so` (`CCB2DF13…C9E91C`). **NOT device-tested; both automatic
+  focus-bracket implementations are installed at once — mutual exclusion not yet
+  tested on camera.** Docs: `docs/SA2-PORT-20261228.md` addendum.
+
+- **2026-12-28 second round: SA2 five-page port landed in main tree.** Source =
+  `langyazhifu/A7R3A-customized` branch `V1.80-SA2-v1.0` @ `e9ed9df` (clone:
+  `build/ref-langyazhifu-sa2`). Build `build/addon_lut.so` = `build/addon_sa2.so`
+  **2,228,948 B**, SHA-256 `CCB2DF138420840DBA59455CCC48A55303FDEEDF7F373E0AA5ABC77AE6C9E91C`;
+  FL4 unchanged `A54701B4…` (SA2 added no kernel ABI). 654 unittest OK
+  (`build/sa2_full_tests3.log`), SA2 core host sim 15 groups/230 checks OK
+  (`build/test_shoot_assist_core.exe`), full/Core/Release compile with strong
+  undefined 0. Docs: `docs/SA2-PORT-20261228.md`. **NOT device-tested**; camera
+  offline, no SD write.
+  - New modules: `a7r3_shoot_assist.c/.h`, `a7r3_shoot_assist_core.c/.h`,
+    `a7r3_config_parse.c/.h`; `a7r3_ev_dial.c/.h` & `a7r3_config.c/.h` now fork
+    versions (old config keys for dcal 9-axis/frame_mask/dual_hud re-added).
+  - `a7r3_native_tab7.c` = fork 5-page version + our dcal 9-axis re-applied
+    (dcal PROC ids moved to 0x7f64..0x7f6b, MAX 0x7f6b; dcal strings 0x2c4..0x2dc).
+    Menu: p3 row6 LUT detail, p4 shoot-assist 6 rows, p5 操控与记忆 5 rows.
+  - `local/a7r3a_entry.c`: new `A7R3A_LIFE_SHOOT = 1u<<21`, ALL 0x3fffff,
+    teardown first = SHOOT → `a7r3_shoot_assist_remove()`. Shoot assist installs
+    after tab7 unless `/tmp_bt/addon_nosa`; it owns ev_dial + config (ticks too).
+  - `local/a7r3a_stubs.c`: weak stubs for shoot assist/evdial/config new APIs and
+    `sa_tb_custom_seconds` (needed by Core/Release). `build.ps1` includes the new
+    sources in full build. Previous v2.4.4 addon backed up as
+    `build/pre-sa2_addon_v244.so`.
+  - Old opt-in gates `addon_evdial` / `addon_config` are no longer the only switch:
+    SA2 installs both by default (opt-out `/tmp_bt/addon_nosa`). `addon_nosa`
+    gate skips the whole shoot-assist umbrella.
+
+- `build/addon_lut.so` (= `build/addon_v244.so`): **1,987,028 B**, SHA-256
+  `56BE0CBD72363DAD0CE3FD70BC55D771D3B0F9CFABCFF15036D71EC57F4721B5`
+  (v2.4.4 LUT-detail defaults -7/Auto/0/Type1/0/0/0, bits 0x200; latch also
+  cleared on verified restore / explicit detail success). 654 Python tests OK
+  (`build/v244_full_tests.log`). Docs: `docs/PORT-V2.4.4-20261228.md`.
+- Previous V1.82 addon 1,987,060 B `E793A3DA78A357A4427936BC6DF51AB68B1A690CD7AF8C88A1189F0B01CA4CE2`,
+  and old FL4 34,620 B `B8DC9419…`, are backed up in `build/pre-v244/`.
 - Core/Release final: `build/addon_core_lutdetail.so` / `build/addon_release.so`:
   586,288 B, SHA-256 `0561C5F2CC391938444D43A8936F17DD057E308D6870132F2839AC00D5FCC229`
-- FL4 `build/a7r3_fl4_r3a.ko`: **34,620 B, ABI 3**,
-  `B8DC9419048B5939CDC1ADDE2E287E31A3A8589571FDD61BA40F589A665D78D7`
+- FL4 `build/a7r3_fl4_r3a.ko`: **34,652 B, ABI 3**,
+  `A54701B4AEADFBA4928A505A352E43718741CA1F2625ECAF10C5362D1DE83978`
+  (probe 31,040 B `879634964000BB805D034CE009EA388CBA815C9D1830F4C44D9AF06C25F507C8`;
+  rebuilt from a copy in `build/fl4-v244/` because sandbox denies writes to `kmod/fl4/build/`).
 - Python tests: **303 pass**; full/Core/Release compile; strong undefined 0.
 - **First V1.82 device test (2026-12-21 evening)**: cold-booted, loaded ABI3 FL4 + V1.82
   addon (gates grid,dcal,config,evdial). LUT Detail/CS Sharpness, JPEG -7/+7 difference,

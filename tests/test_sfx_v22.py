@@ -310,23 +310,26 @@ class SfxV22SourceTests(unittest.TestCase):
         self.assertLess(hook.index("g_trigger_state ="), hook.index("SDK_SFX_TRIG_STATE="))
 
     # ---------------------------------------------------------- default OFF
-    def test_default_mode_stays_off(self):
-        # g_sfx_mode is still zero-initialised; A7R3_SFX_MODE_OFF is 0.
-        self.assertRegex(self.text, r"(?m)^static volatile int g_sfx_mode;\s*$")
-        self.assertNotRegex(self.text, r"(?m)^static volatile int g_sfx_mode\s*=")
+    def test_default_mode_is_both_enabled(self):
+        # 2026-12-27 user request: shutter sound is ON by default ("均启用",
+        # covers mechanical + electronic).  An explicit menu choice can still
+        # set OFF; set_mode keeps its invalid-value fallback to OFF.
+        self.assertRegex(
+            self.text,
+            r"(?m)^static volatile int g_sfx_mode\s*=\s*A7R3_SFX_MODE_BOTH\s*;",
+        )
         reset = function_body(self.text, "a7r3_shutter_sfx_reset")
-        self.assertRegex(reset, r"g_sfx_mode\s*=\s*A7R3_SFX_MODE_OFF\s*;")
+        self.assertRegex(reset, r"g_sfx_mode\s*=\s*A7R3_SFX_MODE_BOTH\s*;")
         set_mode = function_body(self.text, "a7r3_shutter_sfx_set_mode")
         self.assertIn("mode = A7R3_SFX_MODE_OFF;", set_mode)
-        # Entry-point default configuration still skips installing SFX.
-        self.assertIn("default_config = (mask == 0u);", self.entry_text)
-        start = self.entry_text.index("if (mask & 16u) {")
-        gate = self.entry_text[start : start + 1200]
-        self.assertIn("else if (default_config) {", gate)
-        self.assertIn('"SDK_SFX_SKIPPED_DEFAULT\\n"', gate)
-        self.assertLess(
-            gate.index("else if (default_config)"), gate.index("a7r3_shutter_sfx_install()")
-        )
+        # 2026-12-28: the old focus bracket is part of the default full build and
+        # needs the SFX parse hook's unconditional shot counter, so the default
+        # config now installs the SFX hook when want_focus is on.
+        self.assertIn("want_focus = full_features && !a7r3_file_exists(GATE_NOFOCUS);",
+                      self.entry_text)
+        self.assertIn("else if (default_config && !want_focus) {", self.entry_text)
+        self.assertIn('"SDK_SFX_SKIPPED_DEFAULT\\n"', self.entry_text)
+        self.assertIn("a7r3_focus_bracket_install()", self.entry_text)
 
     # ------------------------------------------------- preserved hardening
     def test_trigger_filter_semantics_unchanged(self):

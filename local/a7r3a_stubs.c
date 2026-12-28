@@ -8,6 +8,8 @@
  * When the real module IS compiled in, its strong symbol wins automatically.
  */
 
+#include <stdint.h>
+
 #define WEAK __attribute__((weak))
 
 /* ---- gesture --------------------------------------------------------- */
@@ -53,6 +55,10 @@ WEAK void a7r3_display_cal_view_force_close(int save_cfg) { (void)save_cfg; }
 WEAK int  a7r3_config_install(void) { return -1; }
 WEAK void a7r3_config_remove(void) {}
 WEAK void a7r3_config_tick(void) {}
+WEAK int  a7r3_config_get_auto_save(void) { return 0; }
+WEAK void a7r3_config_set_auto_save(int on) { (void)on; }
+WEAK void a7r3_config_request_save_now(void) {}
+WEAK void a7r3_config_guide(char *dst, unsigned cap) { if (dst && cap) dst[0] = '\0'; }
 
 /* ---- EV hold-key exposure dial (opt-in; full build real module) -------- */
 WEAK int  a7r3_ev_dial_install(void) { return -1; }
@@ -62,6 +68,49 @@ WEAK int  a7r3_ev_dial_get_hold_key(void) { return 0; }
 WEAK void a7r3_ev_dial_set_hold_key(int mode) { (void)mode; }
 WEAK void a7r3_ev_dial_reset(void) {}
 WEAK void a7r3_ev_dial_tick(void) {}
+WEAK void a7r3_ev_dial_apply_hold_key(int mode) { (void)mode; }
+WEAK void a7r3_ev_dial_retry_symbols(void) {}
+
+/* ---- SA2 shoot assist (full build only; Core/Release keep these weak) --- */
+WEAK int  a7r3_shoot_assist_install(void) { return -1; }
+WEAK void a7r3_shoot_assist_tick(void) {}
+WEAK void a7r3_shoot_assist_remove(void) {}
+WEAK int  a7r3_shoot_assist_ready_basic(void) { return 0; }
+WEAK int  a7r3_shoot_assist_ready_lens(void) { return 0; }
+WEAK void a7r3_shoot_assist_menu_set(int item, int val) { (void)item; (void)val; }
+WEAK int  a7r3_shoot_assist_menu_get(int item) { (void)item; return 0; }
+WEAK void a7r3_shoot_assist_menu_exec(int action) { (void)action; }
+WEAK int  a7r3_shoot_assist_item_grayout(int item) { (void)item; return 1; }
+WEAK void a7r3_shoot_assist_abort_all(void) {}
+WEAK void a7r3_shoot_assist_dof_status(char *dst, unsigned cap) { (void)dst; (void)cap; }
+WEAK void a7r3_shoot_assist_fmem_guide(int slot, char *dst, unsigned cap) { (void)slot; (void)dst; (void)cap; }
+WEAK void a7r3_shoot_assist_tb_status(char *dst, unsigned cap) { (void)dst; (void)cap; }
+WEAK const char *a7r3_shoot_assist_status_msg(void) { return ""; }
+WEAK uintptr_t a7r3_shoot_assist_find_symbol(const char *name) { (void)name; return 0u; }
+WEAK int  a7r3_shoot_assist_is_installed(void) { return 0; }
+WEAK int  a7r3_shoot_assist_is_busy(void) { return 0; }
+WEAK void a7r3_shoot_assist_brk_status(char *dst, unsigned cap) { (void)dst; (void)cap; }
+WEAK void a7r3_shoot_assist_ivl_status(char *dst, unsigned cap) { (void)dst; (void)cap; }
+WEAK void a7r3_shoot_assist_reset_defaults(void) {}
+WEAK unsigned sa_tb_custom_seconds(unsigned idx) { (void)idx; return 0u; }
+
+/* ---- old R3 focus-bracket menu (full build only; weak for Core/Release) -- */
+WEAK int  a7r3_focus_bracket_install(void) { return -1; }
+WEAK void a7r3_focus_bracket_remove(void) {}
+WEAK void a7r3_focus_bracket_reset(void) {}
+WEAK int  a7r3_focus_bracket_is_ready(void) { return 0; }
+WEAK int  a7r3_focus_bracket_is_running(void) { return 0; }
+WEAK void a7r3_focus_bracket_start_or_stop(void) {}
+WEAK int  a7r3_focus_bracket_get_shots_idx(void) { return 0; }
+WEAK void a7r3_focus_bracket_set_shots_idx(int idx) { (void)idx; }
+WEAK int  a7r3_focus_bracket_get_step_idx(void) { return 0; }
+WEAK void a7r3_focus_bracket_set_step_idx(int idx) { (void)idx; }
+WEAK int  a7r3_focus_bracket_get_dir(void) { return 0; }
+WEAK void a7r3_focus_bracket_set_dir(int dir) { (void)dir; }
+WEAK int  a7r3_focus_bracket_get_auto_return(void) { return 0; }
+WEAK void a7r3_focus_bracket_set_auto_return(int on) { (void)on; }
+WEAK int  a7r3_focus_bracket_get_group_photos(void) { return 0; }
+WEAK void a7r3_focus_bracket_set_group_photos(int on) { (void)on; }
 
 /* ---- LCD60 phase-1 read-only diagnostic probe (full build, opt-in) ------ */
 WEAK int  a7r3_lcd60_probe_install(void) { return -1; }

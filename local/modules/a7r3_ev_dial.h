@@ -18,7 +18,11 @@ int  a7r3_ev_dial_is_ready(void);
 
 int  a7r3_ev_dial_get_hold_key(void);
 void a7r3_ev_dial_set_hold_key(int mode);
+/* Set hold key with safe side effects: clear conflicting LUT shortcut and
+ * auto-enable physical EV dial shield when a trigger key is chosen. */
+void a7r3_ev_dial_apply_hold_key(int mode);
 void a7r3_ev_dial_reset(void);
 void a7r3_ev_dial_tick(void);
+void a7r3_ev_dial_retry_symbols(void);
 
 #endif /* A7R3_EV_DIAL_H */

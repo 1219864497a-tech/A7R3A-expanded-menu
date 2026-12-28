@@ -184,11 +184,11 @@ class TestDetailABI(unittest.TestCase):
             self.assertIn(sig, ABI)
 
     def test_pack_layout_matches_donor_examples(self):
-        # v2.4.1 B default: -7 / Manual / VH 0 / Type3 / Limit 0 / Crisp 0 / Hi 0.
+        # v2.4.4 default: -7 / Auto / VH 0 / Type1 / Limit 0 / Crisp 0 / Hi 0.
+        self.assertEqual(py_pack(-7, 0, 0, 0, 0, 0, 0), 0x00000200)
+        self.assertEqual(py_unpack(0x00000200), (-7, 0, 0, 0, 0, 0, 0))
+        # Older v2.4.1 examples remain valid words (pack layout probes).
         self.assertEqual(py_pack(-7, 1, 0, 2, 0, 0, 0), 0x00002210)
-        # Donor kernel default / kernel RESET: 0 / Auto / VH 0 / Type3 / Limit 7 / 0 / 0.
-        self.assertEqual(py_pack(0, 0, 0, 2, 7, 0, 0), 0x00072207)
-        # Donor v2.3 STAT sample bits=00002210 -> Level -7 / Manual / ... Type3.
         self.assertEqual(py_unpack(0x00002210), (-7, 1, 0, 2, 0, 0, 0))
         # The C text must also contain the donor nibble shifts, low -> high.
         pack = ABI[ABI.index("static inline uint32_t a7r3_lut_pack_detail"):]
@@ -221,15 +221,15 @@ class TestDetailABI(unittest.TestCase):
             # Ignore nothing: if fl4_abi.h is edited the test forces a review.
             self.assertEqual(grab(ABI, sig), grab(dtext, sig), sig)
 
-    def test_kernel_default_is_donor_default_not_ui_default(self):
+    def test_kernel_default_matches_v244_donor_default_and_reset(self):
         d = ABI[ABI.index("static inline A7r3Detail a7r3_lut_detail_default"):]
         d = d[:d.index("\n}\n")]
-        self.assertIn("A7r3Detail d = { 0, 0, 0, 2, 7, 0, 0 };", d)
-        self.assertNotIn("{ -7, 1, 0, 2, 0, 0, 0 }", d)
+        self.assertIn("A7r3Detail d = { -7, 0, 0, 0, 0, 0, 0 };", d)
+        self.assertNotIn("{ 0, 0, 0, 2, 7, 0, 0 }", d)
+        # The kernel's static Detail state starts at the same v2.4.4 tuple.
+        self.assertIn("static A7r3Detail detail = { -7, 0, 0, 0, 0, 0, 0 };", FL4)
         case = detail_case_text()
         self.assertIn("next_detail = a7r3_lut_detail_default();", case)
-        # RESET must not be silently changed to the userland B default.
-        self.assertNotIn("{ -7, 1, 0, 2, 0, 0, 0 }", case)
 
     def test_snapshot_detail_is_an_additive_tail(self):
         snap = ABI[ABI.index("typedef struct {\n    uint32_t generation;"):]
@@ -519,6 +519,26 @@ class TestDetailSafetySource(unittest.TestCase):
         # state/copyB (no "claim" that it is valid).
         self.assertIn("A7CAM_DETAIL_COPY_A, detail_saved_a", restore)
         self.assertNotIn("detail_saved_a[", body)
+
+    def test_v244_latch_rearms_on_clean_restore_and_explicit_detail_success(self):
+        # v2.4.3: a verified restore or explicit Detail SET/RESET clears the
+        # 16-failure latch, so a transient failure does not disable drift
+        # repair until the next cold boot.
+        rs = fn_text("static int detail_restore_state(void)")
+        ok_start = rs.index("if (a == 0 && b == 0 && c == 0) {")
+        ok_end = rs.index("} else {", ok_start)
+        ok_block = rs[ok_start:ok_end]
+        self.assertIn("detail_override_active = 0;", ok_block)
+        self.assertIn("detail_reassert_fail = 0;", ok_block)
+        self.assertLess(ok_block.index("detail_override_active = 0;"),
+                        ok_block.index("detail_reassert_fail = 0;"))
+        self.assertEqual(rs.count("detail_reassert_fail = 0;"), 1)
+        ctl = fn_text("static long control(unsigned int fd, const void *buf, unsigned long count)")
+        tail = ctl[ctl.index("prc = publish_locked(sel, mask);"):]
+        rearm = tail.index("if (detail_explicit && prc == 0)")
+        self.assertIn("detail_reassert_fail = 0;", tail[rearm:rearm + 120])
+        self.assertLess(tail.index("detail_unlock();"), rearm)
+        self.assertLess(rearm, tail.index("if (detail_explicit)\n        return (long)prc;"))
 
     def test_apply_requires_armed_support_and_fault_safe_writer(self):
         body = fn_text("static int detail_apply_state(const A7r3Detail *d)")
@@ -966,7 +986,7 @@ def _find_zig():
     return None
 
 
-_STATE_START = "static A7r3Detail detail = { 0, 0, 0, 2, 7, 0, 0 };"
+_STATE_START = "static A7r3Detail detail = { -7, 0, 0, 0, 0, 0, 0 };"
 _STATE_END = "static uint32_t detail_reassert_fail;"
 _BLOCK_MARK = "/* ABI v3 LUT Detail (PP Detail) and Creative Style Sharpness"
 
@@ -1204,9 +1224,12 @@ static int scenario_helpers(void)
     reset_world();
     d = (A7r3Detail){-7,1,0,2,0,0,0};
     CHECK(a7r3_lut_pack_detail(d) == 0x00002210u);
-    CHECK(a7r3_lut_pack_detail(a7r3_lut_detail_default()) == 0x00072207u);
+    CHECK(a7r3_lut_pack_detail(a7r3_lut_detail_default()) == 0x00000200u);
+    d = a7r3_lut_detail_default();
+    CHECK(d.level == -7 && d.mode == 0 && d.vh == 0 && d.bw == 0 &&
+          d.limit == 0 && d.crisp == 0 && d.hi == 0);
     CHECK(a7r3_lut_detail_valid(0x00002210u));
-    CHECK(a7r3_lut_detail_valid(0x00072207u));
+    CHECK(a7r3_lut_detail_valid(0x00000200u));
     CHECK(!a7r3_lut_detail_valid(0x10002210u));        /* bits 28..31 */
     CHECK(!a7r3_lut_detail_valid(0xF0002210u));
     CHECK(!a7r3_lut_detail_valid(0x0000220fu));        /* level nibble 15 */

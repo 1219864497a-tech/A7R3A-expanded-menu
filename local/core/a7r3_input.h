@@ -144,6 +144,10 @@ int  a7r3_input_send_key_click(unsigned key_code, unsigned hold_ms);
 int  a7r3_input_send_key_click_passthrough(unsigned key_code, unsigned hold_ms);
 int  a7r3_input_send_key_state(unsigned key_code, unsigned status);
 void a7r3_input_set_touch_tap_watch(int enable);
+/* 2026-12-28 touchfix candidate31: while the extension settings menu is open
+ * the original touch events are consumed here after the tap ring has captured
+ * them, so the native UI never receives the same touch a second time. */
+void a7r3_input_set_menu_touch_swallow(int swallow);
 int  a7r3_input_poll_touch_tap(int *out_x, int *out_y);
 
 /* Same tap stream plus the first press point, so a caller can tell a tap from

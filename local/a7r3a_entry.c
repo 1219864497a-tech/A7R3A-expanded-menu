@@ -39,6 +39,8 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #include "a7r3_wifi5g.h"
 #include "a7r3_pb_wave.h"
 #include "a7r3_native_tab7.h"
+#include "a7r3_shoot_assist.h"
+#include "a7r3_focus_bracket.h"
 #include "a7r3a_offsets.h"
 #include "a7r3a_lifecycle.h"
 
@@ -53,6 +55,8 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #define GATE_EVDIAL "/tmp_bt/addon_evdial" /* opt-in: hold key + dial exposure */
 #define GATE_LCD60PROBE "/tmp_bt/addon_lcd60probe" /* opt-in: read-only Bkup_Read probe */
 #define GATE_LUTDETAIL "/tmp_bt/addon_lutdetail" /* opt-in: LUT Detail (ABI>=3, default off) */
+#define GATE_FOCUS "/tmp_bt/addon_focus"     /* legacy gate name; default is ON now */
+#define GATE_NOFOCUS "/tmp_bt/addon_nofocus" /* opt-out: old R3 focus-bracket menu */
 
 extern int pthread_create(unsigned long *tid, const void *attr,
                           void *(*fn)(void *), void *arg)
@@ -309,6 +313,8 @@ static void retire_modules(unsigned *live)
         if ((*live & bit) == 0u)
             continue;
         switch (bit) {
+        case A7R3A_LIFE_SHOOT:    a7r3_shoot_assist_remove();    break;
+        case A7R3A_LIFE_FOCUS_BRACKET: a7r3_focus_bracket_remove(); break;
         case A7R3A_LIFE_LCD60PROBE: a7r3_lcd60_probe_remove();    break;
         case A7R3A_LIFE_CONFIG:   a7r3_config_remove();          break;
         case A7R3A_LIFE_TAB7:     a7r3_native_tab7_remove();     break;
@@ -453,6 +459,7 @@ static void *port_worker(void *arg)
     unsigned quit_lut_tries = 0u;
     int want_gesture = 0, want_lut = 0, want_grid = 0, want_lview = 0;
     int want_dcal = 0, want_config = 0, want_evdial = 0, want_lcd60probe = 0;
+    int want_focus = 0;
     int full_features;
     int default_config;
     int rc;
@@ -597,6 +604,11 @@ static void *port_worker(void *arg)
     want_config  = full_features && a7r3_file_exists(GATE_CONFIG);
     want_evdial  = full_features && a7r3_file_exists(GATE_EVDIAL);
     want_lcd60probe = full_features && a7r3_file_exists(GATE_LCD60PROBE);
+    /* 2026-12-28: the old R3 focus-bracket menu is now part of the default
+     * full configuration (it was previously test-build-only in the worktree).
+     * /tmp_bt/addon_nofocus opts out; the historical addon_focus gate is no
+     * longer required. */
+    want_focus = full_features && !a7r3_file_exists(GATE_NOFOCUS);
     a7r3_log_hex("SDK_WANT_GESTURE=", (unsigned long)want_gesture);
     a7r3_log_hex("SDK_WANT_LUT=", (unsigned long)want_lut);
     a7r3_log_hex("SDK_WANT_LVIEW=", (unsigned long)want_lview);
@@ -605,6 +617,7 @@ static void *port_worker(void *arg)
     a7r3_log_hex("SDK_WANT_CONFIG=", (unsigned long)want_config);
     a7r3_log_hex("SDK_WANT_EVDIAL=", (unsigned long)want_evdial);
     a7r3_log_hex("SDK_WANT_LCD60P=", (unsigned long)want_lcd60probe);
+    a7r3_log_hex("SDK_WANT_FOCUS=", (unsigned long)want_focus);
     a7r3_log_hex("SDK_WANT_LUTDETAIL=", a7r3_file_exists(GATE_LUTDETAIL) ? 1UL : 0UL);
 
     /* V1.80: read-only playback mapping + fb overlay. */
@@ -626,7 +639,7 @@ static void *port_worker(void *arg)
     if (mask & 16u) {
         if (a7r3_file_exists(GATE_NOSFX)) {
             a7r3_log_str("SDK_SFX_SKIPPED\n");
-        } else if (default_config) {
+        } else if (default_config && !want_focus) {
             /* DEVICE-SESSION-RESULTS records a crash inside the installer;
              * never enable it without an explicit gate opt-in. */
             a7r3_log_str("SDK_SFX_SKIPPED_DEFAULT\n");
@@ -666,6 +679,23 @@ static void *port_worker(void *arg)
             abort_init(&live, "native_tab7");
             return (void *)0;
         }
+    }
+    /* SA2 shoot-assist (景深合成 / 焦点记忆 A-B / 定时 B 门 / 延时 / EV-LUT 包围 /
+     * EV Hold / SD 参数记忆).  Pure RAM.  Opt-out gate: /tmp_bt/addon_nosa.
+     * It also owns ev_dial + config (installs/ticks/removes them). */
+    if (!a7r3_file_exists("/tmp_bt/addon_nosa")) {
+        rc = a7r3_shoot_assist_install();
+        live |= A7R3A_LIFE_SHOOT;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_SHOOT_INSTALL_ERR=", (unsigned long)(-rc));
+            a7r3_shoot_assist_remove();
+            live &= ~A7R3A_LIFE_SHOOT;
+            a7r3_log_str("SDK_SHOOT_DISABLED\n");
+        } else {
+            a7r3_log_hex("SDK_SHOOT_INSTALLED=", 1UL);
+        }
+    } else {
+        a7r3_log_str("SDK_SHOOT_SKIPPED_NOSA\n");
     }
     if (want_evdial) {
         rc = a7r3_ev_dial_install();
@@ -787,6 +817,20 @@ static void *port_worker(void *arg)
             return (void *)0;
         }
     }
+    /* Old R3 v3.1 focus bracket (包围对焦设置): the shutter-count source is the
+     * SFX parse hook installed above for this default config. */
+    if (want_focus) {
+        rc = a7r3_focus_bracket_install();
+        live |= A7R3A_LIFE_FOCUS_BRACKET;
+        if (rc != 0 || !a7r3_focus_bracket_is_ready()) {
+            a7r3_log_hex("SDK_FOCUS_INSTALL_ERR=", (unsigned long)(-rc));
+            a7r3_focus_bracket_remove();
+            live &= ~A7R3A_LIFE_FOCUS_BRACKET;
+            a7r3_log_str("SDK_FOCUS_DISABLED\n");
+        } else {
+            a7r3_log_hex("SDK_FOCUS_INSTALLED=", 1UL);
+        }
+    }
     if (want_grid) {
         a7r3_log_str("SDK_NEW_GRID_BEFORE\n");
         rc = a7r3_frame_mask_install();
@@ -897,9 +941,11 @@ static void *port_worker(void *arg)
             a7r3_frame_mask_tick();
         if (live & A7R3A_LIFE_DCAL)
             a7r3_display_cal_tick();
-        if (live & A7R3A_LIFE_CONFIG)
+        if (live & A7R3A_LIFE_SHOOT)
+            a7r3_shoot_assist_tick();     /* ticks its owned evdial + config too */
+        if ((live & A7R3A_LIFE_CONFIG) && !a7r3_shoot_assist_is_installed())
             a7r3_config_tick();
-        if (live & A7R3A_LIFE_EVDIAL)
+        if ((live & A7R3A_LIFE_EVDIAL) && !a7r3_shoot_assist_is_installed())
             a7r3_ev_dial_tick();
         a7r3_menu_touch_tick();
         /* pb_focus tick is optional: /tmp_bt/addon_notick keeps the hooks but
@@ -935,7 +981,7 @@ A7R3A_LUTDET_WEAK int  a7r3_lut_detail_get_mode(void) { return 0; }
 A7R3A_LUTDET_WEAK void a7r3_lut_detail_set_mode(int idx) { (void)idx; }
 A7R3A_LUTDET_WEAK int  a7r3_lut_detail_get_vh(void) { return 2; }
 A7R3A_LUTDET_WEAK void a7r3_lut_detail_set_vh(int idx) { (void)idx; }
-A7R3A_LUTDET_WEAK int  a7r3_lut_detail_get_bw(void) { return 2; }
+A7R3A_LUTDET_WEAK int  a7r3_lut_detail_get_bw(void) { return 0; }
 A7R3A_LUTDET_WEAK void a7r3_lut_detail_set_bw(int idx) { (void)idx; }
 A7R3A_LUTDET_WEAK int  a7r3_lut_detail_get_limit(void) { return 0; }
 A7R3A_LUTDET_WEAK void a7r3_lut_detail_set_limit(int idx) { (void)idx; }

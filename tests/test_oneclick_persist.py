@@ -190,16 +190,21 @@ class OneClickPersistOffline(unittest.TestCase):
         self.assertEqual(L.read_manifest(self.pdir, "A")["seq"], 3)
 
     def test_final_loader_pin_is_documented_and_not_old_unarmed_installer(self) -> None:
-        # The rollback baseline's install_preload_a7r3a.py pins an older/unarmed
-        # DSO; one-click uses the label-enabled rebuild of the final scan loader.
+        # One-click now installs the auto-trigger rebuild of the final dynamic
+        # scan loader so it also works on stock menus without CertificationLogo.
         self.assertEqual(len(O.LOADER_SHA256), 64)
         self.assertEqual(len(O.PLUGIN_SHA256), 64)
         self.assertEqual(len(O.FL4_SHA256), 64)
-        self.assertEqual(O.LOADER_SIZE, 228652)
-        self.assertTrue(O.LOADER_SHA256.startswith("31b2145a"))
-        self.assertEqual(O.LOADER_MD5, "7038141014f5e53e17db63472002158a")
-        self.assertEqual(O.PLUGIN_SIZE, 2132592)
-        self.assertTrue(O.PLUGIN_SHA256.startswith("5c80f41a"))
+        self.assertEqual(O.LOADER_SIZE, 225952)
+        self.assertTrue(O.LOADER_SHA256.startswith("dd718a0e"))
+        self.assertEqual(O.LOADER_MD5, "1a2a70722635c77edf064b3deaf2a7b1")
+        self.assertEqual(O.LOADER.name, "a7r3_auto_preload_cn.so")
+        # 2026-12-28: default plugin/FL4 are the current optimized build pins.
+        self.assertEqual(O.PLUGIN_SIZE, 2326724)
+        self.assertTrue(O.PLUGIN_SHA256.startswith("691a6450"))
+        self.assertEqual(O.PLUGIN_DEFAULT.name, "addon_lut.so")
+        self.assertEqual(O.FL4_SIZE, 34652)
+        self.assertTrue(O.FL4_SHA256.startswith("a54701b4"))
         self.assertEqual(O.PLUGIN_DEFAULT.parent, O.ONECLICK_PACK)
         self.assertEqual(O.LOADER.parent, O.ONECLICK_PACK)
         self.assertEqual(O.FL4_DEFAULT.parent, O.ONECLICK_PACK)
@@ -215,7 +220,7 @@ class OneClickPersistOffline(unittest.TestCase):
         self.assertIn("net session", cmd)
         self.assertIn("where python", cmd)
 
-    def test_packaged_prebuilt_artifacts_match_pins_and_loader_has_label_literals(self) -> None:
+    def test_packaged_prebuilt_artifacts_match_pins_and_auto_loader(self) -> None:
         for path, size, sha in (
             (O.LOADER, O.LOADER_SIZE, O.LOADER_SHA256),
             (O.PLUGIN_DEFAULT, O.PLUGIN_SIZE, O.PLUGIN_SHA256),
@@ -226,11 +231,12 @@ class OneClickPersistOffline(unittest.TestCase):
                 self.assertEqual(O.sha256_file(path), sha)
         loader = O.LOADER.read_bytes()
         plugin = O.PLUGIN_DEFAULT.read_bytes()
-        self.assertIn("认证标识".encode(), loader)
-        self.assertIn("一键固化".encode(), loader)
-        # The decisive plugin-side path stores the replacement literal and the
-        # direct resource-id comparison is compiled into the native tab7 hook.
-        self.assertIn("一键固化".encode(), plugin)
+        self.assertIn(b"ARMED_RC=", loader)
+        self.assertIn(b"/tmp_bt/a7r3_persist_addon.so", loader)
+        self.assertNotIn(b"CertificationLogo", loader)
+        # The bundled default plugin is the latest current build (SA2 source
+        # marker is a cheap sanity check that the new payload was copied).
+        self.assertIn(b"SDK_SHOOT_INSTALLED=", plugin)
 
     def test_sd_auto_selection_prefers_the_single_persistent_layout_volume(self) -> None:
         # Reproduce this PC with the camera in native USB Mass Storage mode:

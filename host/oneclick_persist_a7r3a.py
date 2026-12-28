@@ -40,30 +40,31 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "persist"))
 import persist_sd_layout as L  # noqa: E402
 
-# Label-enabled plugin: previous Chinese-name/focus feature source with the
-# native TextSprite hook chaining to the loader's "认证标识"->"一键固化" hook,
-# plus the read-only playback context query used by swipe/pinch gestures when
-# the optional pb_focus hooks are skipped (the persistent default).
-# --plugin lets an advanced user point at another build; the basic one-click
-# workflow never needs it.
+# 2026-12-28: default plugin is now the current auto-loaded build (SA2 + classic
+# focus bracket + menu/touch optimizations).  The old label-enabled
+# addon_lut_zh_label.so stays in the pack as a rollback variant; --plugin still
+# lets an advanced user supply another build.
 ONECLICK_PACK = ROOT / "prebuilt" / "oneclick-a7r3a-20261226"
-PLUGIN_DEFAULT = ONECLICK_PACK / "addon_lut_zh_label.so"
-PLUGIN_SIZE = 2132592
-PLUGIN_SHA256 = "5c80f41a321cea40c6f06d6393f99cc8e935655eed8e6edf4b652ad9d6c8aaea"
+PLUGIN_DEFAULT = ONECLICK_PACK / "addon_lut.so"
+PLUGIN_SIZE = 2326724
+PLUGIN_SHA256 = "691a6450f08b2f1aac47c64ef6b388abddb5f87feb2af98dd5ef06e1198b3a93"
 
 FL4_DEFAULT = ONECLICK_PACK / "a7r3_fl4_r3a.ko"
-FL4_SIZE = 34620
-FL4_SHA256 = "b8dc9419048b5939cdc1adde2e287e31a3a8589571fdd61ba40f589a665d78d7"
+FL4_SIZE = 34652
+FL4_SHA256 = "a54701b4aeadfba4928a505a352e43718741ca1f2625ecaf10c5362d1de83978"
 
-# The tracked rollback branch (6b337ad baseline) no longer contains the final
-# dynamic-drive-scan loader source; this rebuilt artifact starts from the
-# final d6ed0491 source and adds the optional TextSprite label hook
-# ("认证标识" -> "一键固化").  It is the one-click default loader.
+# China-menu-compatible auto-trigger rebuild: based on the final d6ed0491
+# dynamic-drive-scan loader (cefbad7), with the CertificationLogo/EXEC wait
+# replaced by a bounded cold-boot readiness poll.  A mainland-China A7R3A
+# stock menu has no CertificationLogo item, so the earlier label-loader
+# never fired there.  This variant keeps the same mmc/FAT scan, lock-poison
+# fail-closed rule, STATE/FL4/dlopen boot path and retry timeout (300 s).
+# The earlier EXEC/label loader stays in this directory for other regions.
 LOADER = (ONECLICK_PACK /
-          "a7r3_persist_preload_worker_port_armed_smoke.so")
-LOADER_SIZE = 228652
-LOADER_SHA256 = "31b2145a4e0ca22e4937767eca225dbdb58d0dfb27f007129c2f5eb10a6baecf"
-LOADER_MD5 = "7038141014f5e53e17db63472002158a"
+          "a7r3_auto_preload_cn.so")
+LOADER_SIZE = 225952
+LOADER_SHA256 = "dd718a0eefb5e8feec99c1ee43ac68d7982fb24192fc09e1231988b4f9d50b14"
+LOADER_MD5 = "1a2a70722635c77edf064b3deaf2a7b1"
 PRELOAD_TEXT = "/etc/A7R3PRE.SO\n"
 
 PERSIST_DIR = Path("A7R3EXT") / "PERSIST"
@@ -395,7 +396,8 @@ def select_sd(explicit: str | None) -> Path:
         return preferred
     print("检测到多个可移动磁盘：")
     for i, (root, has_layout) in enumerate(candidates, 1):
-        print(f"  {i}. {root}  {'(已有 A7R3EXT\\PERSIST)' if has_layout else ''}")
+        layout_tag = "(已有 A7R3EXT\\PERSIST)" if has_layout else ""
+        print(f"  {i}. {root}  {layout_tag}")
     ans = input("请输入 SD 卡对应的序号: ").strip()
     if not ans.isdigit() or not (1 <= int(ans) <= len(candidates)):
         raise Refuse("无效选择")
@@ -1038,9 +1040,12 @@ def main(argv=None) -> int:
 下一步（照做即可）：
  1. 关闭相机并拔掉 USB 线（SD 卡若在读卡器，把它插回相机；一直在相机里则不用）。
  2. 拔相机电池等 10 秒再装回（必须冷启动，不能只按开机/软重启）。
- 3. 开机等约 30 秒；进入 MENU → 设置 → 第 7 页，选择「一键固化」按确定执行一次。
- 4. 等待约 20–40 秒，再按 MENU，出现第 7 类「拓展菜单」即成功。
-以后每次冷启动：开机后执行一次「一键固化」即可自动加载；不执行只加载原厂功能。
+ 3. 开机时先不要接 USB；新版自动触发 loader 约 5 秒后开始等待 SD/Fsys 就绪，
+    每秒重试，最长 300 秒；成功后等 1.5 秒再加载 FL4 和插件。
+    **不需要原厂「认证标识」/「一键固化」入口**（国行菜单没有这一项是正常的）。
+ 4. 等约 30–60 秒后按 MENU，出现第 7 类「拓展菜单」即成功；最长可等 5 分钟。
+    失败或超时安全停止，不要因 30 秒没出来就反复拔电池。
+以后每次冷启动都会自动尝试加载（最长 5 分钟）；可用 SD `DISABLE` 或 --uninstall 停用。
 重复运行本脚本 = 重复固化：同版跳过；旧版/残缺自动备份后修复；远端/未知 preload 会拒绝。
 回滚/卸载：见 docs/ONE-CLICK-PERSIST.md；可运行 --restore-prev 或 --uninstall。
 """)

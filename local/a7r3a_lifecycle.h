@@ -35,10 +35,12 @@ enum a7r3a_life_bit {
     A7R3A_LIFE_DCAL     = 1u << 17,
     A7R3A_LIFE_CONFIG   = 1u << 18,
     A7R3A_LIFE_EVDIAL   = 1u << 19,
-    A7R3A_LIFE_LCD60PROBE = 1u << 20
+    A7R3A_LIFE_LCD60PROBE = 1u << 20,
+    A7R3A_LIFE_SHOOT    = 1u << 21,  /* SA2 shoot-assist umbrella (owns evdial/config) */
+    A7R3A_LIFE_FOCUS_BRACKET = 1u << 22 /* old R3 focus-bracket menu (worktree port) */
 };
 
-#define A7R3A_LIFE_ALL 0x1fffffu
+#define A7R3A_LIFE_ALL 0x7fffffu
 
 /*
  * Dependants first, infrastructure last.  The plugin worker dispatches this
@@ -46,6 +48,8 @@ enum a7r3a_life_bit {
  * bit, so adding a module without a teardown entry fails the build.
  */
 static const unsigned A7R3A_TEARDOWN_ORDER[] = {
+    A7R3A_LIFE_SHOOT,
+    A7R3A_LIFE_FOCUS_BRACKET,
     A7R3A_LIFE_LCD60PROBE,
     A7R3A_LIFE_CONFIG,
     A7R3A_LIFE_TAB7,

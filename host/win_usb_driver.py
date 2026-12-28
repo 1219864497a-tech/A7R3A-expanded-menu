@@ -591,7 +591,11 @@ def install_libusb0_for_pid(
             **_HIDDEN_SUBPROCESS_KW,
         )
 
-    deadline = time.time() + 15.0
+    # 2026-12-28: on the first one-click run after a cold boot the 0336
+    # Service-Mode node sometimes appears without its new libusb0 binding
+    # within the old 15 s window (wdi-simple returned success, then the
+    # device was briefly gone).  Give Windows 45 s to settle before failing.
+    deadline = time.time() + 45.0
     bound = False
     while time.time() < deadline:
         devs = list_sony_pnp_devices()

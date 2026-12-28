@@ -161,7 +161,9 @@ struct dmm_alc_unit {
 
 struct sfx_sd_entry {
     char path[128];
-    char name[28];
+    /* 2026-12-28: long UTF-8 Chinese names (up to 24 bytes + .wav) were cut
+     * mid-codepoint by the old 28-byte buffer. */
+    char name[96];
     uint32_t file_size;
     char log_drive;
     char pf_drive;
@@ -235,7 +237,10 @@ static tntfs_readdir_fn g_tntfs_readdir;
 static tntfs_closedir_fn g_tntfs_closedir;
 
 static volatile int g_sfx_installed;
-static volatile int g_sfx_mode;
+/* 2026-12-27 user request: shutter sound is ON by default (was OFF / 0).
+ * BOTH ("均启用") covers mechanical and electronic shutter; an explicit
+ * menu choice or uninstall still changes it. */
+static volatile int g_sfx_mode = A7R3_SFX_MODE_BOTH;
 static volatile int g_silent_shutter_on;
 static volatile unsigned g_eshut_raw;
 static volatile unsigned g_efcs_raw;      /* diagnostic only; EFCS is mechanical */
@@ -247,6 +252,10 @@ static volatile int g_logged_efcs_val = -1;
  * a7r3_dsb() before g_trigger_seq++; the worker loads it once into a local
  * and unpacks that copy, so a snapshot can never be seen half-updated. */
 static volatile uint32_t g_trigger_state;
+/* A7R3A: unconditional shot-start counter for focus-bracket confirmation.
+ * Counted before the SFX mode gate so the old focus bracket also works with
+ * the sound switched off. */
+static volatile unsigned g_shot_event_seq;
 static volatile int g_selected_idx;
 static volatile int g_vol_level = 1;
 static volatile int g_loaded_sd_idx = -1;
@@ -396,10 +405,15 @@ __attribute__((noinline))
 static int parse_reccnt_hook(void *self, void *msg)
 {
     int mode = g_sfx_mode;
-    if (mode != A7R3_SFX_MODE_OFF && msg && g_msg_get_id && g_msg_get_prm) {
+    if (msg && g_msg_get_id && g_msg_get_prm) {
         if (g_msg_get_id(msg) == 0x1003u) {
             const void *sub = g_msg_get_prm(msg, 0x1003u, 0x29u);
             if (sub && a7r3_pm_readable(sub, 4u) && g_msg_get_id(sub) == 0x1003u) {
+                /* R3-compatible shot event: count every shot-start notification
+                 * before the SFX mode gate. */
+                g_shot_event_seq++;
+                a7r3_dsb();
+                if (mode != A7R3_SFX_MODE_OFF) {
                 /* v2.2: re-read Silent Shooting for THIS shot; the periodic
                  * poll alone can be stale after a shutter-mode change. */
                 refresh_eshutter_state();
@@ -422,6 +436,7 @@ static int parse_reccnt_hook(void *self, void *msg)
                         g_skipped_mech_seq++;
                         a7r3_dsb();
                     }
+                }
                 }
             }
         }
@@ -1676,12 +1691,62 @@ int a7r3_shutter_sfx_select(int idx)
     return g_selected_idx;
 }
 
+/* 2026-12-28: PrFILE2 converts non-ASCII SD long names to '#' (e.g. the nine
+ * bundled Chinese-named WAVs showed as "###").  The files are shipped with
+ * ASCII/pinyin names (the path PrFILE2 also returns to fopen must be ASCII),
+ * while these labels keep the original Chinese names in the menu. */
+struct sfx_alias_entry {
+    const char *file;
+    const char *label;
+};
+
+static const struct sfx_alias_entry g_sfx_alias_table[] = {
+    { "BingBingBing.wav", "冰冰冰.wav" },
+    { "ManBo.wav",        "曼波.wav" },
+    { "ManBoWow.wav",     "曼波wow.wav" },
+    { "ManBoShaXiao.wav", "曼波傻笑.wav" },
+    { "LaoDaMambaOut.wav", "牢大mamba out.wav" },
+    { "LaoDaMan.wav",     "牢大man.wav" },
+    { "LaoDaWhatCanISay.wav", "牢大what can i say.wav" },
+    { "AMiNuoSi.wav",     "阿米诺斯.wav" },
+    { "FeiQiLai.wav",     "飞起来.wav" },
+};
+
+static int sfx_name_ci_eq(const char *a, const char *b)
+{
+    for (;;) {
+        unsigned ca = (unsigned char)*a++;
+        unsigned cb = (unsigned char)*b++;
+        if (ca >= 'a' && ca <= 'z')
+            ca -= 32u;
+        if (cb >= 'a' && cb <= 'z')
+            cb -= 32u;
+        if (ca != cb)
+            return 0;
+        if (ca == 0u)
+            return 1;
+    }
+}
+
+static const char *sfx_display_name(const char *file)
+{
+    unsigned i;
+
+    if (!file)
+        return file;
+    for (i = 0u; i < sizeof(g_sfx_alias_table) / sizeof(g_sfx_alias_table[0]); i++) {
+        if (sfx_name_ci_eq(file, g_sfx_alias_table[i].file))
+            return g_sfx_alias_table[i].label;
+    }
+    return file;
+}
+
 const char *a7r3_shutter_sfx_name(int idx)
 {
     if (idx == 0)
         return "内置测试音效";
     if (idx >= A7R3_SFX_BUILTIN_CNT && idx < A7R3_SFX_BUILTIN_CNT + g_sd_count)
-        return g_sd_files[idx - A7R3_SFX_BUILTIN_CNT].name;
+        return sfx_display_name(g_sd_files[idx - A7R3_SFX_BUILTIN_CNT].name);
     if (idx == A7R3_SFX_BUILTIN_CNT && g_sd_count == 0)
         return "SD卡暂无WAV (点击刷新)";
     return "";
@@ -1711,8 +1776,14 @@ void a7r3_shutter_sfx_preview(void)
 
 void a7r3_shutter_sfx_reset(void)
 {
-    g_sfx_mode = A7R3_SFX_MODE_OFF;
+    /* 2026-12-27: the default is now "均启用" (sound ON), not OFF. */
+    g_sfx_mode = A7R3_SFX_MODE_BOTH;
     g_selected_idx = 0;
     g_vol_level = 1;
     a7r3_dsb();
+}
+
+unsigned a7r3_shutter_sfx_get_shot_seq(void)
+{
+    return g_shot_event_seq;
 }

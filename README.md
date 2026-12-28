@@ -5,23 +5,65 @@
 >
 > **纯 RAM 注入 · 不写 Flash · 不碰固件文件**；拔电池即完全恢复。
 >
-> **最新构建（2026-12-21 晚，V1.82，首轮＋续测实机）**：本轮从最新
-> A7R3A-customized v2.4.2 移植 **LUT 细节完整栈**（PP Detail 七项 + Creative Style
-> Sharpness 接管，FL4 ABI 3），并加入 LUT 冷启动自动扫描重试、SFX v2.2 状态加固、
-> Fn 上下滑手势（opt-in）以及主机侧 PMCA/ARW 验证工具。
-> `build/addon_lut.so`（1,987,060 B，SHA-256 `E793A3DA…01CA4CE2`）与
-> `build/a7r3_fl4_r3a.ko`（34,620 B）已冷启后成对加载：**LUT Detail/CS Sharpness、
-> 自动扫描、第4页/浮窗 8+7 行、MENU 保留/取消、Fn 上下滑主路径已实机通过**。续测又通过
-> **dcal 9轴升级（旧预设/新轴/实时浮窗基础）**与 **SFX v2.2（试听、电子快门触发、机械模式
-> 过滤）**。Fn swipe 在 ISO 较大向下拖动的边界由用户接受；dcal 蓝增益单项、Fn对比日志级确认、
-> SFX SD WAV 等未单独验收，详见实机记录。
-> LUT 细节需
-> `/tmp_bt/addon_lutdetail` 且必须与新 ABI3 FL4 成对使用，Fn 上下滑需
-> `/tmp_bt/addon_fnswipe`，两者默认关闭。细节和未验证边界见
+> **最新构建（2026-12-28，V1.82 + v2.4.4 同步；未上机）**：参考仓库已拉到
+> A7R3A-customized **v2.4.4**，移植 v2.4.3/v2.4.4 的差异：LUT 细节默认
+> `-7 / 自动 / 0 / Type1 / 0 / 0 / 0`（bits `0x00000200`，state
+> `00f90000000000`），切换 LUT 重置；`detail_reassert_fail` 16 次失败 latch
+> 在成功恢复 / 显式 SET 后清零。`build/addon_lut.so`（1,987,028 B，SHA-256
+> `56BE0CBD…F4721B5`）与 `build/a7r3_fl4_r3a.ko`（34,652 B，SHA-256
+> `A54701B4…1DE83978`，需冷启动）已重建，尚未上机；详见
+> [docs/PORT-V2.4.4-20261228.md](docs/PORT-V2.4.4-20261228.md)。
+>
+> **V1.82 基线（2026-12-21 晚，首轮＋续测实机）**：从 A7R3A-customized
+> v2.4.2 移植 **LUT 细节完整栈**（PP Detail 七项 + Creative Style Sharpness
+> 接管，FL4 ABI 3），并加入 LUT 冷启动自动扫描重试、SFX v2.2 状态加固、
+> Fn 上下滑手势（opt-in）以及主机侧 PMCA/ARW 验证工具。该版已冷启后成对加载：
+> **LUT Detail/CS Sharpness、自动扫描、第4页/浮窗 8+7 行、MENU 保留/取消、
+> Fn 上下滑主路径已实机通过**。续测又通过 **dcal 9轴升级（旧预设/新轴/实时浮窗基础）**
+> 与 **SFX v2.2（试听、电子快门触发、机械模式过滤）**。Fn swipe 在 ISO 较大向下
+> 拖动的边界由用户接受；dcal 蓝增益单项、Fn对比日志级确认、SFX SD WAV 等未单独验收。
+> 旧构建备份在 `build/pre-v244/`（addon 1,987,060 B `E793A3DA…`、FL4 34,620 B
+> `B8DC9419…`）。LUT 细节需 `/tmp_bt/addon_lutdetail` 且必须与新 ABI3 FL4 成对使用，
+> Fn 上下滑需 `/tmp_bt/addon_fnswipe`，两者默认关闭。细节和未验证边界见
 > [docs/PORT-V1.82-CANDIDATE.md](docs/PORT-V1.82-CANDIDATE.md) 与
 > [docs/DEVICE-SESSION-2026-12-21-V182.md](docs/DEVICE-SESSION-2026-12-21-V182.md)。
 > 旧 `dist/`、`prebuilt/` 仍是旧构建，新主机脚本会拒绝它们。驱动切换会修改 Windows
 > 驱动库（结束时会只还原本工具安装的包），因此“纯 RAM”仅指相机侧。
+>
+> **2026-12-28 菜单优化构建（SA2 五项 + 旧 R3 经典对焦包围；未上机）**：
+> 已移植 langyazhifu/A7R3A-customized 的 `V1.80-SA2-v1.0`（EV·LUT 包围 /
+> 延时摄影间隔定时 / 长按按键调 EV / SD 卡参数记忆 / 焦点记忆 A/B / 定时 B 门 HDR），
+> 并把此前只在 `build/addon-label-work` 的 **旧 R3「包围对焦设置」** 升为默认
+> 第 4 页第 1 行的「**经典对焦包围**」。菜单默认回到 **5 页**：第 3 页第 6 行 LUT 细节；
+> 第 4 页 = 经典对焦包围 / 焦点记忆 A/B / 定时 B 门 HDR / 延时摄影 / 包围曝光·胶片包围 /
+> 停止当前拍摄任务；第 5 页「操控与记忆」。原 SA2 的直驱版改名为「**直驱对焦包围**」，
+> 默认隐藏，只有存在 `/tmp_bt/addon_sa_dof` 时才作为第 6 页出现（留给以后单独实测）。
+> 两套现在互斥：一方运行中另一方灰显、无法启动；“停止当前拍摄任务”也会停经典版。
+> 顺带并入 **快门音效默认均启用**、toast 编译开启；两个说明书文案均明确“只拍不叠图”。
+> `build/addon_lut.so`（= `addon_sa2_opt.so`，**2,324,472 B**，SHA-256
+> `38C2F2A5E1EE2CF13C8844DE1E4C7C96D6851861AFCC75F5A219A8AB85359C68`）+
+> 同一 FL4（`A54701B4…`，34,652 B）已构建，**未上机**。详见
+> [docs/SA2-PORT-20261228.md](docs/SA2-PORT-20261228.md)。
+>
+> **2026-12-28 最新构建：触摸优化 + 自定义快门音源（未上机）**：
+> 分享包只有二进制、没有 touchfix-work 源码；按 README + 反汇编把以下改动重做进当前源码
+> （不是逐字复制原候选源码）：右下角返回区缩到 **120×50**（x520–639 / y430–479）；
+> 返回键改为 **60ms MENU 只发一次**并等界面变化（不再自动补发）；菜单打开期间原始触摸
+> 不再重复交给原生 UI；顶部标签不合并点击；极短触摸的孤立抬起恢复 + 250ms 同位置去重；
+> LUT 自动扫描只在进入第 7 类时触发。原候选归档在 `build/addon_touchfix_candidate31.so`。
+> 当前 `build/addon_lut.so`（= `addon_sfx_alias.so`，**2,326,724 B**，SHA-256
+> `691A6450F08B2F1AAC47C64EF6B388ABDDB5F87FEB2AF98DD5EF06E1198B3A93`）+ 同一 FL4
+> 已构建，**未上机**。详见
+> [docs/TOUCHFIX-MERGE-20261228.md](docs/TOUCHFIX-MERGE-20261228.md)。
+>
+> 同版还并入用户提供的 **34 个自定义快门/对焦 WAV**（`SHUTTER_SFX\`，全部为 16-bit 立体声
+> PCM 44.1/48 kHz、0.20–1.42 秒，共 3,522,792 B）。快门音源 SD 上限从 16 提到 **63**
+> （+内置 1 个 = 64），选项列表按实际文件数动态显示。**实机发现 PrFILE2 把非 ASCII SD
+> 长文件名变成 `#`**：9 个中文名 WAV 已改用拼音 ASCII 文件名（WAV 内容不变），插件用
+> UTF-8 别名表在菜单显示原中文名；ASCII 名 KM/DJ 不受影响。把 `SHUTTER_SFX\` 整个复制到
+> SD 卡根目录即可；换过文件后点「刷新 SD 卡音效」。当前模块只在**快门开始**播放，没有单独的
+> 半按对焦声触发链路。详见
+> [SHUTTER_SFX/README.md](SHUTTER_SFX/README.md)。
 
 把 [a7r3-ram-extension-menu](https://github.com/Kevin2651486613/a7r3-ram-extension-menu)（A7R3 v3.10）
 移植到 A7R3A，并在其上加入 LUT 内核管线、实时浮窗、B门 14-bit RAW、**STAPLE 追踪 AF** 等扩展。
@@ -32,7 +74,11 @@
 
 ## 一、包含的功能
 
-菜单在相机 **MENU → 第 7 个大类**，共四页（第 4 页为 LUT 细节入口）。
+菜单在相机 **MENU → 第 7 个大类**，默认 **5 页**（第 3 页第 6 行 LUT 细节；第 4 页 =
+经典对焦包围 / 焦点记忆 A/B / 定时 B 门 HDR / 延时摄影 / 包围曝光·胶片包围 / 停止当前
+拍摄任务；第 5 页「操控与记忆」）。`/tmp_bt/addon_sa_dof` 存在时第 6 页出现“直驱对焦包围”。
+下面这张表是 V1.82 的旧布局记录；当前布局以本文开头和
+[docs/SA2-PORT-20261228.md](docs/SA2-PORT-20261228.md) 为准。
 
 | 页 | 项目 | 说明 |
 |---|---|---|
@@ -56,7 +102,7 @@
 | | **屏幕校色（opt-in）** | 仅完整构建且 `addon_dcal` 门存在时可用；二级菜单 4 页：启用/6 旧预设/原 5 轴（色温/色调/饱和度/对比度/伽马）+ 新 4 轴（色相/R/G/B 增益），均 −30..+30；另有 1/4 屏实时校色浮窗、长按快捷键、Fn 对比原厂/左右位置/S1 退出。只调机背 LCD/EVF，纯内存 VPH，不写 Flash/Backup；默认灰显 |
 | | **EV 长按调曝光（opt-in）** | 仅完整构建且 `/tmp_bt/addon_evdial` 存在时可用；在第 3 页“长按按键调曝光补偿”选择关闭 / Fn / MENU / C1–C4 / AEL / 录像键；需同时开启 EV 波轮屏蔽 |
 | | **SD 卡配置（opt-in）** | 仅完整构建且 `/tmp_bt/addon_config` 存在时可用；读取 `A7R3EXT\CONFIG.CFG` 并在设置变化 1.5 秒后写回，不写 Flash/Backup；仅支持 PRFILE/FAT 的 SD 卡 |
-| **第 4 页** | **LUT 细节（opt-in）** | 需 `/tmp_bt/addon_lutdetail`、FL4 ABI3 且当前已选中 LUT；独立二级菜单两页：Level / Mode / V/H 平衡 / B/W 平衡；Limit / Crispening / Highlights。LUT 浮窗也增加第 8 行和 7 行详情页。每次实际切换 LUT 重置为 `−7 / Manual / 0 / Type3 / 0 / 0 / 0`，同 LUT 重选保留手调 |
+| **第 4 页** | **LUT 细节（opt-in）** | 需 `/tmp_bt/addon_lutdetail`、FL4 ABI3 且当前已选中 LUT；独立二级菜单两页：Level / Mode / V/H 平衡 / B/W 平衡；Limit / Crispening / Highlights。LUT 浮窗也增加第 8 行和 7 行详情页。每次实际切换 LUT 重置为 `−7 / Auto / 0 / Type1 / 0 / 0 / 0`（v2.4.4；bits `0x200`），同 LUT 重选保留手调 |
 
 **另有**：实时 LUT 浮窗（长按 Fn 唤出，1/4 屏侧边）、触摸双指缩放 / 滑动、二级菜单滑动翻页、
 右下角触摸返回；Fn 上下滑唤出/关闭需 `/tmp_bt/addon_fnswipe`（默认关闭）。
@@ -113,8 +159,15 @@ Windows 原生驱动**。全部在那一次 UAC 提权里完成，不额外弹�
 Windows 驱动。**支持反复运行**：同版本不重写；旧版或残缺状态会先完整备份 `nflasha10`
 （10–60 分钟），再用临时文件校验后原子替换，并保留 `/etc/A7R3PRE.PREV` 旧版回滚备份。
 支持 `--restore-prev` 回滚 loader 和 `--uninstall` 卸载；操作步骤、状态表与安全边界见
-[一键固化使用与安全指南](docs/ONE-CLICK-PERSIST.md)。新版会把设置第 7 页的「认证标识」
-显示为「一键固化」，说明见 [标签更新记录](docs/LABEL-ONEKEY-20261226.md)。
+[一键固化使用与安全指南](docs/ONE-CLICK-PERSIST.md)。
+
+2026-12-28 已并入 **国行自动触发版 loader**（`prebuilt/oneclick-a7r3a-20261226/a7r3_auto_preload_cn.so`，
+225,952 B，SHA-256 `dd718a0e…d50b14`）：不再依赖原厂「认证标识」入口。冷启动后约 5 秒
+开始尝试，每秒重试，最长 300 秒；成功后等 1.5 秒再加载 FL4 和插件；若发现 `/tmp_bt`
+被蓝牙服务挂成 1 MB tmpfs，会在原挂载上扩到 16 MB（≥4 MB 不缩小）。详见
+[国行自动 loader 说明](docs/AUTO-LOADER-CN-20261227.md)。一键固化的默认插件/FL4 也同步为
+当前构建：`addon_lut.so`（2,326,724 B，`691A6450…8B3A93`）与 ABI3 v2.4.4 FL4
+（34,652 B，`A54701B4…`）；旧 `addon_lut_zh_label.so` 和旧 EXEC 版 loader 仍保留作回退。
 
 ### 3. 一键注入
 

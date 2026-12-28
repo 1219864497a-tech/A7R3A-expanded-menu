@@ -36,12 +36,11 @@
 7. 看到 `一键固化成功` 后：
    1. 关闭相机并拔掉 USB（SD 卡若在读卡器，把它插回相机；一直留在相机里则不用）。
    2. **拔相机电池，等 10 秒再装回**（彻底冷启动，不要只按开机键/软重启）。
-   3. 开机等约 30 秒；`MENU → 设置 → 第 7 页`。**第一次/每次冷启动时，插件尚未加载前，
-      入口可能仍显示 `认证标识`**；选中它执行一次，等扩展插件加载完成后，再进入该页就会显示
-      `一键固化`（已加载的插件 TextSprite 钩子直接按原生 ID `0x0204ECBA` 改名）。
-   4. 等约 20–40 秒，再按 `MENU`；出现第 7 类 **`拓展菜单`** 即成功。
-8. 以后每次冷启动：开机后点一次该入口（加载前可能仍名为 `认证标识`）就会从 SD 加载扩展插件和 FL4；
-   加载完成后显示 `一键固化`。不点则只保留原厂功能。
+   3. 开机时先不要接 USB。默认自动触发版 loader 在约 5 秒后开始等待 SD/Fsys 就绪，
+      约每 1 秒重试一次，最长 300 秒；**不需要原厂「认证标识」入口**（国行菜单没有这一项）。
+      成功初始化后加载 FL4 和扩展插件，失败或超时会安全停止。
+   4. 等最多约 5 分钟，按 `MENU`；出现第 7 类 **`拓展菜单`** 即成功。不要因 30 秒没出来就反复拔电池。
+8. 以后每次冷启动都会自动尝试加载（最长 5 分钟）；若想临时停用，按第 5 节恢复原厂启动或使用 SD `DISABLE`。
 
 ### 不拔 SD 卡：让脚本使用相机原生大容量存储的盘符
 
@@ -125,12 +124,12 @@ python -u host\oneclick_persist_a7r3a.py --sd F:\ --skip-camera --yes
 
 ## 4. 升级/更换插件包（高级用户）
 
-双击运行的默认包为 `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`：它由原特性源码重建，
-在正常工作的 TextSprite 钩子里按原生字符串 id `0x0204ECBA` 直接调用 cstr 入口，把原
-`认证标识` 显示成 `一键固化`（loader 的 getString 文字探测只作为可选尝试，不依赖它）。
-2026-12-26 又修复了相册手势的上下文读取：持久化默认不安装可选的 `pb_focus` 钩子，但
-`gesture` 的左/右滑翻页和双指缩放仍直接读取 `viewUnified2` 的只读状态，不再因
-`pb_focus` 未安装而被误判为“不在回放”，详见 `docs/GESTURE-PLAYBACK-20261226.md`。
+2026-12-28 起，双击运行的默认包是 `prebuilt\oneclick-a7r3a-20261226\addon_lut.so`
+（2,326,724 B，SHA-256 `691A6450…8B3A93`），即当前最新构建：含 SA2、经典对焦包围、
+菜单与触摸优化。它不带原生 resource-id 的「认证标识 → 一键固化」改名钩子；**自动触发版
+loader 不需要那个入口**。旧默认包 `addon_lut_zh_label.so`（2,132,592 B，`5c80f41a…`，按
+原生 ID 改名 + 相册滑动手势修复）仍留在包内，可作回退或旧 EXEC/标签组合使用。
+该旧包的相册手势修复说明见 `docs/GESTURE-PLAYBACK-20261226.md`。
 若要换一个已构建好的插件，
 在管理员 PowerShell 中运行：
 
@@ -140,9 +139,11 @@ python -u host\oneclick_persist_a7r3a.py --plugin build\你的新插件.so
 ```
 
 - 新插件的 ELF 形状和大小会检查；默认包还会按固定 SHA-256 校验。
-- **不要随便退回到没有链式兼容的旧插件**：原生 TextSprite 钩子会替换 loader 的钩子，
-  若旧插件自己直接调用原厂函数，标题会重新显示为 `认证标识`。默认 `addon_lut_zh_label.so`
-  已改为先调用前一个钩子，并在入口直接识别 `0x0204ECBA` 写入新标题。
+- **若使用旧 EXEC/标签版 loader 或旧回退包，不要随便退回到没有链式兼容的旧插件**：
+  原生 TextSprite 钩子会替换 loader 的钩子，若旧插件自己直接调用原厂函数，标题会重新
+  显示为 `认证标识`。旧 `addon_lut_zh_label.so` 已改为先调用前一个钩子，并在入口直接
+  识别 `0x0204ECBA` 写入新标题。新默认 `addon_lut.so` 不带改名钩子（自动 loader
+  不依赖它）。
 - SD 的 A/B 更新规则见第 3 节：旧正常槽保持不动，新槽由下一次冷启动验证。
 - **不要把它当成“回滚”用**：要回滚 loader 看下一节；要让旧插件重新生效，请保留旧 SD 槽/备份。
 
@@ -212,22 +213,27 @@ python -u host\oneclick_persist_a7r3a.py --dry-run --yes --sd E:\
 
 | 文件 | 大小 | SHA-256 |
 |---|---:|---|
-| `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`（默认、按原生 ID 改名 + 相册滑动手势修复） | 2,132,592 | `5c80f41a321cea40c6f06d6393f99cc8e935655eed8e6edf4b652ad9d6c8aaea` |
-| `prebuilt\oneclick-a7r3a-20261226\a7r3_fl4_r3a.ko` | 34,620 | `b8dc9419048b5939cdc1adde2e287e31a3a8589571fdd61ba40f589a665d78d7` |
-| `prebuilt\oneclick-a7r3a-20261226\a7r3_persist_preload_worker_port_armed_smoke.so` | 228,652 | `31b2145a4e0ca22e4937767eca225dbdb58d0dfb27f007129c2f5eb10a6baecf` |
+| `prebuilt\oneclick-a7r3a-20261226\addon_lut.so`（**默认**，2026-12-28 最新构建：SA2 + 经典包围对焦 + 菜单/触摸优化 + 34 个自定义快门音源支持） | 2,326,724 | `691a6450f08b2f1aac47c64ef6b388abddb5f87feb2af98dd5ef06e1198b3a93` |
+| `prebuilt\oneclick-a7r3a-20261226\a7r3_fl4_r3a.ko`（ABI3 v2.4.4） | 34,652 | `a54701b4aeadfba4928a505a352e43718741ca1f2625ecaf10c5362d1de83978` |
+| `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`（旧默认包，保留回退；按原生 ID 改名 + 相册手势修复） | 2,132,592 | `5c80f41a321cea40c6f06d6393f99cc8e935655eed8e6edf4b652ad9d6c8aaea` |
+| `prebuilt\oneclick-a7r3a-20261226\a7r3_auto_preload_cn.so`（默认自动触发版 v2，国行菜单兼容，自动扩容 /tmp_bt） | 225,952 | `dd718a0eefb5e8feec99c1ee43ac68d7982fb24192fc09e1231988b4f9d50b14` |
+| `prebuilt\oneclick-a7r3a-20261226\a7r3_persist_preload_worker_port_armed_smoke.so`（旧 EXEC/标签版，保留备用） | 228,652 | `31b2145a4e0ca22e4937767eca225dbdb58d0dfb27f007129c2f5eb10a6baecf` |
 
-- loader 的 MD5：`7038141014f5e53e17db63472002158a`（相机侧回读用）。
+-- 默认自动版 v2 loader 的 MD5：`1a2a70722635c77edf064b3deaf2a7b1`（相机侧回读用）。
+  旧 EXEC/标签版 loader 的 MD5：`7038141014f5e53e17db63472002158a`。
 - 旧稳定插件 `build\addon_lut_zh.so`（2,038,912 B，`01b758…`）和旧 loader
   `build\persist-loader\pin-d6ed0491-drivescan-20261223\...` 仍保留作备份；旧组合不会显示新标题。
-- 新 loader 以实机成功的最终 d6ed0491 源码（commit `cefbad7`）为基，新增：
-  1. `/proc/self/maps` 解析 `libObj.so` 基址；
-  2. 校验/挂钩 `TextSprite::SetString(unsigned)` GOT（A7R3A 偏移 `0x0121ABB4` / 真实入口
-     `0x005DBE89` / cstr `0x005DC021` / getString `0x005DB00F` / PLT0 `0x000FC450`）；
-  3. 先调用原函数取得真实文字，若等于原厂 `认证标识`（UTF-8）则用 cstr 改成 `一键固化`；
-  4. 标签钩子失败只会保留原文字，不影响 EXEC 触发主流程。
-  新 loader 的 host/static 测试 103 项通过；**尚未在真实相机上验证新文字显示**。
-- 三个产物任一大小/SHA-256 不符：脚本在写 SD 或相机之前就停止。
-- 默认三个成品已放入 `prebuilt\oneclick-a7r3a-20261226\` 并随分支提交；`SHA256SUMS.txt` 也列出
+-- 默认 loader 以实机成功的最终 d6ed0491 动态盘符扫描源码（commit `cefbad7`）为基，
+  把等待 `CertificationLogo` 的 EXEC 触发改成自动就绪轮询（5 秒初始等待、1 秒间隔、300 秒上限、
+  成功后 1.5 秒 settle）；动态盘符扫描仍只接受 `/dev/mmc*` FAT `0x03`，锁中毒立即停，
+  STATE/FL4/dlopen 路径不变。v2 还在暂存插件前检查 `/tmp_bt`：若蓝牙服务只挂了 1 MB tmpfs，
+  会把已有 tmpfs 原地 remount 扩容到 16 MB（≥4 MB 的挂载不缩小）。构建/审计细节见 `docs/AUTO-LOADER-CN-20261227.md`。
+  自动版**不依赖**「认证标识」，适合国行或其它没有该原厂菜单项的机型。
+-- 旧的 EXEC/标签版 loader 仍以原文件名保留在包内，并为有该入口的机型留用；默认一键流程选自动版。
+  它会在 `/proc/self/maps` 解析 `libObj.so` 并挂钩 `TextSprite::SetString(unsigned)` GOT 来改名；
+  这条改名路径尚未在真实相机上验证。
+-- 三个产物任一大小/SHA-256 不符：脚本在写 SD 或相机之前就停止。
+-- 三个默认成品已放入 `prebuilt\oneclick-a7r3a-20261226\`；`SHA256SUMS.txt` 也列出
   同样的校验值。首次备份用的小 helper 在 `build\persist-backup\`，若发压缩包请连同 `build\` 一起打包；
   缺文件时脚本会明确报错停止。
 - 参考：`docs\A7R3A-PERSIST-OPERATIONS.md`（旧实验记录/手工恢复背景）、

@@ -98,7 +98,7 @@ static uint32_t staging_count;
 static uint32_t staged_n;
 static uint8_t staged_seen[A7R3_LUT_MAX_DYN_LOOKS];
 static A7r3LookAdjust adjust = { 0, 0, 0, 0, 0, 10 };
-static A7r3Detail detail = { 0, 0, 0, 2, 7, 0, 0 };
+static A7r3Detail detail = { -7, 0, 0, 0, 0, 0, 0 };
 static uint8_t detail_saved_state[7];
 static uint8_t detail_saved_a[7];
 static uint8_t detail_saved_b[7];
@@ -577,6 +577,7 @@ static int detail_restore_state(void)
             if (a == 0 && b == 0 && c == 0) {
                 detail_override_active = 0;
                 detail_saved_valid = 0;   /* re-baseline next inactive->active transition */
+                detail_reassert_fail = 0; /* clean restore also re-arms drift repair */
             } else {
                 detail_rc = -5;            /* keep ownership for the retry */
             }
@@ -2148,6 +2149,8 @@ static long control(unsigned int fd, const void *buf, unsigned long count)
     detail = next_detail;
     prc = publish_locked(sel, mask);
     detail_unlock();
+    if (detail_explicit && prc == 0)
+        detail_reassert_fail = 0;   /* explicit successful SET/RESET re-arms repair */
     if (detail_explicit)
         return (long)prc;
     return 0;

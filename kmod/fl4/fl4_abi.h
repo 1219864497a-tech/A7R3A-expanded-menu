@@ -123,12 +123,12 @@ static inline A7r3Detail a7r3_lut_unpack_detail(uint32_t bits)
     return d;
 }
 
-/* Donor v2.3/v2.4.2 kernel RESET value: Level 0 / Auto / VH 0 / Type3 /
- * Limit 7 / Crisp 0 / Hi 0 (0x00072207).  The v2.4.1 "-7 / Manual / Limit 0"
- * default is a user-space choice sent as an explicit SET. */
+/* v2.4.4 default (matches userland static init/reset and the donor kernel
+ * RESET): Level -7 / Auto / VH 0 / Type1 / Limit 0 / Crisp 0 / Hi 0
+ * (bits 0x00000200). */
 static inline A7r3Detail a7r3_lut_detail_default(void)
 {
-    A7r3Detail d = { 0, 0, 0, 2, 7, 0, 0 };
+    A7r3Detail d = { -7, 0, 0, 0, 0, 0, 0 };
     return d;
 }
 

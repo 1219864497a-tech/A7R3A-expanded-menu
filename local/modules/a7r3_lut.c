@@ -70,13 +70,13 @@ static int g_fade_idx     = 0; /* 0 */
  * menu option indices: Level 0..14 => -7..+7, VH 0..4 => -2..+2,
  * BW 0..4 => Type1..Type5, Mode 0=Auto/1=Manual, Limit/Crisp 0..7, Hi 0..4.
  * State is global like the other LUT adjustments, not per-look. */
-/* v2.4.1 defaults: Level -7, Mode Manual, V/H 0, B/W Type3,
+/* v2.4.4 defaults: Level -7, Mode Auto, V/H 0, B/W Type1,
  * Limit 0, Crispening 0, Hi 0.  These are also re-applied on every actual
  * LUT switch (B semantics; see a7r3_lut_select). */
 static int g_detail_level_idx = 0;  /* -7 */
-static int g_detail_mode_idx  = 1;  /* Manual */
+static int g_detail_mode_idx  = 0;  /* Auto */
 static int g_detail_vh_idx    = 2;  /* 0 */
-static int g_detail_bw_idx    = 2;  /* Type3 */
+static int g_detail_bw_idx    = 0;  /* Type1 */
 static int g_detail_limit_idx = 0;  /* 0 */
 static int g_detail_crisp_idx = 0;  /* 0 */
 static int g_detail_hi_idx    = 0;  /* 0 */
@@ -1922,9 +1922,9 @@ void a7r3_lut_detail_set_hi(int idx)
 void a7r3_lut_detail_reset(void)
 {
     g_detail_level_idx = 0;   /* -7 */
-    g_detail_mode_idx  = 1;   /* Manual */
+    g_detail_mode_idx  = 0;   /* Auto */
     g_detail_vh_idx    = 2;   /* 0 */
-    g_detail_bw_idx    = 2;   /* Type3 */
+    g_detail_bw_idx    = 0;   /* Type1 */
     g_detail_limit_idx = 0;   /* 0 */
     g_detail_crisp_idx = 0;   /* 0 */
     g_detail_hi_idx    = 0;   /* 0 */
