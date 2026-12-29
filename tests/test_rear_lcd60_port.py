@@ -55,11 +55,10 @@ class RearLcd60Contract(unittest.TestCase):
         lifecycle = read("local/a7r3a_lifecycle.h")
         entry = read("local/a7r3a_entry.c")
         self.assertIn("A7R3A_LIFE_REAR_LCD60 = 1u << 20", lifecycle)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x7fffffu", lifecycle)
-        self.assertIn("A7R3A_LIFE_REAR_LCD60,\n    A7R3A_LIFE_DUAL,", lifecycle)
+        self.assertIn("#define A7R3A_LIFE_ALL 0xffffffu", lifecycle)
         self.assertIn("case A7R3A_LIFE_REAR_LCD60:", entry)
-        self.assertLess(lifecycle.index("A7R3A_LIFE_TAB7,"),
-                        lifecycle.index("A7R3A_LIFE_REAR_LCD60,"))
+        order = lifecycle.split("static const unsigned A7R3A_TEARDOWN_ORDER[] = {", 1)[1]
+        self.assertLess(order.index("A7R3A_LIFE_TAB7"), order.index("A7R3A_LIFE_REAR_LCD60"))
         self.assertIn('"modules\\a7r3_rear_lcd60.c"', read("build.ps1"))
 
 

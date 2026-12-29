@@ -13,6 +13,9 @@ int  a7r3_pb_focus_get_mode(void);
 /* Compatibility wrappers: enable maps to the large style. */
 void a7r3_pb_focus_set_enabled(int enable);
 int  a7r3_pb_focus_get_enabled(void);
+/* Last decoded playback focus point, valid only in single-photo playback. */
+int  a7r3_pb_focus_get_point(int *cx, int *cy);
+int  a7r3_pb_focus_is_movie(void);
 
 /* Worker-thread tick (safe for logging and OSD reticle updates). */
 void a7r3_pb_focus_tick(int md3_open);

@@ -38,6 +38,7 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #include "a7r3_wifi5g.h"
 #include "a7r3_pb_wave.h"
 #include "a7r3_rear_lcd60.h"
+#include "a7r3_lv_wave.h"
 #include "a7r3_native_tab7.h"
 #include "a7r3_shoot_assist.h"
 #include "a7r3_focus_bracket.h"
@@ -339,6 +340,7 @@ static void retire_modules(unsigned *live)
             a7r3_rear_lcd60_set_enabled(0, 0);
             a7r3_rear_lcd60_remove();
             break;
+        case A7R3A_LIFE_LV_WAVE:  a7r3_lv_wave_remove();         break;
         case A7R3A_LIFE_PB_FOCUS: a7r3_pb_focus_remove();        break;
         case A7R3A_LIFE_DUAL:     a7r3_dual_hud_remove();        break;
         case A7R3A_LIFE_INPUT:    a7r3_input_remove();           break;
@@ -613,20 +615,18 @@ static void *port_worker(void *arg)
     a7r3_log_hex("SDK_WANT_FOCUS=", (unsigned long)want_focus);
     a7r3_log_hex("SDK_WANT_LUTDETAIL=", a7r3_file_exists(GATE_LUTDETAIL) ? 1UL : 0UL);
 
-    /* V1.80: read-only playback mapping + fb overlay. */
-    /* pb_wave hard-codes R3 physical playback/VPH addresses that have not
-     * been proven on A7R3A.  Keep it behind its own opt-in even when explicit
-     * iN gates turn on the rest of the full feature set, and require that
-     * pb_focus actually installed (it supplies the playback state). */
-    if (full_features && !default_config &&
-        (live & A7R3A_LIFE_PB_FOCUS) &&
-        a7r3_file_exists("/tmp_bt/addon_pbwave")) {
+    /* V2.10 playback scope: install read-only mapping and its key/touch
+     * callbacks in every full build.  Default mode is OFF.  Unlike the old
+     * V1.80 waveform this also owns the touch route used by lv_wave. */
+    if (full_features) {
         rc = a7r3_pb_wave_install();
         live |= A7R3A_LIFE_PB_WAVE;
-        if (rc != 0) {
-            a7r3_log_hex("SDK_PBWAVE_INSTALL_ERR=", (unsigned long)(-rc));
-            abort_init(&live, "pb_wave");
-            return (void *)0;
+        if (rc != 0 || !a7r3_pb_wave_is_ready()) {
+            a7r3_log_hex("SDK_PBWAVE_DISABLED=", (unsigned long)(-rc));
+            a7r3_pb_wave_remove();
+            live &= ~A7R3A_LIFE_PB_WAVE;
+        } else {
+            a7r3_log_hex("SDK_PBWAVE_INSTALLED=", 1UL);
         }
     }
     /* V2.10 rear-LCD 60fps.  Its hook stays passive while the menu option is
@@ -641,6 +641,20 @@ static void *port_worker(void *arg)
             live &= ~A7R3A_LIFE_REAR_LCD60;
         } else {
             a7r3_log_hex("SDK_RLCD60_INSTALLED=", 1UL);
+        }
+    }
+    /* V2.10 live-view scope.  The mode defaults to OFF; install only maps the
+     * documented read-only scroll buffers.  A failed map disables just this
+     * feature and never aborts the rest of the menu. */
+    if (full_features) {
+        rc = a7r3_lv_wave_install();
+        live |= A7R3A_LIFE_LV_WAVE;
+        if (rc != 0 || !a7r3_lv_wave_is_ready()) {
+            a7r3_log_hex("SDK_LVWAVE_DISABLED=", (unsigned long)(-rc));
+            a7r3_lv_wave_remove();
+            live &= ~A7R3A_LIFE_LV_WAVE;
+        } else {
+            a7r3_log_hex("SDK_LVWAVE_INSTALLED=", 1UL);
         }
     }
     if (mask & 16u) {
@@ -915,7 +929,8 @@ static void *port_worker(void *arg)
         /* V1.80: playback waveform ~100 ms (upstream cadence). */
         if ((unsigned)(now - last_wave_ms) >= 100u) {
             last_wave_ms = now;
-            a7r3_pb_wave_tick();
+        a7r3_pb_wave_tick();
+        a7r3_lv_wave_tick();
         }
 
         if (want_grid) {

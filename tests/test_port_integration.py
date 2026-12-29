@@ -250,7 +250,7 @@ class DisplayCalibrationPort(unittest.TestCase):
     def test_lifecycle_tears_down_menu_before_dcal(self) -> None:
         life = read("local/a7r3a_lifecycle.h")
         self.assertIn("A7R3A_LIFE_DCAL", life)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x7fffffu", life)
+        self.assertIn("#define A7R3A_LIFE_ALL 0xffffffu", life)
         order = life.split("static const unsigned A7R3A_TEARDOWN_ORDER[] = {", 1)[1]
         self.assertLess(order.index("A7R3A_LIFE_TAB7"), order.index("A7R3A_LIFE_DCAL"))
 
@@ -385,7 +385,7 @@ class RemovedExperimentalFeatures(unittest.TestCase):
         self.assertFalse((ROOT / "local/modules/a7r3_lcd60_probe.h").exists())
         lifecycle = read("local/a7r3a_lifecycle.h")
         self.assertIn("A7R3A_LIFE_REAR_LCD60", lifecycle)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x7fffffu", lifecycle)
+        self.assertIn("#define A7R3A_LIFE_ALL 0xffffffu", lifecycle)
         self.assertIn("a7r3_rear_lcd60_remove();", read("local/a7r3a_entry.c"))
         self.assertIn("WEAK int  a7r3_rear_lcd60_install(void) { return -1; }",
                       read("local/a7r3a_stubs.c"))

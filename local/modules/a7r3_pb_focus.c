@@ -42,6 +42,11 @@
 
 #define CB_ID_PLAY_STILL_SINGLE 0x40000022u
 #define CB_ID_READ_STILL_SINGLE 0x40000085u
+#define CB_ID_PLAY_MOVIE_START  0x40000017u
+#define CB_ID_PLAY_MOVIE_OPEN   0x40000031u
+#define CB_ID_PLAY_MOVIE_THUMB  0x40000032u
+#define CB_ID_PLAY_MOVIE_TICK0  0x4000800eu
+#define CB_ID_PLAY_MOVIE_TICK1  0x4000800fu
 #define EXIF_BUF_SIZE           0x00020000u  /* CARRIED: was 0x00020000 */
 #define EXIF_RING_SLOTS         4u
 
@@ -111,6 +116,7 @@ static volatile int g_pb_installed;
 static volatile int g_pb_enabled;
 static volatile int g_pb_mode;
 static volatile int g_in_still_pb;
+static volatile int g_pb_is_movie;
 static volatile int g_pb_disp_mode;
 static volatile int g_pb_group_type;
 static int g_last_logged_mode = -1;
@@ -458,6 +464,7 @@ static int feacore_send_cb_hook(void *self, unsigned cb_id, void *cb_data, unsig
         unsigned s;
         int stage = 0;
 
+        g_pb_is_movie = 0;
         for (s = 0u; s < EXIF_RING_SLOTS; s++) {
             if (exif_va == (unsigned long)(uintptr_t)g_exif_ring[s]) {
                 is_ours = 1;
@@ -514,6 +521,17 @@ static int feacore_send_cb_hook(void *self, unsigned cb_id, void *cb_data, unsig
         g_cb_seq++;
         a7r3_dsb();
     } else if (cb_id == CB_ID_READ_STILL_SINGLE || (cb_id & 0xff000000u) == 0x40000000u) {
+        if (cb_id == CB_ID_PLAY_MOVIE_START ||
+            cb_id == CB_ID_PLAY_MOVIE_OPEN ||
+            cb_id == CB_ID_PLAY_MOVIE_THUMB ||
+            cb_id == CB_ID_PLAY_MOVIE_TICK0 ||
+            cb_id == CB_ID_PLAY_MOVIE_TICK1) {
+            g_pb_is_movie = 1;
+            g_focus_valid = 0;
+            a7r3_dsb();
+            a7r3_fb_overlay_hide();
+            a7r3_fb_badge_hide();
+        }
         g_other_cb_id = cb_id;
         g_other_cb_len = cb_len;
         a7r3_dsb();
@@ -577,6 +595,7 @@ static void refresh_pb_group_type_ui(void *self)
     if (self != NULL && a7r3_pm_readable((const char *)self + 0x118, 4u))
         g_pb_disp_mode = *(const int *)((const char *)self + 0x118);
     a7r3_dsb();
+    a7r3_pb_wave_note_group_type(g_pb_group_type);
 }
 
 __attribute__((noinline))
@@ -931,11 +950,26 @@ int a7r3_pb_focus_get_enabled(void)
     return g_pb_enabled;
 }
 
+int a7r3_pb_focus_get_point(int *cx, int *cy)
+{
+    if (!g_pb_installed || !g_in_still_pb || !g_focus_valid)
+        return 0;
+    if (cx) *cx = g_osd_cx;
+    if (cy) *cy = g_osd_cy;
+    return 1;
+}
+
+int a7r3_pb_focus_is_movie(void)
+{
+    return g_pb_is_movie ? 1 : 0;
+}
+
 int a7r3_pb_focus_allow_stamp(void)
 {
     unsigned st;
     uint8_t enl, mov;
-    if (!g_pb_installed || !g_pb_enabled || !g_in_still_pb || !g_focus_valid || !g_vu2_base)
+    if (!g_pb_installed || !g_pb_enabled || !g_in_still_pb || !g_focus_valid ||
+        g_pb_is_movie || !g_vu2_base)
         return 0;
     st  = *(const volatile unsigned *)(g_vu2_base + VU2_CUR_PB_BASE_OFF);
     enl = *(const volatile uint8_t *)(g_vu2_base + VU2_ENLARGE_OPEN_OFF);
@@ -947,6 +981,8 @@ int a7r3_pb_focus_allow_stamp(void)
     if (enl != 0u || mov != 0u)
         return 0;
     if (g_pb_disp_mode == 2 || g_pb_group_type == 2)
+        return 0;
+    if (a7r3_pb_wave_is_enlarged())
         return 0;
     return 1;
 }

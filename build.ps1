@@ -230,6 +230,9 @@ if ((-not $Core) -and (-not $Release)) {
         (Join-Path $src "modules\a7r3_pb_wave.c"),
         # V2.10: rear LCD 60fps, using its verified runtime symbols
         (Join-Path $src "modules\a7r3_rear_lcd60.c"),
+        # V2.10: live-view scope suite; optional module predicates are narrow stubs
+        (Join-Path $src "modules\a7r3_lv_wave.c"),
+        (Join-Path $src "modules\a7r3_v33_compat.c"),
         # Old R3 v3.1 focus-bracket menu (from the worktree; default on now)
         (Join-Path $src "modules\a7r3_focus_bracket.c")
     )

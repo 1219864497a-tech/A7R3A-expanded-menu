@@ -107,7 +107,12 @@ void a7r3_input_set_nonnative_cb(a7r3_nonnative_cb cb);
 typedef int (*a7r3_key_intercept_cb)(unsigned code, unsigned status);
 void a7r3_input_set_key_intercept_cb(a7r3_key_intercept_cb cb);
 void a7r3_input_set_shortcut_cb(a7r3_key_intercept_cb cb);
+void a7r3_input_set_pbwave_key_cb(a7r3_key_intercept_cb cb);
 void a7r3_input_set_panel_cb(a7r3_key_intercept_cb cb);
+/* Synchronous full touch stream (phase 1=down, 2=move, 0=up/cancel), called
+ * before the local tap/gesture watchers.  Return 1 to consume the event. */
+typedef int (*a7r3_touch_intercept_cb)(int x, int y, int phase, unsigned ms);
+void a7r3_input_set_touch_intercept_cb(a7r3_touch_intercept_cb cb);
 /* Optional synchronous 3-word OSAL key/dial interceptor for EV hold-key control.
  * Not called for keys this plugin injected itself. */
 typedef int (*a7r3_key_raw_cb)(unsigned code, unsigned w1, unsigned w2);

@@ -4,10 +4,12 @@
  *   无UI=1；信息页的 OSD 只有顶栏和底部参数/日期，上半部为空。
  * 本文件的叠加显示与翻页刷新需硬件实测。 */
 #include "a7r3_pb_wave.h"
+#include "a7r3_lv_wave.h"
 #include "a7r3_sys.h"
 #include "a7r3_fb.h"
 #include "a7r3_draw.h"
 #include "a7r3_pb_focus.h"
+#include "a7r3_input.h"
 
 #define MAP_PHYS        0x3a800000UL
 #define MAP_LEN         0x01000000UL           /* 4MB 一块的回放缓冲环：已见 0x3a800000 / 0x3ac00000 / 0x3b000000 */
@@ -29,13 +31,27 @@
 #define PORTRAIT_W0_MIN 0xc00u
 #define PORTRAIT_MIN_W  560u                   /* 竖拍最窄约 608（16:9），再窄的结果不可信 */
 
-#define DISP_INFO       0                      /* 信息页（直方图页=2，无UI=1） */
+#define DISP_NO_INFO    1                      /* 无信息页（信息页=0，直方图页=2）；独立示波器页挂在无信息页后 */
 #define LAYOUT_DISP_OFF 0x118u
 
-#define WV_W            A7R3_FB_OVL_MAX_W      /* 256 列 */
-#define WV_H            A7R3_FB_OVL_MAX_H      /* 128 级，每级 2 个 Y 值 */
+#define WV_MAX_W        A7R3_FB_OVL_MAX_W      /* 640 */
+#define WV_MAX_H        A7R3_FB_OVL_MAX_H      /* 320 */
+#define WV_SM_W         256u                   /* 小窗 256x128 */
+#define WV_SM_H         128u
+#define WV_BG_W         640u                   /* 放大示波器原生 1:1 640x320 */
+#define WV_BG_H         320u
+#define FC_BG_W         320u                   /* 放大伪色 320x240 x2 -> 640x480 */
+#define FC_BG_H         240u
+#define SHP_W           136u                   /* 右下角独立清晰度评分牌 136x24 (1:1) */
+#define SHP_H           24u
+#define SHP_X           496
+#define SHP_Y           448
 #define WV_X            8
-#define WV_Y            312                    /* 日期行顶部约 y=447，波形占 312..439，紧贴其上方 */
+#define WV_Y            344                    /* 无信息页无原生底部文字，贴左下角 344..471 */
+#define WV_BIG_Y        80                     /* 双击横向顶满 640x320 (1:1)，纵向居中 (80..399) */
+#define WV_TAP_MOVE     36
+#define WV_TAP_MAX_MS   450u
+#define WV_DBL_MS       320u
 #define ROW_STEP        6u
 #define COL_STEP        2u
 #define REFRESH_MS      3000u
@@ -49,14 +65,129 @@ static volatile int g_last_layout = -1;
 static volatile int g_cover;                   /* 连拍组封面 */
 static int g_last_disp_logged = -99;
 static int g_shown;
+static volatile int g_scope_page;
+static int g_up_swallow;
+static volatile int g_enlarged;
+static int g_rendered_enlarged;
 static unsigned g_seen_sig, g_seen_ms, g_rendered_sig, g_last_ms;
 static const volatile uint8_t *g_rendered_buf;
 static int g_rendered_color;
 static unsigned g_logged_imgw;
 static unsigned g_logged_seq = ~0u;
 static int g_portrait;                 /* 当前缓冲是竖拍（见 pb_active_buf） */
-static uint16_t g_cnt[WV_W][WV_H];
-static uint16_t g_img[WV_W * WV_H];
+static int g_tp_grab, g_tp_down_x, g_tp_down_y, g_tp_moved;
+static unsigned g_tp_down_ms;
+static volatile int g_tap_pending, g_dbl_tap_req;
+static volatile unsigned g_tap_ms;
+static unsigned g_cur_w = WV_SM_W, g_cur_h = WV_SM_H;
+static uint16_t g_cnt[WV_MAX_W][WV_MAX_H];
+static uint16_t g_img[A7R3_FB_OVL_MAX_PIXELS];
+static uint16_t g_shp_img[SHP_W * SHP_H];
+static int g_shp_shown;
+
+static void wave_reset_touch_state(void)
+{
+    g_enlarged = 0;
+    g_rendered_enlarged = 0;
+    g_tp_grab = 0;
+    g_tap_pending = 0;
+    g_dbl_tap_req = 0;
+    a7r3_dsb();
+}
+
+static int pb_wave_in_hit(int x, int y)
+{
+    if (g_enlarged)
+        return 1;
+    return x >= WV_X - 4 && x < WV_X + (int)WV_SM_W + 4 &&
+           y >= WV_Y - 4 && y < WV_Y + (int)WV_SM_H + 4;
+}
+
+static int disp_now(void);
+
+static int pb_wave_key_cb(unsigned code, unsigned status)
+{
+    if (code != A7R3_KEY_UP)
+        return 0;
+    if (status == 0u) {
+        if (g_up_swallow) {
+            g_up_swallow = 0;
+            return 1;
+        }
+        return 0;
+    }
+    if (status == 1u && g_mode != 0 && a7r3_pb_focus_in_playback() &&
+        !a7r3_pb_focus_in_group_cover() && !a7r3_pb_focus_is_movie() &&
+        disp_now() == DISP_NO_INFO) {
+        if (!g_scope_page) {
+            g_scope_page = 1;
+            g_up_swallow = 1;
+            a7r3_dsb();
+            return 1;
+        }
+        g_scope_page = 0;
+        g_up_swallow = 0;
+        a7r3_dsb();
+        a7r3_fb_overlay_hide();
+        a7r3_fb_badge_hide();
+        g_shp_shown = 0;
+        a7r3_fb_overlay_pump();
+        wave_reset_touch_state();
+        return 0;
+    }
+    return 0;
+}
+
+static int pb_wave_touch_cb(int x, int y, int phase, unsigned ms)
+{
+    if (!a7r3_pb_focus_in_playback()) {
+        g_tp_grab = 0;
+        return a7r3_lv_wave_handle_touch((unsigned)phase, x, y, ms);
+    }
+    a7r3_lv_wave_clear_grab();
+    if (!g_shown || g_mode == 0 || g_cover) {
+        g_tp_grab = 0;
+        return 0;
+    }
+    if (phase == 1) {
+        if (!pb_wave_in_hit(x, y)) {
+            g_tp_grab = 0;
+            return 0;
+        }
+        g_tp_grab = 1;
+        g_tp_down_x = x;
+        g_tp_down_y = y;
+        g_tp_down_ms = ms;
+        g_tp_moved = 0;
+        return 1;
+    }
+    if (!g_tp_grab)
+        return 0;
+    if (phase == 2) {
+        int dx = x - g_tp_down_x;
+        int dy = y - g_tp_down_y;
+        if (dx < 0) dx = -dx;
+        if (dy < 0) dy = -dy;
+        if (dx > WV_TAP_MOVE || dy > WV_TAP_MOVE)
+            g_tp_moved = 1;
+        return 1;
+    }
+    /* phase == 0: touch up/cancel */
+    g_tp_grab = 0;
+    if (!g_tp_moved && (unsigned)(ms - g_tp_down_ms) <= WV_TAP_MAX_MS) {
+        if (g_tap_pending && (unsigned)(ms - g_tap_ms) <= WV_DBL_MS) {
+            g_tap_pending = 0;
+            g_dbl_tap_req = 1;
+            a7r3_dsb();
+        } else {
+            g_tap_ms = ms;
+            a7r3_dsb();
+            g_tap_pending = 1;
+            a7r3_dsb();
+        }
+    }
+    return 1;
+}
 
 void a7r3_pb_wave_set_mode(int mode)
 {
@@ -66,11 +197,17 @@ void a7r3_pb_wave_set_mode(int mode)
 
 int a7r3_pb_wave_get_mode(void) { return g_mode; }
 
+int a7r3_pb_wave_is_enlarged(void)
+{
+    return (g_shown && g_enlarged) ? 1 : 0;
+}
+
 /* 同步撤掉叠加层：必须在原生界面开始绘制之前（原生用 GPU 混合画半透明层，会改写我们的像素，之后就清不干净）。 */
 static void wave_force_hide(void)
 {
     a7r3_fb_overlay_hide();
     a7r3_fb_overlay_pump();
+    wave_reset_touch_state();
 }
 
 void a7r3_pb_wave_note_layout(void *self, int dev, int mode)
@@ -78,8 +215,10 @@ void a7r3_pb_wave_note_layout(void *self, int dev, int mode)
     if (dev == 2) {
         g_self = self;
         g_last_layout = mode;
-        if (mode != DISP_INFO)
-            wave_force_hide();                  /* 正在切到直方图页/无UI：先撤 */
+        if (mode != DISP_NO_INFO) {
+            g_scope_page = 0;
+            wave_force_hide();                  /* 正在切到信息页/直方图页：先撤 */
+        }
     }
 }
 
@@ -373,65 +512,865 @@ static void pb_detect_span(const volatile uint8_t *buf, unsigned *x0, unsigned *
     pb_detect_span_img(buf, x0, x1);
 }
 
-static void pb_render(const volatile uint8_t *buf, int color)
+#define PB_BG_PX    A7R3_RGBA4444(0x0, 0x0, 0x0, 0xB)
+#define PB_GRID_PX  A7R3_RGBA4444(0x6, 0x6, 0x6, 0xC)
+
+static inline unsigned clamp255(int v)
+{
+    if (v < 0) return 0u;
+    if (v > 255) return 255u;
+    return (unsigned)v;
+}
+
+static void uyvy_to_rgb(int y, int u, int v, unsigned *r, unsigned *g, unsigned *b)
+{
+    int cb = u - 128;
+    int cr = v - 128;
+
+    *r = clamp255(y + ((403 * cr) >> 8));
+    *g = clamp255(y - ((48 * cb + 120 * cr) >> 8));
+    *b = clamp255(y + ((475 * cb) >> 8));
+}
+
+static uint16_t false_color_lut_a(unsigned lum, unsigned a)
+{
+    if (lum <= 13u)  return A7R3_RGBA4444(9,  0, 13, a); /* 0-5%:   Purple (deep crush) */
+    if (lum <= 38u)  return A7R3_RGBA4444(0,  3, 14, a); /* 5-15%:  Deep Blue */
+    if (lum <= 64u)  return A7R3_RGBA4444(0, 10, 14, a); /* 15-25%: Cyan-Blue */
+    if (lum <= 97u)  return A7R3_RGBA4444(4,  4,  4, a); /* 25-38%: Dark Gray */
+    if (lum <= 117u) return A7R3_RGBA4444(2, 13,  3, a); /* 38-46%: Green (18% / SL3 41% mid-gray) */
+    if (lum <= 138u) return A7R3_RGBA4444(8,  8,  8, a); /* 46-54%: Mid Gray */
+    if (lum <= 168u) return A7R3_RGBA4444(15, 8, 10, a); /* 54-66%: Pink (skin tone 55-65% IRE) */
+    if (lum <= 204u) return A7R3_RGBA4444(12, 12, 12, a); /* 66-80%: Light Gray */
+    if (lum <= 235u) return A7R3_RGBA4444(15, 13,  1, a); /* 80-92%: Yellow (highlight warn) */
+    return A7R3_RGBA4444(15, 1, 1, a);                   /* 92-100%: Red (clipping) */
+}
+
+static uint16_t false_color_lut(unsigned lum)
+{
+    return false_color_lut_a(lum, 0xFu);
+}
+
+static void pb_clear_cnt(unsigned w, unsigned h)
+{
+    unsigned c, r;
+
+    for (c = 0; c < w; c++)
+        for (r = 0; r < h; r++)
+            g_cnt[c][r] = 0;
+}
+
+static void pb_draw_border(uint16_t grid)
+{
+    unsigned c, r;
+    unsigned w = g_cur_w, h = g_cur_h;
+
+    for (c = 0; c < w; c++) {
+        g_img[c] = grid;
+        g_img[(h - 1u) * w + c] = grid;
+    }
+    for (r = 0; r < h; r++) {
+        g_img[r * w] = grid;
+        g_img[r * w + w - 1u] = grid;
+    }
+}
+
+static void pb_draw_horiz_line_row(unsigned x_start, unsigned x_end, unsigned py,
+                                   uint16_t bg, uint16_t col, unsigned step)
+{
+    unsigned c;
+    unsigned w = g_cur_w;
+
+    for (c = x_start; c < x_end; c += step) {
+        if (g_img[py * w + c] == bg)
+            g_img[py * w + c] = col;
+    }
+}
+
+static void pb_draw_horiz_grid(unsigned x_start, unsigned x_end, uint16_t bg, uint16_t grid)
+{
+    unsigned k;
+    unsigned h = g_cur_h;
+
+    for (k = 0; k < 5u; k++) {
+        unsigned py = (k * (h - 1u)) >> 2;
+        pb_draw_horiz_line_row(x_start, x_end, py, bg, grid, 2u);
+    }
+}
+
+static void pb_build_x_edges(uint16_t *xs, unsigned px0, unsigned pw, unsigned ncols)
+{
+    unsigned step_fp = wave_udiv(pw << 16, ncols);
+    unsigned acc = 0u;
+    unsigned i;
+
+    for (i = 0u; i < ncols; i++) {
+        xs[i] = (uint16_t)(px0 + (acc >> 16));
+        acc += step_fp;
+    }
+    xs[ncols] = (uint16_t)(px0 + pw);
+}
+
+static inline void pb_acc_lum_row(unsigned c, unsigned lum, int enlarged)
+{
+    if (enlarged) {
+        unsigned r = (lum * 5u) >> 2;          /* 0..255 -> 0..318，每 4 级补 1 行消除横条空隙 */
+        g_cnt[c][r]++;
+        if ((lum & 3u) == 3u && r + 1u < g_cur_h)
+            g_cnt[c][r + 1u]++;
+    } else {
+        g_cnt[c][lum >> 1]++;
+    }
+}
+
+/* 3x5 微型点阵字体：每行低 3 位（bit2=左, bit0=右） */
+static void pb_glyph3x5_rows(char ch, unsigned char rows[5])
+{
+    static const unsigned char d[10][5] = {
+        {7, 5, 5, 5, 7}, /* 0 */
+        {2, 6, 2, 2, 7}, /* 1 */
+        {7, 1, 7, 4, 7}, /* 2 */
+        {7, 1, 7, 1, 7}, /* 3 */
+        {5, 5, 7, 1, 1}, /* 4 */
+        {7, 4, 7, 1, 7}, /* 5 */
+        {7, 4, 7, 5, 7}, /* 6 */
+        {7, 1, 2, 2, 2}, /* 7 */
+        {7, 5, 7, 5, 7}, /* 8 */
+        {7, 5, 7, 1, 7}, /* 9 */
+    };
+    unsigned r;
+
+    if (ch >= '0' && ch <= '9') {
+        for (r = 0u; r < 5u; r++) rows[r] = d[ch - '0'][r];
+        return;
+    }
+    switch (ch) {
+    case '.': rows[0]=0; rows[1]=0; rows[2]=0; rows[3]=0; rows[4]=2; break;
+    case '%': rows[0]=5; rows[1]=1; rows[2]=2; rows[3]=4; rows[4]=5; break;
+    case 'H': rows[0]=5; rows[1]=5; rows[2]=7; rows[3]=5; rows[4]=5; break;
+    case 'L': rows[0]=4; rows[1]=4; rows[2]=4; rows[3]=4; rows[4]=7; break;
+    case 'P': rows[0]=7; rows[1]=5; rows[2]=7; rows[3]=4; rows[4]=4; break;
+    case 'R': rows[0]=6; rows[1]=5; rows[2]=6; rows[3]=5; rows[4]=5; break;
+    case 'G': rows[0]=7; rows[1]=4; rows[2]=5; rows[3]=5; rows[4]=7; break;
+    case 'B': rows[0]=6; rows[1]=5; rows[2]=6; rows[3]=5; rows[4]=6; break;
+    case 'M': rows[0]=5; rows[1]=7; rows[2]=7; rows[3]=5; rows[4]=5; break;
+    case 'C': rows[0]=7; rows[1]=4; rows[2]=4; rows[3]=4; rows[4]=7; break;
+    case 'Y': rows[0]=5; rows[1]=5; rows[2]=2; rows[3]=2; rows[4]=2; break;
+    case 'S': rows[0]=7; rows[1]=4; rows[2]=7; rows[3]=1; rows[4]=7; break;
+    default:  for (r = 0u; r < 5u; r++) rows[r] = 0; break;
+    }
+}
+
+static unsigned pb_isqrt32(unsigned n)
+{
+    unsigned res = 0u;
+    unsigned bit = 1u << 30;
+
+    while (bit > n)
+        bit >>= 2;
+    while (bit != 0u) {
+        if (n >= res + bit) {
+            n -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return res;
+}
+
+static void pb_photo_osd_rect(unsigned pw, unsigned *ox, unsigned *oy, unsigned *dw, unsigned *dh)
+{
+    if (pw * A7R3_FB_H >= PB_PIC_H * A7R3_FB_W) {
+        *dw = A7R3_FB_W;
+        *dh = wave_udiv(A7R3_FB_W * PB_PIC_H, pw);
+        if (*dh < 1u) *dh = 1u;
+        if (*dh > A7R3_FB_H) *dh = A7R3_FB_H;
+        *ox = 0u;
+        *oy = (A7R3_FB_H - *dh) >> 1;
+    } else {
+        *dh = A7R3_FB_H;
+        *dw = wave_udiv(A7R3_FB_H * pw, PB_PIC_H);
+        if (*dw < 1u) *dw = 1u;
+        if (*dw > A7R3_FB_W) *dw = A7R3_FB_W;
+        *ox = (A7R3_FB_W - *dw) >> 1;
+        *oy = 0u;
+    }
+}
+
+static int pb_calc_focus_sharpness(const volatile uint8_t *buf, unsigned px0, unsigned pw)
+{
+    int fx, fy;
+    unsigned ox, oy, dw, dh;
+    unsigned ux, uy, sum_sq = 0u, rms, score;
+    int dx, dy;
+
+    if (!a7r3_pb_focus_get_point(&fx, &fy))
+        return -1;
+    pb_photo_osd_rect(pw, &ox, &oy, &dw, &dh);
+    if (fx < (int)ox) fx = (int)ox;
+    else if (fx >= (int)(ox + dw)) fx = (int)(ox + dw - 1u);
+    if (fy < (int)oy) fy = (int)oy;
+    else if (fy >= (int)(oy + dh)) fy = (int)(oy + dh - 1u);
+
+    ux = px0 + wave_udiv((unsigned)(fx - (int)ox) * pw, dw);
+    uy = wave_udiv((unsigned)(fy - (int)oy) * PB_PIC_H, dh);
+    if (ux < px0 + 34u) ux = px0 + 34u;
+    if (ux + 34u >= px0 + pw) ux = px0 + pw - 35u;
+    if (uy < 34u) uy = 34u;
+    if (uy + 34u >= PB_PIC_H) uy = PB_PIC_H - 35u;
+    if (ux < px0 + 2u || uy < 2u || ux + 2u >= px0 + pw || uy + 2u >= PB_PIC_H)
+        return -1;
+
+    for (dy = -32; dy < 32; dy += 2) {
+        unsigned ry = (unsigned)((int)uy + dy);
+        const volatile uint8_t *rm = buf + (unsigned long)(ry - 1u) * PB_STRIDE;
+        const volatile uint8_t *r0 = buf + (unsigned long)ry * PB_STRIDE;
+        const volatile uint8_t *rp = buf + (unsigned long)(ry + 1u) * PB_STRIDE;
+        for (dx = -32; dx < 32; dx += 2) {
+            unsigned rx = (unsigned)((int)ux + dx);
+            int gx = (int)r0[(rx + 1u) * 2u + 1u] - (int)r0[(rx - 1u) * 2u + 1u];
+            int gy = (int)rp[rx * 2u + 1u] - (int)rm[rx * 2u + 1u];
+            sum_sq += (unsigned)(gx * gx + gy * gy);
+        }
+    }
+    rms = pb_isqrt32(sum_sq >> 10);
+    score = rms * 2u;
+    if (score > 99u) score = 99u;
+    return (int)score;
+}
+
+static void pb_draw_glyph_buf(uint16_t *dst, int w, int h, int x, int y, int sc, char ch, uint16_t fg)
+{
+    unsigned char rows[5];
+    int r, c, dy, dx;
+
+    pb_glyph3x5_rows(ch, rows);
+    for (r = 0; r < 5; r++) {
+        for (c = 0; c < 3; c++) {
+            if (!((rows[r] >> (2 - c)) & 1u))
+                continue;
+            for (dy = 0; dy < sc; dy++) {
+                int yy = y + r * sc + dy;
+                if (yy < 1 || yy >= h - 1) continue;
+                for (dx = 0; dx < sc; dx++) {
+                    int xx = x + c * sc + dx;
+                    if (xx < 1 || xx >= w - 1) continue;
+                    if (xx + 1 < w - 1 && yy + 1 < h - 1)
+                        dst[(unsigned)(yy + 1) * (unsigned)w + (unsigned)(xx + 1)] = A7R3_RGBA4444(0, 0, 0, 0xF);
+                    dst[(unsigned)yy * (unsigned)w + (unsigned)xx] = fg;
+                }
+            }
+        }
+    }
+}
+
+static void pb_draw_glyph_s(int x, int y, int sc, char ch, uint16_t fg)
+{
+    pb_draw_glyph_buf(g_img, (int)g_cur_w, (int)g_cur_h, x, y, sc, ch, fg);
+}
+
+static int pb_str_s_width(const char *s, int sc)
+{
+    int w = 0;
+    while (*s) {
+        if (sc == 1 && *s == '.')
+            w += 3;
+        else
+            w += 4 * sc;
+        s++;
+    }
+    return w > 0 ? w - sc : 0;
+}
+
+static int pb_draw_str_buf(uint16_t *dst, int w, int h, int x, int y, int sc, const char *s, uint16_t fg)
+{
+    while (*s) {
+        if (sc == 1 && *s == '.') {
+            pb_draw_glyph_buf(dst, w, h, x - 1, y, 1, '.', fg);
+            x += 3;
+        } else {
+            pb_draw_glyph_buf(dst, w, h, x, y, sc, *s, fg);
+            x += 4 * sc;
+        }
+        s++;
+    }
+    return x;
+}
+
+static int pb_draw_str_s(int x, int y, int sc, const char *s, uint16_t fg)
+{
+    return pb_draw_str_buf(g_img, (int)g_cur_w, (int)g_cur_h, x, y, sc, s, fg);
+}
+
+static void pb_format_pct1(char *out, char prefix, unsigned t10)
+{
+    unsigned pos = 0u;
+    unsigned w = t10 / 10u;
+    unsigned f = t10 % 10u;
+
+    out[pos++] = prefix;
+    if (w >= 100u) {
+        out[pos++] = '1';
+        out[pos++] = '0';
+        out[pos++] = '0';
+    } else if (w >= 10u) {
+        out[pos++] = (char)('0' + (w / 10u));
+        out[pos++] = (char)('0' + (w % 10u));
+        out[pos++] = '.';
+        out[pos++] = (char)('0' + f);
+    } else {
+        out[pos++] = (char)('0' + w);
+        out[pos++] = '.';
+        out[pos++] = (char)('0' + f);
+    }
+    out[pos++] = '%';
+    out[pos] = '\0';
+}
+
+static void pb_format_uint(char *out, char prefix, unsigned v)
+{
+    unsigned pos = 0u;
+
+    if (prefix)
+        out[pos++] = prefix;
+    if (v >= 100u) {
+        out[pos++] = (char)('0' + (v / 100u) % 10u);
+        out[pos++] = (char)('0' + (v / 10u) % 10u);
+    } else if (v >= 10u) {
+        out[pos++] = (char)('0' + (v / 10u));
+    }
+    out[pos++] = (char)('0' + (v % 10u));
+    out[pos] = '\0';
+}
+
+static void pb_render_luma(const volatile uint8_t *buf, unsigned px0, unsigned pw, int enlarged)
+{
+    static const uint16_t ire41_col = A7R3_RGBA4444(2,  9, 7, 0xD);
+    static const uint16_t ire70_col = A7R3_RGBA4444(10, 7, 2, 0xD);
+    static const uint16_t lbl_col   = A7R3_RGBA4444(11, 11, 11, 0xF);
+    uint16_t xs[WV_BG_W + 1u];
+    unsigned w = g_cur_w, h = g_cur_h;
+    unsigned rstep = enlarged ? 4u : ROW_STEP;
+    unsigned cstep = enlarged ? 1u : COL_STEP;
+    unsigned gain  = enlarged ? 3u : 2u;
+    int t_sc       = enlarged ? 2  : 1;
+    unsigned c, r, y;
+    unsigned total = 0, hi_clip = 0, lo_clip = 0, max_lum = 0;
+
+    pb_build_x_edges(xs, px0, pw, w);
+    pb_clear_cnt(w, h);
+    for (y = 3; y < PB_PIC_H; y += rstep) {
+        const volatile uint8_t *row = buf + (unsigned long)y * PB_STRIDE;
+        for (c = 0; c < w; c++) {
+            unsigned x0 = xs[c];
+            unsigned x1 = xs[c + 1u];
+            unsigned x;
+            for (x = x0; x < x1; x += cstep) {
+                unsigned lum = row[x * 2u + 1u];
+                pb_acc_lum_row(c, lum, enlarged);
+                total++;
+                if (lum > max_lum) max_lum = lum;
+                if (lum >= 250u) hi_clip++;
+                else if (lum <= 5u) lo_clip++;
+            }
+        }
+    }
+
+    for (r = 0; r < h; r++) {
+        unsigned py = h - 1u - r;
+        for (c = 0; c < w; c++) {
+            unsigned n = g_cnt[c][r];
+            uint16_t px = PB_BG_PX;
+            if (n) {
+                unsigned g = 4u + n * gain;
+                if (g > 15u) g = 15u;
+                px = A7R3_RGBA4444(g, g, g, 0xF);
+            }
+            g_img[py * w + c] = px;
+        }
+    }
+    pb_draw_horiz_grid(0u, w, PB_BG_PX, PB_GRID_PX);
+    /* 41% (S-Log3 中灰) 与 70% (肤色高光) 参考虚线 */
+    pb_draw_horiz_line_row(1u, w - 1u, enlarged ? 188u : 75u, PB_BG_PX, ire41_col, 3u);
+    pb_draw_horiz_line_row(1u, w - 1u, enlarged ?  96u : 38u, PB_BG_PX, ire70_col, 3u);
+    pb_draw_border(PB_GRID_PX);
+
+    /* 左侧 IRE 刻度数字 */
+    if (enlarged) {
+        pb_draw_str_s(6,   6, 2, "100", lbl_col);
+        pb_draw_str_s(6,  90, 2, "70",  A7R3_RGBA4444(13, 10, 4, 0xF));
+        pb_draw_str_s(6, 182, 2, "41",  A7R3_RGBA4444(5,  13, 10, 0xF));
+        pb_draw_str_s(6, 304, 2, "0",   lbl_col);
+    } else {
+        pb_draw_str_s(3,   3, 1, "100", lbl_col);
+        pb_draw_str_s(3,  35, 1, "70",  A7R3_RGBA4444(13, 10, 4, 0xF));
+        pb_draw_str_s(3,  72, 1, "41",  A7R3_RGBA4444(5,  13, 10, 0xF));
+        pb_draw_str_s(3, 120, 1, "0",   lbl_col);
+    }
+
+    if (total > 0u) {
+        unsigned hi_t10 = wave_udiv(hi_clip * 1000u, total);
+        unsigned lo_t10 = wave_udiv(lo_clip * 1000u, total);
+        unsigned pk_ire = wave_udiv(max_lum * 100u + 127u, 255u);
+        char s_hi[10], s_lo[10], s_pk[8];
+        int rx = (int)w - (enlarged ? 6 : 3);
+        int ty = enlarged ? 6 : 3;
+        int gap = enlarged ? 8 : 4;
+        uint16_t hi_col = (hi_t10 >= 10u) ? A7R3_RGBA4444(15, 4, 4, 0xF) : lbl_col;
+        uint16_t lo_col = (lo_t10 >= 10u) ? A7R3_RGBA4444(4, 10, 15, 0xF) : lbl_col;
+
+        pb_format_pct1(s_hi, 'H', hi_t10);
+        pb_format_pct1(s_lo, 'L', lo_t10);
+        pb_format_uint(s_pk, 'P', pk_ire);
+        rx -= pb_str_s_width(s_pk, t_sc);
+        pb_draw_str_s(rx, ty, t_sc, s_pk, A7R3_RGBA4444(15, 14, 10, 0xF));
+        rx -= gap + pb_str_s_width(s_lo, t_sc);
+        pb_draw_str_s(rx, ty, t_sc, s_lo, lo_col);
+        rx -= gap + pb_str_s_width(s_hi, t_sc);
+        pb_draw_str_s(rx, ty, t_sc, s_hi, hi_col);
+
+        if (hi_clip * 100u > total) {
+            for (c = 1u; c + 1u < w; c++)
+                g_img[1u * w + c] = A7R3_RGBA4444(15, 2, 2, 0xF);
+        }
+        if (lo_clip * 100u > total) {
+            for (c = 1u; c + 1u < w; c++)
+                g_img[(h - 2u) * w + c] = A7R3_RGBA4444(2, 6, 15, 0xF);
+        }
+    }
+}
+
+static void pb_render_parade(const volatile uint8_t *buf, unsigned px0, unsigned pw, int enlarged)
+{
+    uint16_t xs[213];
+    unsigned w = g_cur_w, h = g_cur_h;
+    unsigned pw_panel = enlarged ? 212u : 84u;
+    unsigned x_g0 = 1u + pw_panel + 1u;
+    unsigned x_b0 = x_g0 + pw_panel + 1u;
+    unsigned rstep = enlarged ? 4u : ROW_STEP;
+    unsigned cstep = enlarged ? 1u : COL_STEP;
+    unsigned gain  = enlarged ? 3u : 2u;
+    int t_sc       = enlarged ? 2  : 1;
+    unsigned i, y, r, c;
+
+    pb_build_x_edges(xs, px0, pw, pw_panel);
+    pb_clear_cnt(w, h);
+    for (y = 3; y < PB_PIC_H; y += rstep) {
+        const volatile uint8_t *row = buf + (unsigned long)y * PB_STRIDE;
+        for (i = 0u; i < pw_panel; i++) {
+            unsigned x0 = xs[i];
+            unsigned x1 = xs[i + 1u];
+            unsigned x;
+            for (x = x0; x < x1; x += cstep) {
+                unsigned xe = x & ~1u;
+                unsigned lum = row[x * 2u + 1u];
+                unsigned u = row[xe * 2u];
+                unsigned v = row[xe * 2u + 2u];
+                unsigned rv, gv, bv;
+                uyvy_to_rgb((int)lum, (int)u, (int)v, &rv, &gv, &bv);
+                pb_acc_lum_row(1u + i,   rv, enlarged);
+                pb_acc_lum_row(x_g0 + i, gv, enlarged);
+                pb_acc_lum_row(x_b0 + i, bv, enlarged);
+            }
+        }
+    }
+
+    for (r = 0; r < h; r++) {
+        unsigned py = h - 1u - r;
+        for (c = 0; c < w; c++) {
+            unsigned n = g_cnt[c][r];
+            uint16_t px = PB_BG_PX;
+            if (n) {
+                unsigned g = 4u + n * gain;
+                unsigned hi;
+                if (g > 15u) g = 15u;
+                hi = (g > 11u) ? (g - 8u) : 1u;
+                if (c < x_g0 - 1u)
+                    px = A7R3_RGBA4444(g, hi, hi, 0xF);
+                else if (c < x_b0 - 1u)
+                    px = A7R3_RGBA4444(hi, g, hi, 0xF);
+                else
+                    px = A7R3_RGBA4444(hi, hi, g, 0xF);
+            }
+            g_img[py * w + c] = px;
+        }
+    }
+    pb_draw_horiz_grid(1u, w - 1u, PB_BG_PX, PB_GRID_PX);
+    for (r = 1u; r < h - 1u; r++) {
+        g_img[r * w + x_g0 - 1u] = PB_GRID_PX;
+        g_img[r * w + x_b0 - 1u] = PB_GRID_PX;
+    }
+    pb_draw_str_s(enlarged ? 6 : 3,                     enlarged ? 6 : 3, t_sc, "R", A7R3_RGBA4444(15, 4, 4, 0xF));
+    pb_draw_str_s((int)x_g0 + (enlarged ? 5 : 2),       enlarged ? 6 : 3, t_sc, "G", A7R3_RGBA4444(4, 15, 4, 0xF));
+    pb_draw_str_s((int)x_b0 + (enlarged ? 5 : 2),       enlarged ? 6 : 3, t_sc, "B", A7R3_RGBA4444(5, 8, 15, 0xF));
+    pb_draw_border(PB_GRID_PX);
+}
+
+static void pb_vec_box(int cx, int cy, int half_x, int rad_box, uint16_t px)
+{
+    int dy, dx;
+    int w = (int)g_cur_w, h = (int)g_cur_h;
+
+    for (dy = -rad_box; dy <= rad_box; dy++) {
+        int yy = cy + dy;
+        if (yy <= 0 || yy >= h - 1) continue;
+        for (dx = -rad_box; dx <= rad_box; dx++) {
+            int xx = cx + dx;
+            if (xx <= half_x || xx >= w - 1) continue;
+            if (dx > -rad_box && dx < rad_box && dy > -rad_box && dy < rad_box) continue;
+            g_img[(unsigned)yy * (unsigned)w + (unsigned)xx] = px;
+        }
+    }
+}
+
+static void pb_render_wave_vec(const volatile uint8_t *buf, unsigned px0, unsigned pw, int enlarged)
+{
+    static const struct { int dx; int dy; uint16_t col; } targets[6] = {
+        { -12, -43, A7R3_RGBA4444(14,  3,  3, 0xF) }, /* R  */
+        {  31, -34, A7R3_RGBA4444(13,  3, 13, 0xF) }, /* Mg */
+        {  43,   9, A7R3_RGBA4444( 3,  6, 15, 0xF) }, /* B  */
+        {  12,  43, A7R3_RGBA4444( 3, 13, 14, 0xF) }, /* Cy */
+        { -31,  34, A7R3_RGBA4444( 3, 14,  3, 0xF) }, /* G  */
+        { -43,  -9, A7R3_RGBA4444(14, 13,  2, 0xF) }, /* Yl */
+    };
+    uint16_t xs[320];
+    unsigned w = g_cur_w, h = g_cur_h;
+    unsigned half = w >> 1;                    /* 128 or 320 */
+    unsigned wf_cols = half - 1u;              /* 127 or 319 */
+    int vcx = (int)half + ((int)half >> 1);    /* 192 or 480 */
+    int vcy = (int)(h >> 1);                   /* 64  or 160 */
+    int vscale = enlarged ? 290 : 116;         /* 290/256 ~= 2.5 * 116/256 */
+    unsigned rstep = enlarged ? 4u : ROW_STEP;
+    unsigned cstep = enlarged ? 1u : COL_STEP;
+    unsigned gain  = enlarged ? 3u : 2u;
+    int t_sc       = enlarged ? 2  : 1;
+    unsigned i, y, r, c;
+    int k;
+
+    pb_build_x_edges(xs, px0, pw, wf_cols);
+    pb_clear_cnt(w, h);
+    for (y = 3; y < PB_PIC_H; y += rstep) {
+        const volatile uint8_t *row = buf + (unsigned long)y * PB_STRIDE;
+        for (i = 0u; i < wf_cols; i++) {
+            unsigned x0 = xs[i];
+            unsigned x1 = xs[i + 1u];
+            unsigned x;
+            for (x = x0; x < x1; x += cstep) {
+                unsigned xe = x & ~1u;
+                unsigned lum = row[x * 2u + 1u];
+                int cb = (int)row[xe * 2u] - 128;
+                int cr = (int)row[xe * 2u + 2u] - 128;
+                int vx = vcx + ((cb * vscale) >> 8);
+                int vy = vcy - ((cr * vscale) >> 8);
+                pb_acc_lum_row(1u + i, lum, enlarged);
+                if (vx < (int)half + 1) vx = (int)half + 1;
+                if (vx > (int)w - 2)    vx = (int)w - 2;
+                if (vy < 1)             vy = 1;
+                if (vy > (int)h - 2)    vy = (int)h - 2;
+                g_cnt[(unsigned)vx][(unsigned)vy]++;
+            }
+        }
+    }
+
+    /* Left half: Luma Waveform (white) */
+    for (r = 0; r < h; r++) {
+        unsigned py = h - 1u - r;
+        for (c = 0; c < half; c++) {
+            unsigned n = g_cnt[c][r];
+            uint16_t px = PB_BG_PX;
+            if (n) {
+                unsigned g = 4u + n * gain;
+                if (g > 15u) g = 15u;
+                px = A7R3_RGBA4444(g, g, g, 0xF);
+            }
+            g_img[py * w + c] = px;
+        }
+    }
+    pb_draw_horiz_grid(1u, half, PB_BG_PX, PB_GRID_PX);
+    pb_draw_horiz_line_row(1u, half, enlarged ? 188u : 75u, PB_BG_PX, A7R3_RGBA4444(2,  9, 7, 0xD), 3u);
+    pb_draw_horiz_line_row(1u, half, enlarged ?  96u : 38u, PB_BG_PX, A7R3_RGBA4444(10, 7, 2, 0xD), 3u);
+    pb_draw_str_s(enlarged ? 6 : 3, enlarged ?  90 : 35, t_sc, "70", A7R3_RGBA4444(13, 10, 4, 0xF));
+    pb_draw_str_s(enlarged ? 6 : 3, enlarged ? 182 : 72, t_sc, "41", A7R3_RGBA4444(5,  13, 10, 0xF));
+
+    /* Right half: Vectorscope graticule + skin line + targets + trace */
+    {
+        int d2_min = enlarged ? 20592 : 3306;  /* r=144 (20736) vs r=58 (3364) */
+        int d2_max = enlarged ? 21025 : 3422;
+        for (r = 1u; r < h - 1u; r++) {
+            int dy = (int)r - vcy;
+            for (c = half + 1u; c < w - 1u; c++) {
+                int dx = (int)c - vcx;
+                int d2 = dx * dx + dy * dy;
+                uint16_t px = PB_BG_PX;
+                if (d2 >= d2_min && d2 <= d2_max)
+                    px = PB_GRID_PX;
+                else if ((dy == 0 && (c & 1u) == 0u) || (dx == 0 && (r & 1u) == 0u))
+                    px = PB_GRID_PX;
+                g_img[r * w + c] = px;
+            }
+        }
+    }
+    /* Skin-tone I-line */
+    for (k = 2; k <= (enlarged ? 120 : 48); k += 2) {
+        int sx = vcx - ((41 * k) >> 6);
+        int sy = vcy - k;
+        g_img[(unsigned)sy * w + (unsigned)sx] = A7R3_RGBA4444(13, 8, 2, 0xF);
+    }
+    for (k = 0; k < 6; k++) {
+        int tx = enlarged ? ((targets[k].dx * 5) >> 1) : targets[k].dx;
+        int ty = enlarged ? ((targets[k].dy * 5) >> 1) : targets[k].dy;
+        pb_vec_box(vcx + tx, vcy + ty, (int)half, enlarged ? 2 : 1, targets[k].col);
+    }
+    if (enlarged) {
+        pb_draw_glyph_s(436,  30, 2, 'R', targets[0].col);
+        pb_draw_glyph_s(564,  52, 2, 'M', targets[1].col);
+        pb_draw_glyph_s(596, 174, 2, 'B', targets[2].col);
+        pb_draw_glyph_s(514, 268, 2, 'C', targets[3].col);
+        pb_draw_glyph_s(386, 246, 2, 'G', targets[4].col);
+        pb_draw_glyph_s(352, 126, 2, 'Y', targets[5].col);
+    } else {
+        pb_draw_glyph_s(175,  13, 1, 'R', targets[0].col);
+        pb_draw_glyph_s(226,  22, 1, 'M', targets[1].col);
+        pb_draw_glyph_s(239,  71, 1, 'B', targets[2].col);
+        pb_draw_glyph_s(206, 108, 1, 'C', targets[3].col);
+        pb_draw_glyph_s(155,  99, 1, 'G', targets[4].col);
+        pb_draw_glyph_s(141,  51, 1, 'Y', targets[5].col);
+    }
+
+    for (r = 1u; r < h - 1u; r++) {
+        int cr_px = vcy - (int)r;
+        for (c = half + 1u; c < w - 1u; c++) {
+            unsigned n = g_cnt[c][r];
+            if (n) {
+                int cb_px = (int)c - vcx;
+                int cu = enlarged ? ((cb_px * 113) >> 7) : (cb_px * 2);
+                int cv = enlarged ? ((cr_px * 113) >> 7) : (cr_px * 2);
+                unsigned lum = 150u + n * 16u;
+                unsigned rv, gv, bv;
+                if (lum > 240u) lum = 240u;
+                uyvy_to_rgb((int)lum, 128 + cu, 128 + cv, &rv, &gv, &bv);
+                g_img[r * w + c] = A7R3_RGBA4444(rv >> 4, gv >> 4, bv >> 4, 0xF);
+            }
+        }
+    }
+
+    for (r = 1u; r < h - 1u; r++)
+        g_img[r * w + half] = PB_GRID_PX;
+    pb_draw_border(PB_GRID_PX);
+}
+
+static void pb_render_false_color(const volatile uint8_t *buf, unsigned px0, unsigned pw)
+{
+    uint16_t sx_tbl[242];
+    uint16_t sy_tbl[126];
+    unsigned w = g_cur_w, h = g_cur_h;
+    unsigned tw = wave_udiv(126u * pw, PB_PIC_H);
+    unsigned tx0, step_x, step_y, step_ire, acc, i, tx, ty, r, c;
+
+    if (tw < 32u) tw = 32u;
+    if (tw > 242u) tw = 242u;
+    tx0 = 1u + ((242u - tw) >> 1);
+
+    for (r = 0u; r < h; r++)
+        for (c = 0u; c < w; c++)
+            g_img[r * w + c] = PB_BG_PX;
+
+    step_x = wave_udiv(pw << 16, tw);
+    acc = 0u;
+    for (tx = 0u; tx < tw; tx++) {
+        unsigned sx = px0 + (acc >> 16);
+        if (sx >= px0 + pw) sx = px0 + pw - 1u;
+        sx_tbl[tx] = (uint16_t)sx;
+        acc += step_x;
+    }
+
+    step_y = wave_udiv(PB_PIC_H << 16, 126u);
+    acc = 0u;
+    for (ty = 0u; ty < 126u; ty++) {
+        unsigned sy = acc >> 16;
+        if (sy >= PB_PIC_H) sy = PB_PIC_H - 1u;
+        sy_tbl[ty] = (uint16_t)sy;
+        acc += step_y;
+    }
+
+    for (ty = 0u; ty < 126u; ty++) {
+        const volatile uint8_t *row = buf + (unsigned long)sy_tbl[ty] * PB_STRIDE;
+        uint16_t *dst = g_img + (1u + ty) * w + tx0;
+        for (tx = 0u; tx < tw; tx++) {
+            unsigned lum = row[(unsigned)sx_tbl[tx] * 2u + 1u];
+            dst[tx] = false_color_lut(lum);
+        }
+    }
+
+    /* Right-side IRE legend bar (c = 246..253) */
+    step_ire = wave_udiv(255u << 16, 125u);
+    acc = 0u;
+    for (i = 0u; i < 126u; i++) {
+        unsigned py = 126u - i;
+        unsigned lum = acc >> 16;
+        uint16_t fc;
+        if (lum > 255u) lum = 255u;
+        fc = false_color_lut(lum);
+        for (c = 246u; c <= 253u; c++)
+            g_img[py * w + c] = fc;
+        acc += step_ire;
+    }
+
+    for (r = 1u; r < h - 1u; r++)
+        g_img[r * w + 244u] = PB_GRID_PX;
+    pb_draw_border(PB_GRID_PX);
+}
+
+static void pb_render_false_color_aligned(const volatile uint8_t *buf, unsigned px0, unsigned pw)
+{
+    uint16_t sx_tbl[313];
+    uint16_t sy_tbl[240];
+    unsigned w = g_cur_w, h = g_cur_h;     /* 320x240 -> scale=2 -> 640x480 */
+    unsigned ox, oy, dw, dh, c, r, i, step_ire, acc;
+
+    pb_photo_osd_rect(pw, &ox, &oy, &dw, &dh);
+
+    for (c = 0u; c < 313u; c++) {
+        unsigned osd_x = c * 2u;
+        if (osd_x >= ox && osd_x < ox + dw) {
+            unsigned sx = px0 + wave_udiv((osd_x - ox) * pw, dw);
+            if (sx >= px0 + pw) sx = px0 + pw - 1u;
+            sx_tbl[c] = (uint16_t)sx;
+        } else {
+            sx_tbl[c] = 0xffffu;
+        }
+    }
+    for (r = 0u; r < h; r++) {
+        unsigned osd_y = r * 2u;
+        if (osd_y >= oy && osd_y < oy + dh) {
+            unsigned sy = wave_udiv((osd_y - oy) * PB_PIC_H, dh);
+            if (sy >= PB_PIC_H) sy = PB_PIC_H - 1u;
+            sy_tbl[r] = (uint16_t)sy;
+        } else {
+            sy_tbl[r] = 0xffffu;
+        }
+    }
+
+    for (r = 0u; r < h; r++) {
+        uint16_t *dst = g_img + r * w;
+        if (sy_tbl[r] == 0xffffu) {
+            for (c = 0u; c < 313u; c++)
+                dst[c] = 0u;
+        } else {
+            const volatile uint8_t *row = buf + (unsigned long)sy_tbl[r] * PB_STRIDE;
+            for (c = 0u; c < 313u; c++) {
+                if (sx_tbl[c] == 0xffffu)
+                    dst[c] = 0u;
+                else
+                    dst[c] = false_color_lut_a(row[(unsigned)sx_tbl[c] * 2u + 1u], 0x9u);
+            }
+        }
+        dst[313] = PB_GRID_PX;
+        dst[319] = PB_GRID_PX;
+    }
+
+    step_ire = wave_udiv(255u << 16, 239u);
+    acc = 0u;
+    for (i = 0u; i < h; i++) {
+        unsigned py = h - 1u - i;
+        unsigned lum = acc >> 16;
+        uint16_t fc;
+        if (lum > 255u) lum = 255u;
+        fc = false_color_lut_a(lum, 0xFu);
+        for (c = 314u; c <= 318u; c++)
+            g_img[py * w + c] = fc;
+        acc += step_ire;
+    }
+}
+
+static void pb_update_sharpness_badge(const volatile uint8_t *buf, unsigned px0, unsigned pw, int hide_only)
+{
+    int shp, sw, sx, fill, r, c;
+    char s_shp[8];
+    uint16_t scol;
+
+    if (hide_only) {
+        if (g_shp_shown) {
+            a7r3_fb_badge_hide();
+            g_shp_shown = 0;
+        }
+        return;
+    }
+
+    shp = pb_calc_focus_sharpness(buf, px0, pw);
+    if (shp < 0) {
+        if (g_shp_shown) {
+            a7r3_fb_badge_hide();
+            g_shp_shown = 0;
+        }
+        return;
+    }
+
+    for (r = 0; r < (int)SHP_H; r++) {
+        for (c = 0; c < (int)SHP_W; c++) {
+            int border = (r == 0 || r == (int)SHP_H - 1 || c == 0 || c == (int)SHP_W - 1);
+            g_shp_img[(unsigned)r * SHP_W + (unsigned)c] =
+                border ? PB_GRID_PX : A7R3_RGBA4444(0, 0, 0, 0xD);
+        }
+    }
+
+    scol = (shp < 20) ? A7R3_RGBA4444(15, 4, 4, 0xF) :
+           (shp < 50) ? A7R3_RGBA4444(15, 13, 2, 0xF) :
+                        A7R3_RGBA4444(4, 15, 5, 0xF);
+    pb_format_uint(s_shp, 'S', (unsigned)shp);
+    sw = pb_str_s_width(s_shp, 3);
+    sx = 129 - sw;
+    pb_draw_str_buf(g_shp_img, (int)SHP_W, (int)SHP_H, sx, 4, 3, s_shp, scol);
+
+    fill = (shp * 72) / 99;
+    for (r = 7; r <= 16; r++) {
+        for (c = 0; c < 72; c++) {
+            g_shp_img[(unsigned)r * SHP_W + (unsigned)(7 + c)] =
+                (c < fill) ? scol : A7R3_RGBA4444(4, 4, 4, 0xF);
+        }
+    }
+
+    if (a7r3_fb_badge_set(SHP_X, SHP_Y, (int)SHP_W, (int)SHP_H, g_shp_img) == 0)
+        g_shp_shown = 1;
+}
+
+static void pb_render(const volatile uint8_t *buf, int mode, int enlarged)
 {
     unsigned px0, px1, pw;
 
-    static const uint16_t bg   = A7R3_RGBA4444(0, 0, 0, 0xB);
-    static const uint16_t grid = A7R3_RGBA4444(0x6, 0x6, 0x6, 0xC);
-    unsigned c, r, y, k;
+    if (!enlarged) {
+        g_cur_w = WV_SM_W;
+        g_cur_h = WV_SM_H;
+    } else if (mode == A7R3_PB_WAVE_FALSE_COLOR) {
+        g_cur_w = FC_BG_W;
+        g_cur_h = FC_BG_H;
+    } else {
+        g_cur_w = WV_BG_W;
+        g_cur_h = WV_BG_H;
+    }
 
     pb_detect_span(buf, &px0, &px1);
     pw = px1 - px0;
-    for (c = 0; c < WV_W; c++)
-        for (r = 0; r < WV_H; r++)
-            g_cnt[c][r] = 0;
-
-    for (y = 3; y < PB_PIC_H; y += ROW_STEP) {
-        const volatile uint8_t *row = buf + (unsigned long)y * PB_STRIDE;
-        for (c = 0; c < WV_W; c++) {
-            unsigned x0 = px0 + (c * pw) / WV_W;
-            unsigned x1 = px0 + ((c + 1u) * pw) / WV_W;
-            unsigned x;
-            for (x = x0; x < x1; x += COL_STEP) {
-                unsigned lum = row[x * 2u + 1u];
-                g_cnt[c][lum >> 1]++;
-            }
-        }
+    switch (mode) {
+    case A7R3_PB_WAVE_PARADE:
+        pb_render_parade(buf, px0, pw, enlarged);
+        break;
+    case A7R3_PB_WAVE_WAVE_VEC:
+        pb_render_wave_vec(buf, px0, pw, enlarged);
+        break;
+    case A7R3_PB_WAVE_FALSE_COLOR:
+        if (enlarged)
+            pb_render_false_color_aligned(buf, px0, pw);
+        else
+            pb_render_false_color(buf, px0, pw);
+        break;
+    default:
+        pb_render_luma(buf, px0, pw, enlarged);
+        break;
     }
-
-    for (r = 0; r < WV_H; r++) {
-        unsigned py = WV_H - 1u - r;            /* 亮在上 */
-        for (c = 0; c < WV_W; c++) {
-            unsigned n = g_cnt[c][r];
-            uint16_t px = bg;
-            if (n) {
-                unsigned g = 4u + n * 2u;
-                if (g > 15u) g = 15u;
-                if (color == A7R3_PB_WAVE_WHITE)
-                    px = A7R3_RGBA4444(g, g, g, 0xF);
-                else
-                    px = A7R3_RGBA4444(g > 11u ? g - 8u : 1u, g, g > 11u ? g - 6u : 2u, 0xF);
-            }
-            g_img[py * WV_W + c] = px;
-        }
-    }
-    /* 刻度线：0 / 25% / 50% / 75% / 100% 亮度，只画在空位上 */
-    for (k = 0; k < 5u; k++) {
-        unsigned py = (k * (WV_H - 1u)) / 4u;
-        for (c = 0; c < WV_W; c += 2u)
-            if (g_img[py * WV_W + c] == bg)
-                g_img[py * WV_W + c] = grid;
-    }
-    /* 外框 */
-    for (c = 0; c < WV_W; c++) {
-        g_img[c] = grid;
-        g_img[(WV_H - 1u) * WV_W + c] = grid;
-    }
-    for (r = 0; r < WV_H; r++) {
-        g_img[r * WV_W] = grid;
-        g_img[r * WV_W + WV_W - 1u] = grid;
-    }
+    pb_update_sharpness_badge(buf, px0, pw, (enlarged && mode == A7R3_PB_WAVE_FALSE_COLOR));
 }
 
 int a7r3_pb_wave_install(void)
@@ -441,7 +1380,7 @@ int a7r3_pb_wave_install(void)
 
     if (g_pb)
         return 0;
-    fd = a7r3_open("/dev/mem", A7R3_O_RDONLY | A7R3_O_SYNC, 0);
+    fd = a7r3_open("/dev/mem", A7R3_O_RDONLY, 0);
     if (fd < 0) {
         a7r3_log_str("SDK_PBWAVE=NO_DEVMEM\n");
         return -1;
@@ -459,25 +1398,35 @@ int a7r3_pb_wave_install(void)
         g_vph = NULL;
         return -2;
     }
+    a7r3_input_set_touch_intercept_cb(pb_wave_touch_cb);
+    a7r3_input_set_pbwave_key_cb(pb_wave_key_cb);
     a7r3_log_str("SDK_PBWAVE_OK\n");
     return 0;
 }
 
+int a7r3_pb_wave_is_ready(void)
+{
+    return g_pb != NULL && g_vph != NULL;
+}
+
 static void wave_hide(void)
 {
-    if (g_shown) {
+    if (g_shown || g_shp_shown) {
         a7r3_fb_overlay_hide();
+        a7r3_fb_badge_hide();
         a7r3_fb_overlay_pump();
         g_shown = 0;
+        g_shp_shown = 0;
         a7r3_log_str("SDK_PBWAVE_HIDE\n");
     }
+    wave_reset_touch_state();
 }
 
 void a7r3_pb_wave_tick(void)
 {
     unsigned now, sig;
     const volatile uint8_t *buf;
-    int dn;
+    int dn, cur_mode, cur_enl;
 
     if (!g_pb)
         return;
@@ -489,14 +1438,39 @@ void a7r3_pb_wave_tick(void)
         a7r3_log_hex("SDK_PBWAVE_DISP=", (unsigned)dn);
     }
 
+    if (!a7r3_pb_focus_in_playback())
+        g_scope_page = 0;
+
     buf = pb_active_buf();
-    /* 只在：开启 + 单张回放（无菜单/放大）+ 信息页 时显示；否则撤掉 */
-    if (g_mode == 0 || g_cover || buf == NULL || dn != DISP_INFO || !a7r3_pb_focus_in_playback() ||
-        a7r3_pb_focus_in_group_cover()) {
+    /* 只在：开启 + 独立示波器页(DISP_NO_INFO 后一档) + 单张回放 + 非连拍封面 + 非视频 时显示；否则撤掉 */
+    if (g_mode == 0 || !g_scope_page || g_cover || buf == NULL || dn != DISP_NO_INFO ||
+        !a7r3_pb_focus_in_playback() || a7r3_pb_focus_in_group_cover() ||
+        a7r3_pb_focus_is_movie()) {
         wave_hide();
         return;
     }
 
+    if (g_shown) {
+        if (g_dbl_tap_req) {
+            g_dbl_tap_req = 0;
+            g_tap_pending = 0;
+            g_enlarged = !g_enlarged;
+            a7r3_dsb();
+        } else if (g_tap_pending && (unsigned)(now - g_tap_ms) >= WV_DBL_MS) {
+            int next_m = g_mode + 1;
+            g_tap_pending = 0;
+            if (next_m >= A7R3_PB_WAVE_MODE_COUNT)
+                next_m = 1;
+            g_mode = next_m;
+            a7r3_dsb();
+        }
+    } else {
+        g_tap_pending = 0;
+        g_dbl_tap_req = 0;
+    }
+
+    cur_mode = g_mode;
+    cur_enl = g_enlarged;
     {
         unsigned mw, mh, mr, mo;
         sig = pb_signature(buf) ^ (a7r3_pb_focus_main_info(&mw, &mh, &mr, &mo) * 2654435761u);   /* 回调序号变（换图）也要重画 */
@@ -506,32 +1480,47 @@ void a7r3_pb_wave_tick(void)
             g_seen_ms = now;
         g_seen_sig = sig;
     }
-    if (g_shown && sig == g_rendered_sig && buf == g_rendered_buf && g_rendered_color == g_mode &&
+    if (g_shown && sig == g_rendered_sig && buf == g_rendered_buf &&
+        g_rendered_color == cur_mode && g_rendered_enlarged == cur_enl &&
         (unsigned)(now - g_last_ms) < REFRESH_MS)
         return;
     if ((unsigned)(now - g_seen_ms) < SETTLE_MS)
         return;                                 /* 画面还在变（翻页/解码中），等稳定再画 */
 
-    pb_render(buf, g_mode);
-    if (g_cover)
-        return;                                 /* 渲染期间切到了封面 */
-    if (a7r3_fb_overlay_set(WV_X, WV_Y, (int)WV_W, (int)WV_H, g_img) == 0) {
-        if (!g_shown)
-            a7r3_log_hex("SDK_PBWAVE_SHOW ms=", a7r3_now_ms() - now);
-        g_shown = 1;
-        g_rendered_sig = sig;
-        g_rendered_buf = buf;
-        g_rendered_color = g_mode;
-        g_last_ms = now;
-        a7r3_fb_overlay_pump();
+    pb_render(buf, cur_mode, cur_enl);
+    if (g_cover || a7r3_pb_focus_is_movie())
+        return;                                 /* 渲染期间切到了封面或视频 */
+    if ((cur_enl || !g_shown) && a7r3_fb_pb_box_is_active())
+        a7r3_fb_pb_box_hide();                  /* 放大隐藏焦点框；初次出现先撤掉焦点框再画叠加层 */
+    {
+        int is_fc_big = (cur_enl && cur_mode == A7R3_PB_WAVE_FALSE_COLOR);
+        int ox = cur_enl ? 0 : WV_X;
+        int oy = is_fc_big ? 0 : (cur_enl ? WV_BIG_Y : WV_Y);
+        int sc = is_fc_big ? 2 : 1;
+        if (a7r3_fb_overlay_set_scaled(ox, oy, (int)g_cur_w, (int)g_cur_h, sc, g_img) == 0) {
+            if (!g_shown)
+                a7r3_log_hex("SDK_PBWAVE_SHOW ms=", a7r3_now_ms() - now);
+            g_shown = 1;
+            g_rendered_sig = sig;
+            g_rendered_buf = buf;
+            g_rendered_color = cur_mode;
+            g_rendered_enlarged = cur_enl;
+            g_last_ms = now;
+            a7r3_fb_overlay_pump();
+        }
     }
 }
 
 void a7r3_pb_wave_remove(void)
 {
+    a7r3_input_set_pbwave_key_cb(NULL);
+    a7r3_input_set_touch_intercept_cb(NULL);
     a7r3_fb_overlay_hide();
+    a7r3_fb_badge_hide();
     a7r3_fb_overlay_pump();
     g_shown = 0;
+    g_shp_shown = 0;
+    wave_reset_touch_state();
     a7r3_nanosleep_ms(300);
     if (g_pb)  a7r3_munmap((void *)g_pb, MAP_LEN);
     if (g_vph) a7r3_munmap((void *)g_vph, 0x1000);

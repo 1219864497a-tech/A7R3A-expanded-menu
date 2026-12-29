@@ -65,6 +65,7 @@ static volatile int g_dual_has_payload;
 static volatile int g_dual_installed;
 static volatile int g_dual_enabled;
 static volatile int g_dual_ever_parsed;
+static volatile int g_real_mode = -1;
 
 static volatile unsigned g_parse_hits;
 static volatile unsigned g_gate1_hits;
@@ -204,6 +205,7 @@ static int dual_get_layout_mode_hook(void *self, int dev)
     unsigned long lr = (unsigned long)(uintptr_t)__builtin_return_address(0);
     int mode = g_real_get_layout_mode(self, dev);
 
+    g_real_mode = mode;
     if (dev == 2)
         a7r3_pb_focus_on_disp_mode(mode);
 
@@ -374,6 +376,11 @@ void a7r3_dual_hud_set_enabled(int enable)
 int a7r3_dual_hud_get_enabled(void)
 {
     return g_dual_enabled;
+}
+
+int a7r3_dual_hud_get_lcd_mode(void)
+{
+    return g_real_mode;
 }
 
 int a7r3_dual_hud_take_stats(unsigned *out_parse, unsigned *out_gate1, unsigned *out_route)

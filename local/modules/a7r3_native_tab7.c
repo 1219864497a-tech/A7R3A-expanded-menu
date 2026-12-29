@@ -15,6 +15,7 @@
 #include "a7r3_display_cal.h"
 #include "a7r3_pb_wave.h"
 #include "a7r3_rear_lcd60.h"
+#include "a7r3_lv_wave.h"
 #include "a7r3_shoot_assist.h"
 #include "a7r3_shoot_assist_core.h"
 extern int a7r3_frame_mask_is_ready(void);
@@ -104,6 +105,7 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_PB_WAVE          0x7f22  /* V1.80: playback luma waveform */
 #define PROC_ID_EXT_PBE_SUBMENU      0x7f23  /* V1.80: 相册显示增强 sub-menu */
 #define PROC_ID_EXT_MASK_SUBMENU     0x7f24
+#define PROC_ID_EXT_LV_WAVE          0x7f25  /* free slot; V2.10 live-view scope */
 #define PROC_ID_EXT_DCAL_SUBMENU     0x7f2f
 #define PROC_ID_EXT_DCAL_ENABLE      0x7f30
 #define PROC_ID_EXT_DCAL_PRESET      0x7f31
@@ -304,10 +306,18 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_PBE_SUB_G         0x7f0101c1u
 #define STR_SYN_PBWAVE_T          0x7f0101c2u
 #define STR_SYN_PBWAVE_G          0x7f0101c3u
-#define STR_SYN_PBWAVE_GREEN      0x7f0101c4u
-#define STR_SYN_PBWAVE_WHITE      0x7f0101c5u
+#define STR_SYN_PBWAVE_LUMA       0x7f0101c4u
+#define STR_SYN_PBWAVE_PARADE     0x7f0101c5u
 #define STR_SYN_RLCD60_T          0x7f01048bu
 #define STR_SYN_RLCD60_G          0x7f01048cu
+#define STR_SYN_LVWAVE_T          0x7f0104d0u
+#define STR_SYN_LVWAVE_G          0x7f0104d1u
+#define STR_SYN_LVWAVE_LUMA       0x7f0104d2u
+#define STR_SYN_LVWAVE_PARADE     0x7f0104d3u
+#define STR_SYN_LVWAVE_WAVEVEC    0x7f0104d4u
+#define STR_SYN_LVWAVE_FALSECOLOR 0x7f0104d5u
+#define STR_SYN_PBWAVE_WAVEVEC    0x7f01048du
+#define STR_SYN_PBWAVE_FALSECOLOR 0x7f01048eu
 
 /* Shown by that row; keep in sync with VERSION.txt. */
 #define A7R3A_BUILD_VERSION       "V1.80+SA2"
@@ -747,6 +757,7 @@ DECL_TOGGLE_ITEM(g_p2_wifi5g, STR_SYN_WIFI5G_T,     STR_SYN_WIFI5G_G,     PROC_I
 DECL_SUBMENU_ITEM(g_sub_pbe_root, STR_SYN_PBE_SUB_T, STR_SYN_PBE_SUB_G, PROC_ID_EXT_PBE_SUBMENU)
 DECL_TOGGLE_ITEM(g_pbwave, STR_SYN_PBWAVE_T, STR_SYN_PBWAVE_G, PROC_ID_EXT_PB_WAVE)
 DECL_TOGGLE_ITEM(g_rlcd60, STR_SYN_RLCD60_T, STR_SYN_RLCD60_G, PROC_ID_EXT_REAR_LCD60)
+DECL_TOGGLE_ITEM(g_lvwave, STR_SYN_LVWAVE_T, STR_SYN_LVWAVE_G, PROC_ID_EXT_LV_WAVE)
 
 /* A7R3A: style-3 sub-menu roots (native PAS_MenuListCategorizedItem). */
 DECL_SUBMENU_ITEM(g_sub_mask_root, STR_SYN_MASK_T, STR_SYN_MASK_G, PROC_ID_EXT_MASK_SUBMENU)
@@ -862,6 +873,11 @@ DECL_OPT_REC(g_opt_on_perf,  SONY_STR_ON,  STR_SYN_PERF_G,      SONY_ICON_ON,  S
 DECL_OPT_REC(g_opt_off_perf, SONY_STR_OFF, STR_SYN_PERF_G,      SONY_ICON_OFF, SONY_STAT_OFF, 1u)
 DECL_OPT_REC(g_opt_on_rlcd60,  SONY_STR_ON,  STR_SYN_RLCD60_G, SONY_ICON_ON,  SONY_STAT_ON,  0u)
 DECL_OPT_REC(g_opt_off_rlcd60, SONY_STR_OFF, STR_SYN_RLCD60_G, SONY_ICON_OFF, SONY_STAT_OFF, 1u)
+DECL_OPT_REC(g_opt_lvwave_m0, STR_SYN_SFX_MODE_OFF,   STR_SYN_LVWAVE_G, 0u, 0u, 0u)
+DECL_OPT_REC(g_opt_lvwave_m1, STR_SYN_LVWAVE_LUMA,    STR_SYN_LVWAVE_G, 0u, 0u, 1u)
+DECL_OPT_REC(g_opt_lvwave_m2, STR_SYN_LVWAVE_PARADE,  STR_SYN_LVWAVE_G, 0u, 0u, 2u)
+DECL_OPT_REC(g_opt_lvwave_m3, STR_SYN_LVWAVE_WAVEVEC, STR_SYN_LVWAVE_G, 0u, 0u, 3u)
+DECL_OPT_REC(g_opt_lvwave_m4, STR_SYN_LVWAVE_FALSECOLOR, STR_SYN_LVWAVE_G, 0u, 0u, 4u)
 DECL_OPT_REC(g_opt_on_bulb,  SONY_STR_ON,  STR_SYN_BULB_G,      SONY_ICON_ON,  SONY_STAT_ON,  0u)
 DECL_OPT_REC(g_opt_off_bulb, SONY_STR_OFF, STR_SYN_BULB_G,      SONY_ICON_OFF, SONY_STAT_OFF, 1u)
 DECL_OPT_REC(g_opt_on_staple,  SONY_STR_ON,  STR_SYN_STAPLE_G,  SONY_ICON_ON,  SONY_STAT_ON,  0u)
@@ -907,8 +923,10 @@ DECL_OPT_REC(g_opt_fb_dir_near, STR_SYN_FB_DIR_NEAR, STR_SYN_FB_DIR_G, 0u, 0u, 1
 
 /* V1.80: 相册波形颜色（0=关闭, 1=绿色, 2=白色） */
 DECL_OPT_REC(g_opt_pbwave_m0, STR_SYN_SFX_MODE_OFF,  STR_SYN_PBWAVE_G, 0u, 0u, 0u)
-DECL_OPT_REC(g_opt_pbwave_m1, STR_SYN_PBWAVE_GREEN,  STR_SYN_PBWAVE_G, 0u, 0u, 1u)
-DECL_OPT_REC(g_opt_pbwave_m2, STR_SYN_PBWAVE_WHITE,  STR_SYN_PBWAVE_G, 0u, 0u, 2u)
+DECL_OPT_REC(g_opt_pbwave_m1, STR_SYN_PBWAVE_LUMA,   STR_SYN_PBWAVE_G, 0u, 0u, 1u)
+DECL_OPT_REC(g_opt_pbwave_m2, STR_SYN_PBWAVE_PARADE, STR_SYN_PBWAVE_G, 0u, 0u, 2u)
+DECL_OPT_REC(g_opt_pbwave_m3, STR_SYN_PBWAVE_WAVEVEC, STR_SYN_PBWAVE_G, 0u, 0u, 3u)
+DECL_OPT_REC(g_opt_pbwave_m4, STR_SYN_PBWAVE_FALSECOLOR, STR_SYN_PBWAVE_G, 0u, 0u, 4u)
 
 /* Live-view framing mask display style options (0=Semi, 1=Solid, 2=Line) */
 DECL_OPT_REC(g_opt_mstyle_m0, STR_SYN_MASK_STYLE_SEMI,  STR_SYN_MASK_STYLE_G, 0u, 0u, 0u)
@@ -1055,15 +1073,22 @@ static void *g_wifi5g_ptrs[6] = {
 };
 
 /* V1.80: 相册显示增强 —— 波形三档 + 二级菜单（1 页 2 行） */
-static struct cmn_setting_node g_pbwave_nodes[3];
-static void *g_pbwave_ptrs[3] = {
-    &g_pbwave_nodes[0], &g_pbwave_nodes[1], &g_pbwave_nodes[2]
+static struct cmn_setting_node g_pbwave_nodes[5];
+static void *g_pbwave_ptrs[5] = {
+    &g_pbwave_nodes[0], &g_pbwave_nodes[1], &g_pbwave_nodes[2],
+    &g_pbwave_nodes[3], &g_pbwave_nodes[4]
 };
 static struct cmn_setting_node g_rlcd60_opt_nodes[2];
 static void *g_rlcd60_opt_ptrs[2] = { &g_rlcd60_opt_nodes[0], &g_rlcd60_opt_nodes[1] };
-static struct cmn_setting_node g_sub_pbe_nodes[3];
-static void *g_sub_pbe_ptrs[3] = {
-    &g_sub_pbe_nodes[0], &g_sub_pbe_nodes[1], &g_sub_pbe_nodes[2]
+static struct cmn_setting_node g_lvwave_nodes[5];
+static void *g_lvwave_ptrs[5] = {
+    &g_lvwave_nodes[0], &g_lvwave_nodes[1], &g_lvwave_nodes[2],
+    &g_lvwave_nodes[3], &g_lvwave_nodes[4]
+};
+static struct cmn_setting_node g_sub_pbe_nodes[4];
+static void *g_sub_pbe_ptrs[4] = {
+    &g_sub_pbe_nodes[0], &g_sub_pbe_nodes[1], &g_sub_pbe_nodes[2],
+    &g_sub_pbe_nodes[3]
 };
 static struct cmn_setting_node g_sub_pbe_page;
 static void *g_sub_pbe_page_ptrs[1] = { &g_sub_pbe_page };
@@ -1375,12 +1400,20 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_pbwave_nodes[0], node_vptr, NULL, 0, &g_opt_pbwave_m0_props);
     zero_node(&g_pbwave_nodes[1], node_vptr, NULL, 0, &g_opt_pbwave_m1_props);
     zero_node(&g_pbwave_nodes[2], node_vptr, NULL, 0, &g_opt_pbwave_m2_props);
+    zero_node(&g_pbwave_nodes[3], node_vptr, NULL, 0, &g_opt_pbwave_m3_props);
+    zero_node(&g_pbwave_nodes[4], node_vptr, NULL, 0, &g_opt_pbwave_m4_props);
     zero_node(&g_rlcd60_opt_nodes[0], node_vptr, NULL, 0, &g_opt_on_rlcd60_props);
     zero_node(&g_rlcd60_opt_nodes[1], node_vptr, NULL, 0, &g_opt_off_rlcd60_props);
+    zero_node(&g_lvwave_nodes[0], node_vptr, NULL, 0, &g_opt_lvwave_m0_props);
+    zero_node(&g_lvwave_nodes[1], node_vptr, NULL, 0, &g_opt_lvwave_m1_props);
+    zero_node(&g_lvwave_nodes[2], node_vptr, NULL, 0, &g_opt_lvwave_m2_props);
+    zero_node(&g_lvwave_nodes[3], node_vptr, NULL, 0, &g_opt_lvwave_m3_props);
+    zero_node(&g_lvwave_nodes[4], node_vptr, NULL, 0, &g_opt_lvwave_m4_props);
     zero_node(&g_sub_pbe_nodes[0], node_vptr, g_pb_mode_ptrs, 3, &g_p1_pb_props);
-    zero_node(&g_sub_pbe_nodes[1], node_vptr, g_pbwave_ptrs,  3, &g_pbwave_props);
+    zero_node(&g_sub_pbe_nodes[1], node_vptr, g_pbwave_ptrs,  5, &g_pbwave_props);
     zero_node(&g_sub_pbe_nodes[2], node_vptr, g_rlcd60_opt_ptrs, 2, &g_rlcd60_props);
-    zero_node(&g_sub_pbe_page, node_vptr, g_sub_pbe_ptrs, 3, &g_subpage_props);
+    zero_node(&g_sub_pbe_nodes[3], node_vptr, g_lvwave_ptrs, 5, &g_lvwave_props);
+    zero_node(&g_sub_pbe_page, node_vptr, g_sub_pbe_ptrs, 4, &g_subpage_props);
 
     zero_node(&g_mask_mode_nodes[0], node_vptr, NULL, 0, &g_opt_mask_m0_props);
     zero_node(&g_mask_mode_nodes[1], node_vptr, NULL, 0, &g_opt_mask_m2_props);
@@ -2129,16 +2162,27 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     /* V1.80: 相册显示增强 */
     case STR_SYN_PBE_SUB_T:   return "显示增强";
     case STR_SYN_PBE_SUB_G:   return "进入二级菜单设置相册焦点、回放波形和实时取景显示";
-    case STR_SYN_PBWAVE_T:    return "相册显示波形图";
+    case STR_SYN_PBWAVE_T:    return "相册示波器";
     case STR_SYN_PBWAVE_G:
-        return "在相册信息页（DISP 第一页）叠加二维亮度波形图，翻页自动刷新";
-    case STR_SYN_PBWAVE_GREEN: return "绿色";
-    case STR_SYN_PBWAVE_WHITE: return "白色";
+        return "相册 DISP 循环新增独立示波器页（无文字遮挡）；单击切换模式，双击放大或退出";
+    case STR_SYN_PBWAVE_LUMA: return "亮度波形";
+    case STR_SYN_PBWAVE_PARADE: return "RGB 分量图";
+    case STR_SYN_PBWAVE_WAVEVEC: return "波形 + 矢量图";
+    case STR_SYN_PBWAVE_FALSECOLOR: return "伪色曝光图";
     case STR_SYN_RLCD60_T: return "机背屏 60fps 取景";
     case STR_SYN_RLCD60_G:
         return a7r3_rear_lcd60_is_ready()
             ? "显示质量设为「高」时，在机背 LCD 解锁 60fps 实时取景；EVF 保持原质量"
             : "机背屏模块未就绪（A7R3A 符号或 GOT 校验不匹配），当前不可用";
+    case STR_SYN_LVWAVE_T: return "实时取景示波器";
+    case STR_SYN_LVWAVE_G:
+        return a7r3_lv_wave_is_ready()
+            ? "取景画面实时叠加示波器或伪色；单击小窗切换模式，双击放大或退出"
+            : "实时取景模块未就绪（只读缓存映射失败或尚未安装），当前不可用";
+    case STR_SYN_LVWAVE_LUMA:    return "实时亮度波形";
+    case STR_SYN_LVWAVE_PARADE:  return "实时 RGB 分量图";
+    case STR_SYN_LVWAVE_WAVEVEC: return "实时波形 + 矢量图";
+    case STR_SYN_LVWAVE_FALSECOLOR: return "实时伪色曝光图";
     case STR_SYN_RESET_T:     return "恢复全部默认设置";
     case STR_SYN_RESET_G:     return "弹窗确认后，把增强开关、LUT 参数与细节、UI 加速恢复默认";
     case STR_SYN_RESET_NO:    return "取消";
@@ -2683,6 +2727,9 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
         case PROC_ID_EXT_REAR_LCD60:
             *out_val = a7r3_rear_lcd60_get_enabled() ? 0 : 1;
             return 1;
+        case PROC_ID_EXT_LV_WAVE:
+            *out_val = a7r3_lv_wave_get_mode();
+            return 1;
         case PROC_ID_EXT_LUT_PACK:
             *out_val = a7r3_lut_get_pack();
             return 1;
@@ -2896,6 +2943,9 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
         case PROC_ID_EXT_REAR_LCD60:
             a7r3_rear_lcd60_set_enabled(val == 0 ? 1 : 0, 1);
             return 1;
+        case PROC_ID_EXT_LV_WAVE:
+            a7r3_lv_wave_set_mode(val);
+            return 1;
         case PROC_ID_EXT_LUT_PACK:
             a7r3_lut_set_pack(val);
             return 1;
@@ -3092,6 +3142,10 @@ static int mgr_is_grayout_hook(void *mgr, int proc_id)
         return !a7r3_ev_dial_is_ready();
     if (proc_id == PROC_ID_EXT_REAR_LCD60)
         return !a7r3_rear_lcd60_is_ready();
+    if (proc_id == PROC_ID_EXT_LV_WAVE)
+        return !a7r3_lv_wave_is_ready();
+    if (proc_id == PROC_ID_EXT_PB_WAVE)
+        return !a7r3_pb_wave_is_ready();
     if (is_sa_proc(proc_id))
         return sa_grayout_for_proc(proc_id);
     if ((proc_id == PROC_ID_EXT_MASK_SUBMENU ||
@@ -3133,6 +3187,10 @@ static int mgr_is_grayout_val_hook(void *mgr, int proc_id, int val)
         return !a7r3_ev_dial_is_ready();
     if (proc_id == PROC_ID_EXT_REAR_LCD60)
         return !a7r3_rear_lcd60_is_ready();
+    if (proc_id == PROC_ID_EXT_LV_WAVE)
+        return !a7r3_lv_wave_is_ready();
+    if (proc_id == PROC_ID_EXT_PB_WAVE)
+        return !a7r3_pb_wave_is_ready();
     if (is_sa_proc(proc_id))
         return sa_grayout_for_proc(proc_id);
     if ((proc_id == PROC_ID_EXT_MASK_SUBMENU ||
@@ -3193,6 +3251,7 @@ static void do_reset_all(void)
     a7r3_wifi5g_reset();
     a7r3_pb_wave_set_mode(0);
     a7r3_rear_lcd60_reset();
+    a7r3_lv_wave_set_mode(0);
     a7r3_display_cal_reset();
     /* P1-1: global reset also puts the dcal sidebar back to its defaults
      * (shortcut off, left, S1 exit on). */

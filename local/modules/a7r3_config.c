@@ -16,6 +16,8 @@
 #include "a7r3_dual_hud.h"
 #include "a7r3_frame_mask.h"
 #include "a7r3_rear_lcd60.h"
+#include "a7r3_pb_wave.h"
+#include "a7r3_lv_wave.h"
 extern int a7r3_frame_mask_is_ready(void);
 
 #include <stdint.h>
@@ -226,6 +228,8 @@ static const struct cfg_entry g_tbl[] = {
     { "dual_hud", 0, 1, r_dual, a7r3_dual_hud_get_enabled, a7r3_dual_hud_set_enabled },
     { "frame_mask.style", 0, 2, r_fm, a7r3_frame_mask_get_style, a7r3_frame_mask_set_style },
     { "rear_lcd60", 0, 1, r_one, a7r3_rear_lcd60_get_enabled, cfg_rear_lcd60_set },
+    { "pb_wave", 0, A7R3_PB_WAVE_MODE_COUNT - 1, r_one, a7r3_pb_wave_get_mode, a7r3_pb_wave_set_mode },
+    { "lv_wave", 0, A7R3_LV_WAVE_MODE_COUNT - 1, r_one, a7r3_lv_wave_get_mode, a7r3_lv_wave_set_mode },
     { "frame_mask.ratio", 0, 3, r_fm, a7r3_frame_mask_get_ratio, a7r3_frame_mask_set_ratio },
     { "bulb14", 0, 1, r_bulb, a7r3_bulb14_get_enabled, a7r3_bulb14_set_enabled },
     { "staple", 0, 1, r_staple, a7r3_staple_track_get_enabled, a7r3_staple_track_set_enabled },

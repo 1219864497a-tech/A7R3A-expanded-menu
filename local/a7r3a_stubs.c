@@ -162,10 +162,12 @@ WEAK void a7r3_pb_focus_on_disp_mode(int m) { (void)m; }
 
 /* ---- playback waveform (V1.80) ----------------------------------------- */
 WEAK int  a7r3_pb_wave_install(void) { return -1; }
+WEAK int  a7r3_pb_wave_is_ready(void) { return 0; }
 WEAK void a7r3_pb_wave_remove(void) {}
 WEAK void a7r3_pb_wave_tick(void) {}
 WEAK void a7r3_pb_wave_set_mode(int mode) { (void)mode; }
 WEAK int  a7r3_pb_wave_get_mode(void) { return 0; }
+WEAK int  a7r3_pb_wave_is_enlarged(void) { return 0; }
 WEAK void a7r3_pb_wave_note_layout(void *self, int dev, int mode)
 { (void)self; (void)dev; (void)mode; }
 WEAK void a7r3_pb_wave_note_group_type(int t) { (void)t; }
@@ -249,3 +251,14 @@ WEAK int  a7r3_rear_lcd60_get_enabled(void) { return 0; }
 WEAK void a7r3_rear_lcd60_set_enabled(int on, int apply_live)
 { (void)on; (void)apply_live; }
 WEAK void a7r3_rear_lcd60_reset(void) {}
+
+/* ---- V2.10 live-view scope (optional in Core/Release builds) ----------- */
+WEAK int  a7r3_lv_wave_install(void) { return -1; }
+WEAK void a7r3_lv_wave_remove(void) {}
+WEAK int  a7r3_lv_wave_is_ready(void) { return 0; }
+WEAK void a7r3_lv_wave_set_mode(int mode) { (void)mode; }
+WEAK int  a7r3_lv_wave_get_mode(void) { return 0; }
+WEAK void a7r3_lv_wave_tick(void) {}
+WEAK int  a7r3_lv_wave_handle_touch(unsigned phase, int x, int y, unsigned ms)
+{ (void)phase; (void)x; (void)y; (void)ms; return 0; }
+WEAK void a7r3_lv_wave_clear_grab(void) {}

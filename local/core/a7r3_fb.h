@@ -14,7 +14,10 @@
 #define A7R3_PA_FLIP_B     0x23B16000UL /* 640x480 RGBA4444, linear row-major, top-down */
 
 /* libObj.so writable .got slot for ioctl (GPU present wait/submit cmds 0xc0048211/2) */
-#define A7R3_LIBOBJ_IOCTL_GOT 0x0121CBECUL  /* VERIFIED: 0x0121CAD0 is an unrelocated slot */
+#define A7R3_LIBOBJ_IOCTL_GOT     0x0121CBECUL  /* A7R3A CARRIED (old-port-local:core\a7r3_fb.h): was 0x0121CAD0 */
+/* libObj.so writable .got.plt slot for C_DataflowInfra_StdData_OSD::SetEntry_OsdImageSizeInfo
+ * (fires strictly 1:1 right before VDF scans out PA0 = flipA/flipB). */
+#define A7R3_LIBOBJ_SET_ENTRY_GOT (a7r3_rt_got("libObj.so", "_ZN27C_DataflowInfra_StdData_OSD25SetEntry_OsdImageSizeInfoEP34C_DataflowInfra_Entry_OsdImageSize"))  /* A7R3A RT (got): was 0x0121A504 */
 
 /* Convert logical top-down (x, y) into 8x8 Morton tiled bottom-up pixel index
  * used by A7R3's GPU render target (0x202E0200). */
@@ -76,26 +79,48 @@ void a7r3_fb_pb_box_suppress(void);
 int  a7r3_fb_pb_box_is_suppressed(void);
 int  a7r3_fb_pb_box_is_active(void);
 
-/* Persistent opaque panel overlay (1/4-screen LUT sidebar).
- * src_rgba4444 is a w*h RGBA4444 buffer (no alpha blending: it is copied as-is).
- * The compositor repaints it on every GPU present; hide() restores the pixels
- * that were underneath.  Safe to call from the plugin worker thread. */
-void a7r3_fb_panel_set(int x0, int y0, int w, int h, const uint16_t *src_rgba4444);
-void a7r3_fb_panel_hide(void);
-int  a7r3_fb_panel_is_active(void);
-
-/* Transient centred status box.  Only compiled when A7R3_FB_ENABLE_TOAST=1
- * (off by default: it costs ~136 KB of BSS).  The no-op stubs below keep the
- * API linkable either way. */
-/* Persistent bitmap overlay (V1.80, upstream v3.10): a small RGBA4444
- * bitmap repainted after every GPU present, transparent where 0. */
-#define A7R3_FB_OVL_MAX_W 256u
-#define A7R3_FB_OVL_MAX_H 128u
-int  a7r3_fb_overlay_set(int x, int y, int w, int h, const uint16_t *pix);
-void a7r3_fb_overlay_hide(void);
-void a7r3_fb_overlay_pump(void);
-
+/* Transient status box in the middle of the screen (plugin feedback, ASCII text only: 5x7 font).
+ * Safe to call from any thread. The box is painted after each GPU present for `ms` milliseconds;
+ * the native pixels under it are restored when it expires. Needs the present ioctl hook installed. */
 void a7r3_fb_toast_show(const char *text, unsigned ms);
 void a7r3_fb_toast_hide(void);
+
+/* Persistent opaque sidebar/panel overlay (max 176x424). Safe from any thread.
+ * Painted after each GPU present while active; underlying pixels restored on hide(). */
+void a7r3_fb_panel_set(int x0, int y0, int w, int h, const uint16_t *src_rgba4444);
+void a7r3_fb_panel_hide(void);
+void a7r3_fb_panel_drop(void);
+int  a7r3_fb_panel_is_active(void);
+void a7r3_fb_panel_pump(void);
+
+/* Persistent bitmap overlay (e.g. waveform), max 640x320 (204800 px). `pix` is w*h RGBA4444 row-major
+ * and is copied. Safe to call from any thread; painted after each GPU present (hook must be installed)
+ * and repainted only when the native UI overwrote it. The native pixels under it are saved on the first
+ * paint and written back on hide. Updates must keep the same rect; a different rect hides the old one first. */
+#define A7R3_FB_OVL_MAX_W      640u
+#define A7R3_FB_OVL_MAX_H      320u
+#define A7R3_FB_OVL_MAX_PIXELS (A7R3_FB_OVL_MAX_W * A7R3_FB_OVL_MAX_H)
+int  a7r3_fb_overlay_set(int x, int y, int w, int h, const uint16_t *pix);   /* 0 ok, -1 busy/bad arg */
+int  a7r3_fb_overlay_set_scaled(int x, int y, int w, int h, int scale, const uint16_t *pix);
+void a7r3_fb_overlay_hide(void);
+/* Apply staged set/hide now (worker thread); needed when the UI is static and no present ioctl follows. */
+void a7r3_fb_overlay_pump(void);
+int  a7r3_fb_overlay_set_fast(int x, int y, int w, int h, int scale, const uint16_t *pix);
+unsigned a7r3_fb_last_ioctl_ms(void);
+
+/* Secondary 1:1 badge overlay slot (e.g. sharpness score badge at bottom-right). */
+#define A7R3_FB_BADGE_MAX_W      160u
+#define A7R3_FB_BADGE_MAX_H      32u
+#define A7R3_FB_BADGE_MAX_PIXELS (A7R3_FB_BADGE_MAX_W * A7R3_FB_BADGE_MAX_H)
+int  a7r3_fb_badge_set(int x, int y, int w, int h, const uint16_t *pix);
+void a7r3_fb_badge_hide(void);
+
+/* Dedicated 1:1 semi-transparent ghost preview slot (up to 640x480, zero extra copy).
+ * Caller must keep `pix` buffer alive until a7r3_fb_ghost_hide() finishes.
+ * Writes only into transparent (0) pixels using 32-bit pairs and 8-band partial repaints. */
+int  a7r3_fb_ghost_set(int x, int y, int w, int h, const uint16_t *pix);
+void a7r3_fb_ghost_hide(void);
+void a7r3_fb_ghost_pump(void);
+int  a7r3_fb_ghost_is_on(void);
 
 #endif /* A7R3_FB_HEADER_H */

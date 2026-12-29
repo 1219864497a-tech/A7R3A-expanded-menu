@@ -136,11 +136,21 @@ class KernelSourceGuards(unittest.TestCase):
         self.assertIn("publish_syscall_slot();", init)
         self.assertIn("mcr p15, 0, %0, c7, c14, 1", FL4)
 
-    def test_risky_modules_are_fail_closed_in_the_no_gate_default(self):
+    def test_risky_hooks_keep_opt_in_while_scopes_fail_closed_by_default_mode(self):
         self.assertIn('a7r3_log_str("SDK_PB_SKIPPED_DEFAULT\\n");', ENTRY)
         self.assertIn('a7r3_log_str("SDK_SFX_SKIPPED_DEFAULT\\n");', ENTRY)
-        self.assertIn("if (full_features && !default_config &&", ENTRY)
-        self.assertIn('a7r3_file_exists("/tmp_bt/addon_pbwave")', ENTRY)
+        # V2.10 scopes install read-only mappings so their key/touch route is
+        # live, but both default to OFF and a failed install only disables the
+        # scope itself (never aborts the other modules).
+        self.assertNotIn('a7r3_file_exists("/tmp_bt/addon_pbwave")', ENTRY)
+        self.assertIn('a7r3_log_hex("SDK_PBWAVE_DISABLED="', ENTRY)
+        self.assertIn('a7r3_log_hex("SDK_LVWAVE_DISABLED="', ENTRY)
+        self.assertIn("live &= ~A7R3A_LIFE_PB_WAVE;", ENTRY)
+        self.assertIn("live &= ~A7R3A_LIFE_LV_WAVE;", ENTRY)
+        self.assertIn(
+            "a7r3_lv_wave_set_mode(0);",
+            (ROOT / "local/modules/a7r3_native_tab7.c").read_text(encoding="utf-8"),
+        )
 
     def test_fb_mappings_are_not_unmapped_after_the_ioctl_hook_ran(self):
         fb = (ROOT / "local" / "core" / "a7r3_fb.c").read_text(
