@@ -10,7 +10,7 @@
 #   .\test.ps1 -Restore    hand the driver back to Windows
 #
 #   -Build picks the module by name instead of hunting for a file:
-#     lut      build\addon_lut.so      full build (LUT + touch + STAPLE)
+#     lut      prebuilt\oneclick-a7r3a-20261226\addon_lut.so  (latest release; dev build fallback)
 #     release  build\addon_release.so  device-proven set without LUT
 #     core     build\addon_core.so     original 6 modules only
 #     v11-lut  prebuilt\addon_lut_v1.1.so  known-good V1.1 LUT build
@@ -91,7 +91,7 @@ function Update-EmbeddedPth([string]$exe) {
 }
 
 # -Build / -So 归一化：显式 -So 优先；其次 -Build；最后是历史默认值。
-# 找不到构建产物时按 dist\ 的发布副本回退（build\ 不入库）。
+# 'lut' 默认优先当前发布包（prebuilt\oneclick-a7r3a-20261226），再回退 build 开发产物和 dist 旧副本。
 function Resolve-ModulePath([string]$explicitSo, [string]$buildName, [switch]$DefaultLut) {
     if ($explicitSo) {
         if ([System.IO.Path]::IsPathRooted($explicitSo)) { return $explicitSo }
@@ -100,7 +100,7 @@ function Resolve-ModulePath([string]$explicitSo, [string]$buildName, [switch]$De
     $name = $buildName
     if (-not $name) { if ($DefaultLut) { $name = 'lut' } else { $name = 'core' } }
     $cands = switch ($name) {
-        'lut'     { @('build\addon_lut.so', 'dist\addon_lut.so') }
+        'lut'     { @('prebuilt\oneclick-a7r3a-20261226\addon_lut.so', 'build\addon_lut.so', 'dist\addon_lut.so') }
         'all'     { @('build\addon_all.so', 'dist\addon_lut.so') }
         'release' { @('build\addon_release.so', 'dist\addon_release.so') }
         'core'    { @('build\addon_core.so') }
@@ -236,7 +236,7 @@ try {
 # reliable than a .cmd with Chinese paths and escaped quotes).
 if ($OneClick) {
     try { Start-Transcript -Path (Join-Path $root "inject-log.txt") -Append -Force | Out-Null } catch { }
-    Write-Host "=== A7R3A 拓展菜单 V1.80（相册波形 · 5GHz WiFi · STAPLE） ===" -ForegroundColor Cyan
+    Write-Host "=== A7R3A 拓展菜单 V1.82（精简 5 页 · B门选项 · 触摸/遮罩修复） ===" -ForegroundColor Cyan
     Write-Host "    相机侧纯 RAM 注入（Windows 驱动临时切换并还原）" -ForegroundColor DarkGray
     Write-Host ""
 
@@ -331,7 +331,7 @@ if ($OneClick) {
     # 显式给的 -So / -Kmod / -Gates 一律优先；-Build 用来在各构建之间切换，
     # 这样“换一份 .so 再注入”不需要去覆盖 build\ 里的文件。
     $So = Resolve-ModulePath $So $Build -DefaultLut
-    if (-not $Kmod) { $Kmod = Join-Path $root "prebuilt\a7r3_fl4_r3a.ko" }
+    if (-not $Kmod) { $Kmod = Join-Path $root "prebuilt\oneclick-a7r3a-20261226\a7r3_fl4_r3a.ko" }
     if (-not $Gates) { $Gates = "lut" }
 }
 

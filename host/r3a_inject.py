@@ -16,7 +16,7 @@
 
 用法：
     python tools/r3a_inject.py --check                 # 只校验偏移，不碰相机
-    python tools/r3a_inject.py --so build/smoke2.so    # 真正注入
+    python host/r3a_inject.py --so prebuilt/oneclick-a7r3a-20261226/addon_lut.so
 """
 
 from __future__ import annotations
@@ -175,7 +175,8 @@ def _open_terminal(D, driver, force, on_wait, require_model=True, model_verified
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--so", type=Path, default=WS / "build" / "smoke2.so")
+    ap.add_argument("--so", type=Path,
+                    default=WS / "prebuilt" / "oneclick-a7r3a-20261226" / "addon_lut.so")
     ap.add_argument("--check", action="store_true", help="只校验偏移，不碰相机")
     ap.add_argument("--status", action="store_true", help="读取 /tmp_bt/addon.log（不注入）")
     ap.add_argument("--quit", action="store_true",

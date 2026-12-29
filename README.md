@@ -150,6 +150,10 @@ Windows 驱动。**支持反复运行**：同版本不重写；旧版或残缺�
 
 双击 **`一键注入.cmd`**（会自提权，全程一次 UAC）。正常输出：
 
+> 默认从当前发布包 `prebuilt\oneclick-a7r3a-20261226\` 取 `addon_lut.so`（2,298,164 B，
+> SHA-256 `FF9B864D…315FC1`）和 `a7r3_fl4_r3a.ko`（34,652 B，`A54701B4…1DE83978`）；
+> 不再默认使用旧的 `dist\` 或需要本地构建的 `build\`。
+
 ```
 [OK] 型号校验通过：ILCE-7RM3A
 [OK] USB 模式正确
@@ -165,10 +169,11 @@ a7r3_fl4: installed 5/5 hooks ...
 > 顺序是**先驱动、再内核模块、最后菜单模块**；内核模块只改 RAM，未启用时全部直通。
 > 驱动在注入结束（含失败）时自动还原，不需要再手动跑 Zadig 或 `-Restore`。
 
-**换构建 / 回退**（不用覆盖 `build\` 里的文件）：
+**换构建 / 回退**（默认直接使用当前发布包，不需要本地 `build\`）：
 
 ```powershell
-.\test.ps1 -OneClick -Build lut       # 默认，build\addon_lut.so
+.\test.ps1 -OneClick -Build lut       # 默认，prebuilt\oneclick-a7r3a-20261226\addon_lut.so
+.\test.ps1 -OneClick -So build\addon_lut.so   # 开发构建：显式指定刚重建的 .so
 .\test.ps1 -OneClick -Build v11-lut   # 已知可用的 V1.1 LUT 版（prebuilt\addon_lut_v1.1.so）
 .\test.ps1 -OneClick -Build release   # 无 LUT，用来对照"触摸坏在哪一层"
 ```

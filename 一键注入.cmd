@@ -19,7 +19,7 @@ if errorlevel 1 (
 
 color 0A
 cd /d "%~dp0"
-title A7R3A Expanded Menu V1.80 (playback waveform / 5GHz WiFi / STAPLE)
+title A7R3A Expanded Menu V1.82 (final 5-page menu / touch and mask fix)
 echo Starting... (log: inject-log.txt)
 echo   driver : auto-bind libusb-win32 1.2.7.3, restore Windows driver when done
 echo   [1/2] FL4 kernel module  (RAM only, enables the LUT page)

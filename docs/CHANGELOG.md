@@ -44,6 +44,10 @@
 - 一键固化说明与脚本删除诱导性、降低风险感知的措辞，在 README、
   `docs/ONE-CLICK-PERSIST.md` 和脚本确认提示中增加**高风险警告**：会写相机 `/etc`
   与 SD 卡，失败可能无法启动/失去保修；只做临时使用应使用纯 RAM 的一键注入。
+- 一键注入默认包更新到当前发布件：`test.ps1 -OneClick -Build lut` 优先使用
+  `prebuilt\oneclick-a7r3a-20261226\addon_lut.so`（2,298,164 B / `FF9B864D…`），
+  一键流程的 FL4 默认改为该 pack 的 `a7r3_fl4_r3a.ko`（34,652 B / `A54701B4…`）；
+  新增 `tests/test_oneclick_artifacts.py` 防回退。一键固化脚本的 pin 本来就是这组最新值。
 - 仓库核对：当前跟踪内容不包含 Sony 固件源码或固件镜像；本地 `sysroot/*.so` 为从自有相机
   提取的 glibc 副本（`.gitignore` 忽略、不进仓库，亦不随包分发）。
 
