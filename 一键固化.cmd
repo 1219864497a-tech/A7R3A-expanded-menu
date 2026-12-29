@@ -1,5 +1,5 @@
 @echo off
-REM A7R3A beginner one-click persistent installer.  Self-elevates once.
+REM A7R3A high-risk one-click persistent installer (/etc).  Self-elevates once.
 net session >nul 2>&1
 if errorlevel 1 (
     echo [*] Administrator rights are required - requesting UAC elevation...
@@ -16,6 +16,10 @@ if errorlevel 1 (
 chcp 65001 >nul
 cd /d "%~dp0"
 title A7R3A one-click persistence
+echo WARNING: this flow writes camera /etc (persistent loader) and SD card.
+echo A failed or interrupted write can prevent the camera from booting or lose warranty.
+echo Read docs\ONE-CLICK-PERSIST.md first; do not continue if you do not accept the risk.
+echo.
 echo Starting A7R3A one-click persistence...
 echo (all Chinese prompts and progress are printed by the Python helper below)
 echo.

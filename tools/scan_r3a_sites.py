@@ -8,7 +8,7 @@ the port can search a local A7R3A av-cam.bin for the same (or nearly the same)
 bytes before writing anything.
 
 Usage:
-    python tools/scan_r3a_sites.py --avcam <av-cam.bin> [--out docs/ASPECT-R3A.md]
+    python tools/scan_r3a_sites.py --avcam <av-cam.bin> [--out report.md]
 
 Nothing is executed: this is a read-only byte search over a file you supply.
 """

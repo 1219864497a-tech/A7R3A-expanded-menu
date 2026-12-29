@@ -1,7 +1,7 @@
 /* FL4 dynamic LUT ABI (0x7E57..0x7E5E) -- must stay byte-compatible with the
  * user-space side (a7r3_lut.c / a7r3_kmod.c) that already runs on the camera.
  *
- * Copyright (c) 2026 A7R3A FL4 port.  MIT.
+ * Copyright (c) 2026 A7R3A FL4 port.  GPL-3.0-only.
  */
 #ifndef FL4_ABI_H
 #define FL4_ABI_H

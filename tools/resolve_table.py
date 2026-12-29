@@ -8,7 +8,7 @@ Resolves every offset the port needs against the *actual* R3A binaries
   3. vtable slot     -> slot address + R_ARM_RELATIVE target, checked against
                         the vtable header and the R3 slot index (structural)
 
-Outputs: offsets_r3a.json, a7r3a_offsets.h, verify_matrix.md
+Outputs: offsets_r3a.json (run gen_header.py for the C header)
 """
 
 from __future__ import annotations
@@ -619,17 +619,10 @@ def main():
     js = Path(__file__).resolve().parent / "offsets_r3a.json"
     js.write_text(json.dumps(out, indent=2), encoding="utf-8")
 
-    lines = ["# rebase verification matrix", "", "| key | lib | kind | r3 | port | resolved | verdict | evidence |",
-             "|---|---|---|---|---|---|---|---|"]
     bad = []
     for e in out:
-        f = lambda v: "-" if v in (None, 0) else f"`0x{v:08X}`"
-        lines.append(f"| {e['k']} | {e['lib']} | {e['kind']} | {f(e['r3'])} | {f(e['port'])} | "
-                     f"{f(e['resolved'])} | **{e['verdict']}** | {e['evidence']} |")
         if e["verdict"] in ("FIX", "REJECT", "SUSPECT", "UNRESOLVED", "BYTES_MISMATCH"):
             bad.append(e)
-    md = Path(__file__).resolve().parent / "verify_matrix.md"
-    md.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     counts = {}
     for e in out:
@@ -638,7 +631,7 @@ def main():
     for e in bad:
         print(f"  {e['verdict']:<10} {e['k']:<28} port=0x{e['port']:08X} resolved="
               f"{('0x%08X' % e['resolved']) if e['resolved'] else '-':<12} {e['evidence']}")
-    print(f"wrote {js.name}, {md.name}")
+    print(f"wrote {js.name}")
 
 
 if __name__ == "__main__":

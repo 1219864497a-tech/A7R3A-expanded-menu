@@ -3,7 +3,7 @@
 
 /* A7R3A rear-LCD/EVF-only display response calibration.
  * Source of the A7R3A constants and math: A7R3A-customized (GPL-3.0).
- * It is opt-in behind /tmp_bt/addon_dcal; see docs/PORT-V1.82-CANDIDATE.md.
+ * It is opt-in behind /tmp_bt/addon_dcal.
  *
  * P1-1 (V1.83 offline candidate): the original five axes (temp / tint / sat /
  * contrast / gamma) and six presets are kept with their old numeric indices,

@@ -1583,7 +1583,7 @@ int a7r3_lut_install(void)
     }
 
     /* A7R3A: defer SD scan.  The upstream scan of A:..Z: can block the
-     * worker forever when no card is present (ISSUE-TOUCH-V132).  Leave the
+     * worker forever when no card is present.  Leave the
      * list empty/ready; user can trigger "刷新 SD 卡 LUT 包" explicitly. */
     /* New instance: force one idempotent DISARM on the gate-off ready path
      * even though BSS g_detail_armed is 0 (clears a stale FL4 left armed by

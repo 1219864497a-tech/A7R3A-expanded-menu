@@ -79,7 +79,7 @@
 > 的 `74f2837` 还增加了 SDIO TXGLOM/RXCHAIN、1024×680@30fps HD 图传和 TCP 调优，本仓库尚未移植
 > （需要 A7R3A 专属的 `libInfraStreamingServer` 偏移与 kmod 二进制补丁）。
 
-功能细节见 [docs/FEATURE-MATRIX.md](docs/FEATURE-MATRIX.md)、LUT 见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)。
+功能与常见问题见 [docs/FAQ.md](docs/FAQ.md)，LUT 见 [docs/LUT-GUIDE.md](docs/LUT-GUIDE.md)。
 把 `.cube` 一键转成相机 LUT 包：双击 `一键转换LUT.cmd`（默认自动并行、失败保护），
 完整说明书见 [docs/LUT-CONVERSION.md](docs/LUT-CONVERSION.md)；自己做 `.cube`
 （软件导出 / Python 模板 / 改已有 cube）见 [docs/LUT-AUTHORING.md](docs/LUT-AUTHORING.md)；
@@ -125,7 +125,12 @@ Windows 原生驱动**。全部在那一次 UAC 提权里完成，不额外弹�
 > 注入后相机还在 Service Mode，驱动已经还给 Windows；想读卡时把相机断电/拔插回
 > 大容量存储即可（不用再跑 Zadig）。
 
-### 2.5 不想每次重新注入？一键固化（新手推荐）
+### 2.5 一键固化（会写相机 `/etc`，高风险）
+
+> **高风险警告**：一键固化会将加载器持久化写入相机 `nflasha10` 的 `/etc` 和 SD 卡，
+> 属于修改相机启动链；刷写失败、断电、SD 卡异常或误操作都可能导致相机无法启动、功能异常
+> 或失去保修。脚本会先做全量备份并要求多次确认，但**不提供任何保证**。只想临时使用请用
+> 上面的“一键注入”（纯 RAM，拔电池即恢复）；不理解风险请不要执行固化。
 
 双击根目录的 **`一键固化.cmd`**：自动准备 SD 卡、检查/备份并写入持久化入口，结束自动还原
 Windows 驱动。**支持反复运行**：同版本不重写；旧版或残缺状态会先完整备份 `nflasha10`
@@ -225,9 +230,9 @@ a7r3_fl4: installed 5/5 hooks ...
 
 ## 四、许可
 
-本工程是**混合许可**（组件清单见 [LICENSE.md](LICENSE.md)）：端口自有代码按 MIT，
-但包含 GPL-3.0 衍生代码的菜单 `.so` 必须以 GPL-3.0 分发，LUT 素材、部分 host
-工具与随包第三方程序也各有其许可，不能笼统称为“全部 MIT”。
+本工程按 **GPL-3.0-only** 分发（完整文本见 [LICENSE](LICENSE)，组件与第三方许可见
+[LICENSE.md](LICENSE.md)）。端口自有代码、文档与二进制均为 GPL-3.0-only；随包的第三方组件
+（如 MIT/BSD/LGPL/OFL 代码或工具）保留各自原许可与版权声明。
 
 - 从上游 v3.1 移植的文件（`local/core/*`、`a7r3_lut_view.*`、字模生成器、`kmod/fl4` 上游部分）
   按上游 **GPL-3.0** 授权；**STAPLE 内核补丁**取自上游 `feat/native-tab7-a1`，同为 GPL-3.0。
@@ -240,4 +245,4 @@ a7r3_fl4: installed 5/5 hooks ...
 
 > 固件只改运行内存，不写 Flash，也不分发任何固件。面向个人自用，不提供担保。
 > 源码仓库目前也无法单独重建发布用 `.so`：仍需外部 P5 源码树（CARRIED 偏移）和
-> 从自有相机提取的 sysroot 库；详见 [docs/HARDENING.md](docs/HARDENING.md)。
+> 从自有相机提取的 sysroot 库；详见 [sysroot/README.md](sysroot/README.md)。

@@ -11,8 +11,8 @@ Pipeline:
   5. build everything in a staging folder and only then replace the real
      files under build/lut-converted (a failed run never clobbers a good pack)
 
-The wrapper itself is project code (MIT); the vendored converter is GPL-3.0
-and is always run as a separate process.
+The wrapper itself is project code (GPL-3.0-only); the vendored converter is
+GPL-3.0 and is always run as a separate process.
 """
 from __future__ import annotations
 

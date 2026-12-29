@@ -83,7 +83,7 @@
 | `LIBOBJ_PLT0_OFF` | `0x000FC450` | 未解析的 JUMP_SLOT 字面值 = `.plt` 起始 |
 | `VU2_PLT0_OFF` | `0x00152C84` | 同上；与 `VU2_POPUP_OPEN_PLT0` 一致 |
 
-> 解析结论见 `tools/verify_matrix.md`：19 条全部 `PASS` / `STRUCT_OK`。
+> 解析结论见 `tools/offsets_r3a.json`：19 条全部 `PASS` / `STRUCT_OK`。
 > 注意：`LIBOBJ_SET_KEY_REPEAT` 名字里含 `KEY_`，`merge_port.py` 的通用
 > "非偏移"提示词会误判，已用 `OFFSET_NAME_ALLOW` 显式放行。
 

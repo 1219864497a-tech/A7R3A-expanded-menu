@@ -1,4 +1,4 @@
-"""Offline tests for the beginner one-click persistence orchestrator.
+"""Offline tests for the one-click persistence orchestrator.
 
 The SD planner/apply path uses only temporary directories and fake ELF payloads;
 no test opens USB, a camera, or a real SD card.

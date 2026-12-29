@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A7R3A beginner one-click persistence installer.
+"""A7R3A one-click persistence installer (high-risk /etc persistence).
 
 Run via ``一键固化.cmd`` (self-elevating).  The flow is deliberately fixed to
 the A7R3A fw1.00, a pinned loader, a pinned FL4, and the last real-device
@@ -966,7 +966,7 @@ def uninstall_camera_entry(args) -> int:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="A7R3A 一键固化（小白默认流程）")
+    ap = argparse.ArgumentParser(description="A7R3A 一键固化（写入相机 /etc，高风险）")
     ap.add_argument("--sd", help="SD 卡根目录（例如 E:\\）；默认自动检测可移动盘")
     ap.add_argument("--plugin", help="高级：指定要放入 SD 的 .so（默认使用实机验证稳定版）")
     ap.add_argument("--yes", action="store_true", help="高级：跳过确认提示（自动化；普通用户勿用）")
@@ -989,8 +989,11 @@ def main(argv=None) -> int:
         if not sys.stdin.isatty():
             raise Refuse("非交互终端；请双击 一键固化.cmd，或高级用户加 --yes")
         ask_token(
-            "风险提示：本流程会在相机 nflasha10 的 /etc 写入/更新加载器（刷写有风险；"
-            "每次实际写入前都会自动做 nflasha10 全量备份）。不碰 nflashB0/B1、nflasha5、分区表。",
+            "高风险警告：本流程会把加载器持久写入相机 nflasha10 的 /etc 和 SD 卡，"
+            "修改相机启动链。刷写失败、断电、SD 卡异常或误操作都可能导致相机无法启动、"
+            "功能异常或失去保修；脚本会先做 nflasha10 全量备份并要求多次确认，但不提供任何保证。"
+            "只做临时使用请改用一键注入（纯 RAM，不写 /etc）。本流程不碰 nflashB0/B1、nflasha5、分区表。"
+            "仅在理解并接受上述风险后继续。",
             "AGREE")
     if args.restore_prev and args.uninstall:
         raise Refuse("--restore-prev 与 --uninstall 不能同时使用")

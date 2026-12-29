@@ -7,8 +7,7 @@
  * without a separate review/authorisation, and the compile-time FAT fs_type
  * whitelist is deliberately EMPTY by default (fail closed).
  *
- * Evidence used for the constants below (see docs/A7R3A-AUTOLOADER-DESIGN.md
- * and docs/A7R3A-SYMBOL-FINDINGS.md):
+ * Evidence used for the constants below (see docs/A7R3A-AUTOLOADER-DESIGN.md):
  *   - libInfraFsys.so (A7R3A fw1.00, md5 b7f9725a5100fc5146a07f4160256e0f)
  *     exported entry offsets already exercised by a7r3_lut.c / a7r3_config.c
  *     on a real camera (Thumb bit included):
@@ -38,7 +37,7 @@
  *   must use "E:\A7R3EXT\PERSIST\...".  Only the fixed A->E mapping is allowed;
  *   no other PF letter and no fallback to B/other drives.
  *
- * Not implemented here (see persist/port/README.md): logging, mounting,
+ * Not implemented here: logging, mounting,
  * dlerror text, hard timeouts, any unload/rollback, any Flash/backup path.
  */
 #ifndef A7R3P_A7R3A_PORT_H

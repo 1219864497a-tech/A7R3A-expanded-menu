@@ -21,9 +21,8 @@
 | 文件 | 作用 |
 |---|---|
 | `rebase.py` | ELF 查询器：`sym / got / reloc / slot / xref / str / vt / vdump / slotof` |
-| `resolve_table.py` | 78 条挂钩点的解析 + 判定，产出 JSON 与矩阵 |
+| `resolve_table.py` | 78 条挂钩点的解析 + 判定，产出 JSON |
 | `offsets_r3a.json` | 机器可读结果（含 r3 / port / resolved / verdict / evidence） |
-| `verify_matrix.md` | 人读的核对矩阵 |
 | `gen_header.py` → `../include/a7r3a_offsets.h` | 生成 C 头文件（唯一落点；构建用 `-I include`） |
 | `apply_rebase.py` | 把结论打到某一版源码树；`--check` 只报告，`--audit` 列出未重定基的 define |
 | `merge_port.py` | **换底座**：HEAD 源码 × A7R3A 偏移 × 旧移植的已验证值 |
@@ -62,16 +61,15 @@ python apply_rebase.py --audit --src ..\upstream_r3a\src
 
 ## 当前结论（ILCE-7RM3A fw1.00 / build 37161_01.2021032401）
 
-46 PASS · 23 STRUCT_OK · 8 FIX · 1 REJECT（详见 `verify_matrix.md`）。
+46 PASS · 23 STRUCT_OK · 8 FIX · 1 REJECT（详见 `offsets_r3a.json`）。
 HEAD 底座合并结果：84 VERIFIED · 94 CARRIED · 15 TODO（带 `TODO(rebase)` 注释）。
-路线与剩余工作见 `../MIGRATION-HEAD.md`。
+路线与剩余工作见 Git 历史。
 
 ## V1.40 补充
 
 - **库目录可覆盖**：`resolve_table.py` 的 `LIB_DIR` 现在读环境变量
-  `A7R3A_LIB_DIR`（默认仍是 `<repo>/r3a/lib`）。本机固件库在
-  `C:\dsh workspace\port\r3a\lib`，重跑前先：
-  `$env:A7R3A_LIB_DIR = 'C:\dsh workspace\port\r3a\lib'`
+  `A7R3A_LIB_DIR`（默认仍是 `<repo>/r3a/lib`）。重跑前先按实际文件位置设置：
+  `$env:A7R3A_LIB_DIR = '<你的固件库目录>'`
 - **偏移名放行表**：`merge_port.py` 的通用"非偏移"提示词会误伤
   `LIBOBJ_SET_KEY_REPEAT` / `VU2_GOT_SET_KEY_REPEAT`（含 `KEY_`），
   已用 `OFFSET_NAME_ALLOW` 显式放行；

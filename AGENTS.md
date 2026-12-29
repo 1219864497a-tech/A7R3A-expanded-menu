@@ -10,7 +10,8 @@
 - 该构建合并了 v2.4.4 LUT 细节、SA2 拍摄辅助（精简后保留延时摄影 / EV Hold / SD 参数记忆 / 定时 B 门 HDR）、经典对焦包围、B门选项（14-bit RAW + 定时 B 门 HDR）、触摸/遮罩修复、34 个自定义快门 WAV（63 槽）及国行自动 loader 的固化配置。
 - 2026-12-29 菜单精简：固定 5 页、标题统一「拓展菜单」；EV 长按调曝光移到第 1 页 EV 屏蔽下方，版本信息移到第 5 页；删除焦点记忆 A/B、包围曝光·胶片包围、恢复拍摄辅助默认参数、第 5 页重复 EV 屏蔽、直驱对焦包围第 6 页、4:3 空操作遮罩项、旧独立 opt-in 门（addon_evdial/addon_config/addon_focus）和 LCD60 探针。画幅遮罩只需 `/tmp_bt/addon_grid`，触摸滑动超过 10px 不再当点击。
 - **实机验证状态以 `docs/DEVICE-VERIFIED.md` 为唯一事实来源**；日志只是证据，不能替代屏幕/声音/镜头动作的用户确认。
-- 架构与版本细节见 `README.md`、`docs/PORT-V1.82-CANDIDATE.md`、`docs/PORT-V2.4.4-20261228.md`、`docs/SA2-PORT-20261228.md`、`docs/TOUCHFIX-MERGE-20261228.md`。
+- 许可：项目自有代码/文档/二进制为 **GPL-3.0-only**（见 `LICENSE` 与 `LICENSE.md`）；第三方组件保留其原许可。
+- 架构与版本细节见 `README.md`、`docs/CHANGELOG.md`、`docs/DEVICE-VERIFIED.md`。
 - 本仓库通常**无法单独重建发布用 `.so`**：需要外部 P5 源码树、从自有相机提取的 sysroot glibc、`libcompiler_rt_pic.a` 与 zig。`sysroot/*.so` 已被 `.gitignore` 忽略，不得提交。
 
 ## 硬性安全规则
@@ -45,7 +46,7 @@
 ## 文档索引
 
 - 当前状态：`README.md`、`docs/DEVICE-VERIFIED.md`、`docs/CHANGELOG.md`、`VERSION.txt`
-- 功能与操作：`docs/FEATURE-MATRIX.md`、`docs/FAQ.md`、`docs/MOBILE-INJECT.md`、`docs/LUT-GUIDE.md` 及 LUT 系列说明、`docs/ONE-CLICK-PERSIST.md`、`docs/A7R3A-PERSIST-OPERATIONS.md`
-- 版本移植与验证：`docs/PORT-V1.82-CANDIDATE.md`、`docs/PORT-V2.4.4-20261228.md`、`docs/SA2-PORT-20261228.md`、`docs/TOUCHFIX-MERGE-20261228.md`
-- 技术参考：`docs/HARDENING.md`、`docs/P5_RECOVERY.md`、`docs/A7R3A-SYMBOL-FINDINGS.md`、`docs/MASK-LAYOUT-FINDINGS.md`、`docs/MASK-ANALYSIS.md`、`docs/LCD60-*.md`、`docs/PB-FOCUS-SHUTTER-AUDIT.md`、`docs/FL4-R3A.md`、`docs/STAPLE-R3A.md`、`docs/VIDEO-R3A.md`、`docs/ASPECT-R3A.md`、`docs/SUBMENU-UI.md`、`docs/ZPLOOK.md`
-- 旧的按日期过程日志/交接/计划文档已精简；需要细节时查 Git 历史与 `docs/CHANGELOG.md`。
+- 功能与操作：`docs/FAQ.md`、`docs/MOBILE-INJECT.md`、`docs/LUT-GUIDE.md` 及 LUT 系列说明、`docs/ONE-CLICK-PERSIST.md`
+- 固化与自动加载：`docs/ONE-CLICK-PERSIST.md`、`docs/AUTO-LOADER-CN-20261227.md`、`docs/A7R3A-AUTOLOADER-DESIGN.md`
+- 技术参考：`docs/FL4-R3A.md`、`docs/STAPLE-R3A.md`、`docs/ZPLOOK.md`、`docs/PERF-60FPS.md`
+- 过程日志、研究记录与临时文件已删除；需要历史细节时查 Git 历史与 `docs/CHANGELOG.md`。

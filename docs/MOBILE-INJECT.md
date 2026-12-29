@@ -68,11 +68,11 @@
 | 上游 | 用途 | 许可 |
 |---|---|---|
 | [YN-error/a7r3-toolkit](https://github.com/YN-error/a7r3-toolkit) | 单 APK 框架（CPython 运行时、UsbBridge、Termux 脚本、pmca 驱动） | **GPL-3.0** |
-| 本项目 `A7R3A-expanded-menu` | A7R3A 的菜单 `.so`、FL4 内核模块、站点探针 | 代码 MIT |
+| 本项目 `A7R3A-expanded-menu` | A7R3A 的菜单 `.so`、FL4 内核模块、站点探针 | **GPL-3.0-only** |
 | [dino2048/ZV-E10-Custom-LUT](https://github.com/dino2048/ZV-E10-Custom-LUT) | LUT 素材（经 YN-error `prebuilt/lut/` 移植到 R3 系列） | **GPL-3.0** |
 | [Kevin2651486613/a7r3-ram-extension-menu](https://github.com/Kevin2651486613/a7r3-ram-extension-menu) | 菜单与注入链的原始实现 | 见其仓库 |
 
-- 手机端 fork 整体按上游 **GPL-3.0** 分发，与桌面的 MIT 代码分开计数；
+- 手机端 fork 整体按上游 **GPL-3.0** 分发；桌面工程同样按 **GPL-3.0-only** 分发；
 - `prebuilt/r3a/lut/*.bin` 为 GPL-3.0 素材，原样分发、不加额外限制；
 - 相机侧加载顺序：**SD 卡 → RAM 多包 → RAM 单包**。卡里那份是权威集合，RAM 只是本次开机的临时副本；
   所以卡里放什么，菜单就显示什么，刷新不会把 RAM 的包算进来。

@@ -15,7 +15,7 @@
 
 **许可证**：两个上游仓库均为 **GPL-3.0**。这 6 个文件随其源项目以 GPL-3.0 发布，
 本仓库因此按 GPL-3.0 一并分发（GPL-3.0 全文见仓库根 `LICENSE`）；
-本项目的代码部分仍为 MIT（见 `LICENSE.md`）。
+本项目的代码与文档按 GPL-3.0-only 分发（见 `LICENSE.md` 与 `LICENSE`）。
 
 **未做修改**：`lut/` 里的文件与 YN-error 仓库 `prebuilt/lut/` 内容一致；许可与"仅限自用"的边界见
 [../lut/NOTICE.md](../lut/NOTICE.md)。SHA-256 前缀：
@@ -73,7 +73,7 @@ V1.31 之前，相机端只读取 `LUT\` 里的**第一个** `.bin`，一次只�
 | 上传内核 | `SDK_LUT_RC_BEGIN=0x3c0000`（60 个，rc=0） |
 | 目录落地 | `SDK_LUT_LOADED=0x3ce24b9a`、`SDK_LUT_READY=0x1003c` |
 | 内核确认 | `cat=60`、`en=11111`、`mask=f` |
-| 四条管线 | 矩阵/系数、gamma 预览、gamma 拍照、3D 网格全部在线（见 `LUT-VERIFICATION.md`） |
+| 四条管线 | 矩阵/系数、gamma 预览、gamma 拍照、3D 网格全部在线 |
 | 包选择界面 | 全部 + 6 个包名，切换即换列表 |
 
 ## 5. 想自己做 look

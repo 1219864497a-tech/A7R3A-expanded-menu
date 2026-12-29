@@ -21,7 +21,7 @@
  * Only DRAM is touched (the module itself is loaded from /tmp_bt tmpfs and
  * patches the loaded av-cam image).  A cold boot restores everything.
  *
- * Copyright (c) 2026 A7R3A FL4 port.  MIT.
+ * Copyright (c) 2026 A7R3A FL4 port.  GPL-3.0-only.
  */
 
 #include <stdint.h>

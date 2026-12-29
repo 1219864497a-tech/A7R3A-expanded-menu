@@ -44,7 +44,6 @@ a7r3_fl4: installed 5/5 hooks, write hook via probe_kernel_write (orig_write=601
 | 3D 网格 | grid `0x63D926F2` | `hooks[3]` 7 → **8** | ✅ |
 
 **四条数据管线实测同时在线；拍照 gamma 由 photoB 单独承载，photoA 是无效补丁点。**
-完整快照、方法与复现步骤见 [LUT-VERIFICATION.md](LUT-VERIFICATION.md)。
 
 ## 3. 挂钩点（全部从本机 av-cam.bin 反汇编推导）
 
@@ -101,8 +100,7 @@ python host\r3a_inject.py --cmd "/bin/busybox dmesg | /bin/busybox grep a7r3_fl4
 | `pseg/cseg` | 观测到的 9 段 gamma 轴（与 A7R3 标准轴一致） |
 
 > 注：`prebuilt/` 里的 `a7r3_fl4_r3a.ko` 是较早的构建，STAT 打的是 `hooks=h0..h4`
-> （各站最后一次命中时的 gen），没有 `calls=` 那一行。两种字段的语义见
-> [LUT-VERIFICATION.md](LUT-VERIFICATION.md) §2。
+> （各站最后一次命中时的 gen），没有 `calls=` 那一行。
 >
 > 模块只在安装时自动打一次 STAT。需要**按需**再拉一次时，双击仓库根目录的
 > `抓取四管线STAT.cmd`，或 `python host\fl4_stat.py --diag`。
@@ -115,7 +113,7 @@ python host\r3a_inject.py --kmod prebuilt\a7r3_fl4_r3a_probe.ko
 
 ## 6. 重新构建
 
-源码在 `C:\dsh workspace\fl4port`（`src/` + `tools/build.cmd`），产物：
+源码在外部 FL4 移植树（`src/` + `tools/build.cmd`），产物：
 
 | 文件 | 说明 |
 |---|---|
@@ -133,10 +131,9 @@ vermagic `3.0.27_nl-rt106+ SMP preempt mod_unload ARMv7 `，`__this_module` 0x13
 2. `photoa/photob` 是按"96×10bit gamma + 9 word 轴"拷贝语义推断的站点，不是逐字节同源证据。
    2026-12-07 实测：**photoB（`0x63B7CFF6`）会触发并承载拍照 gamma，photoA（`0x63B7ABE2`）
    全程 0 次**。拍一张 JPEG 后 `app[1]` 恰好 +1，说明拍照 gamma 只用 photoB 一处就够。
-   见 [LUT-VERIFICATION.md](LUT-VERIFICATION.md)。
 3. 社区在 issue #1 报告了**另一个**照片 gamma 站点：`0x63DC41CA` 的 `b.w 0x63BDE354`
    （提交路径，需要 cave，回调必须 `0x63BDE355`）。本项目没有采用它（我们用两处内联拷贝），
-   两套方案缓冲不同、互不冲突。核对与对比见 [ISSUE-1-LUT-GAMMA-SITE.md](ISSUE-1-LUT-GAMMA-SITE.md)。
+   两套方案缓冲不同、互不冲突。
 4. 取消了 A7R3 版的"9 段轴白名单"：本版只要选了 LUT 就替换（`pseg/cseg` 会打印实际轴值，
    便于以后收紧）。
 5. 一次开机只能 `insmod` 一次；重复注入会 `File exists`，需冷启动。
@@ -240,8 +237,8 @@ coord 钩子做 `rel × stock`；绝对矩阵（`flags=0`）走的还是原来�
 ### 10.4 B门 14-bit RAW（V1.50）
 
 - ABI：`FD_BULB14 = 0x7E60`，`count` 0=查询 / 1=开启 / 2=关闭；STAT 追加 `bulb=-1/0/1`。
-- 站点：VA `0x6391A56E`，96 字节。R3A 镜像上该块与 A7R3 v3.10 的原始字节**逐字节相同**
-  （扫描结果见 `docs/ASPECT-R3A.md`），补丁只改 6 个半字。
+- 站点：VA `0x6391A56E`，96 字节。R3A 镜像上该块与 A7R3 v3.10 的原始字节**逐字节相同**，
+  补丁只改 6 个半字。
 - 安全：只允许在「stock」与「patched」两个已知状态之间切换；两者都不是就返回 `-22`，
   一个字节都不写。写入走 `stop_machine` + `probe_kernel_write` + 数据/指令缓存维护，
   写后整块读回校验。
@@ -251,4 +248,3 @@ coord 钩子做 `rel × stock`；绝对矩阵（`flags=0`）走的还是原来�
 
 `kmod/fl4/build.cmd` 会同时产出正式与只读探针两个 `.ko`；本轮两个都通过
 `e_flags 05000000 -> 05000200` 修复，装载前请先用探针确认 5 个站点 MATCH。
-

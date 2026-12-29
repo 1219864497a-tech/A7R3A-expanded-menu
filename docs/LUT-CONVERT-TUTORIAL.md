@@ -23,7 +23,7 @@
 | 需要 | 说明 |
 |---|---|
 | Windows 电脑 | 教程里的 `.cmd` 和 PowerShell 命令按 Windows 写 |
-| 本仓库 | 下面以 `D:\opencode\A7R3A-expanded-menu` 为例；换成你的实际路径 |
+| 本仓库 | 下面以 `C:\A7R3A-expanded-menu` 为例；换成你的实际路径 |
 | Python 3.8+ 与 numpy | 若 `python -c "import numpy"` 报错，先 `python -m pip install numpy` |
 | 一张 SD 卡 | 相机里用的那张；读卡器接到电脑上 |
 | 已装好扩展菜单的相机 | LUT 页在 `MENU → 第7大类 → 第3页` |
@@ -32,7 +32,7 @@
 `powershell` 回车）：
 
 ```powershell
-Set-Location 'D:\opencode\A7R3A-expanded-menu'
+Set-Location 'C:\A7R3A-expanded-menu'
 python --version
 python -c "import numpy; print('numpy', numpy.__version__)"
 ```
@@ -106,7 +106,7 @@ python -u tools\convert_cube_luts.py examples\lut-tutorial --out build\lut-tutor
 等待 1 秒左右，终端会出现类似：
 
 ```text
-[*] 找到 1 个 .cube： D:\opencode\A7R3A-expanded-menu\examples\lut-tutorial
+[*] 找到 1 个 .cube： C:\A7R3A-expanded-menu\examples\lut-tutorial
 [*] 开始转换（单进程批量）...
 [*] 扫描到 1 个 .cube 文件，开始 4 级 OKLab 联合拟合 (hw-cal)...
   [ 1/ 1] tutorial-warm.cube               [std  ] -> dE00=0.13 OKLab=0.08 skin=0.13
@@ -114,8 +114,8 @@ python -u tools\convert_cube_luts.py examples\lut-tutorial --out build\lut-tutor
 [OK] 转换完成并已通过相机格式校验
     look 数：1
     用时   ：0.3 秒（转换阶段 0.3 秒）
-    SD 文件：D:\opencode\A7R3A-expanded-menu\build\lut-tutorial-out\LUT\TutorialWarm.bin
-    解压包 ：D:\opencode\A7R3A-expanded-menu\build\lut-tutorial-out\TutorialWarm-sdcard.zip
+    SD 文件：C:\A7R3A-expanded-menu\build\lut-tutorial-out\LUT\TutorialWarm.bin
+    解压包 ：C:\A7R3A-expanded-menu\build\lut-tutorial-out\TutorialWarm-sdcard.zip
     SHA-256：48072bb9053197713b64fa16cd58d03427b35e8772b124a9eec8aad06ed3dc75
     下一步：把 ZIP 解压到 SD 卡根目录；若卡里已有其它 LUT 包，先移走以免超过 64 个。
 ```

@@ -1,15 +1,23 @@
-# A7R3A 一键固化使用与安全指南（小白版）
+# A7R3A 一键固化使用与安全指南
 
 > 适用：Sony **ILCE-7RM3A（A7R3A）fw1.00**、Windows 10/11、Python 3.8+。
 > 双击仓库根目录的 **`一键固化.cmd`**；它会自己申请管理员权限。
 > 本流程可以反复运行：首次安装、同版本重跑、升级旧 loader、修复残缺状态都用同一个入口。
+
+> **高风险警告：一键固化是持久化修改，不是普通插件注入。**
+> 它会写入相机 `nflasha10` 的 `/etc`（loader 与 `ld.so.preload`）以及 SD 卡的
+> `A7R3EXT\PERSIST`，改变相机启动链。刷写失败、断电、拔线、SD 卡异常、被其他程序占用
+> 或误操作都可能导致相机无法启动、启动循环、功能异常或失去保修。脚本虽会先做
+> `nflasha10` 全量备份并要求多次大写确认，但**不提供任何成功保证或数据/设备恢复保证**。
+> 请完整阅读本指南、确认电源稳定、并自行承担风险后再继续。只想临时体验插件，请使用
+> `一键注入.cmd`（纯 RAM，拔电池约 10 秒即恢复，不写 `/etc`）。
 
 ## 1. 准备清单
 
 - 相机开机，用**数据线直连电脑**，相机 `MENU → 设置 → USB连接 = 大容量存储`。
 - SD 卡可以插在**电脑读卡器**里，也可以**留在相机里**使用相机自己的原生大容量存储；
   后者要求 Windows 当前把相机认成 `USBSTOR` 并给出盘符（见下文“不拔 SD 卡”）。
-- `build\` 中要有本包三个已校验的二进制（见第 7 节），不要删除它们。
+- `prebuilt\oneclick-a7r3a-20261226\` 中要有本包三个已校验的二进制（见第 7 节），不要删除它们。
 - 不要在压缩包里直接双击，先把整个包完整解压。
 
 一键流程只操作这些位置：
@@ -24,7 +32,7 @@
 
 **绝对不会操作**：`nflashB0`、`nflashB1`、`nflasha5`、分区表、`/usr`、`/setting`，也不会调用 `erase`、`format`、`mount B..Z`。
 
-## 2. 首次固化（照做即可）
+## 2. 首次固化（高风险，请先确认）
 
 1. 双击 **`一键固化.cmd`**。
 2. 看风险提示，输入大写 **`AGREE`**。
@@ -94,7 +102,7 @@ python -u host\oneclick_persist_a7r3a.py --sd F:\ --skip-camera --yes
 - **新槽已暂存同包、还没冷启动验证**：识别为“待验证”，再次双击不会重复写第三份。
 - **另一槽有未验证内容但和本次包不同**：拒绝；先冷启动让 loader 完成一次验证。
 - **`STATE=TRYING`、STATE 损坏、清单/载荷校验失败、或有效旧槽没有 STATE 且内容不同**：
-  一律停止并保护现场，不自动覆盖。按《A7R3A-PERSIST-OPERATIONS.md》处理，不要格式化整张卡。
+  一律停止并保护现场，不自动覆盖；保留完整备份并冷启动后重试，不要格式化整张卡。
 - **存在 `DISABLE` 标记**：一键固化视为“用户要重新启用”，会仅删除该标记（这是写入 SD 的动作）。
 
 ### 升级/修复时怎么避免中途断电变砖
@@ -133,7 +141,7 @@ loader 不需要那个入口**。旧默认包 `addon_lut_zh_label.so`（2,132,59
 在管理员 PowerShell 中运行：
 
 ```powershell
-cd D:\opencode\A7R3A-expanded-menu
+cd <解压后的仓库目录>
 python -u host\oneclick_persist_a7r3a.py --plugin build\你的新插件.so
 ```
 
@@ -171,7 +179,7 @@ python -u host\oneclick_persist_a7r3a.py --uninstall
 
 只删除本工具在 `/etc` 的保留文件（`A7R3PRE.SO`、`ld.so.preload` 及其 `.NEW`/`.PREV` 临时文件）；
 之后相机回到原厂启动方式。`ld.so.preload` 含有陌生内容时会拒绝；遇到这种情况不要强行删，
-先查 `docs/A7R3A-PERSIST-OPERATIONS.md` 并保留完整备份。
+先保留完整备份并冷启动，确认原因后再处理。
 
 ### 5.3 其他情况
 
@@ -191,7 +199,7 @@ python -u host\oneclick_persist_a7r3a.py --uninstall
 | 提示 `备份后相机 /etc 状态发生变化` | 备份期间状态被其他操作改动，重新运行脚本让其重新检查 |
 | 提示 `df: applet not found` | A7R3A 的 BusyBox 没编入 df applet，脚本已自动跳过数值检查，靠 `.NEW` 写入校验保护活动文件；不是错误，不需要处理 |
 | 提示 `剩余空间不足` | 未写 `/etc`；备份并检查 nflasha10，不要擅自删系统文件 |
-| SD 处于 `TRYING` / STATE 无效 | 不要格式化；按《A7R3A-PERSIST-OPERATIONS.md》的恢复记录处理 |
+| SD 处于 `TRYING` / STATE 无效 | 不要格式化；保留完整备份，冷启动后重试，并确认旧槽内容与 STATE |
 | 相机 USB 不识别 | 确认数据线、相机开机；相机驱动未绑/未还原时运行 `python -u host\win_usb_driver.py status`（管理员） |
 | 提示 `0x054C:0x0336` 当前驱动为“无驱动”/ libusb 绑定失败 | 这是上一次失败后还原驱动的残留 Service Mode 节点。**拔掉 USB，关机并拔电池等 10 秒再装回**，开机让它回到正常大容量存储模式（`0x054C:0x0D99`），再重新双击一键固化；不要停在 0336 反复重试 |
 | 提示 `pnputil 安装 libusb-win32 1.2.7.3 失败`，错误码 `0x800B0109`（`2148204809`） | 随包 `.cat` 是 libwdi 的自签名目录文件，需要它的签名证书在本机 **Root / TrustedPublisher**。新机器按提示用随包 Zadig 2.8 手动绑一次；本机已修复证书信任（`Get-AuthenticodeSignature host\win_driver\drv\libusb-win32-1.2.7.3\ILCE-7RM3A.cat` 应为 `Valid`） |
@@ -220,8 +228,7 @@ python -u host\oneclick_persist_a7r3a.py --dry-run --yes --sd E:\
 
 -- 默认自动版 v2 loader 的 MD5：`1a2a70722635c77edf064b3deaf2a7b1`（相机侧回读用）。
   旧 EXEC/标签版 loader 的 MD5：`7038141014f5e53e17db63472002158a`。
-- 旧稳定插件 `build\addon_lut_zh.so`（2,038,912 B，`01b758…`）和旧 loader
-  `build\persist-loader\pin-d6ed0491-drivescan-20261223\...` 仍保留作备份；旧组合不会显示新标题。
+- 旧标签版插件保留在 `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`；旧组合不会显示新标题。
 -- 默认 loader 以实机成功的最终 d6ed0491 动态盘符扫描源码（commit `cefbad7`）为基，
   把等待 `CertificationLogo` 的 EXEC 触发改成自动就绪轮询（5 秒初始等待、1 秒间隔、300 秒上限、
   成功后 1.5 秒 settle）；动态盘符扫描仍只接受 `/dev/mmc*` FAT `0x03`，锁中毒立即停，
@@ -233,7 +240,6 @@ python -u host\oneclick_persist_a7r3a.py --dry-run --yes --sd E:\
   这条改名路径尚未在真实相机上验证。
 -- 三个产物任一大小/SHA-256 不符：脚本在写 SD 或相机之前就停止。
 -- 三个默认成品已放入 `prebuilt\oneclick-a7r3a-20261226\`；`SHA256SUMS.txt` 也列出
-  同样的校验值。首次备份用的小 helper 在 `build\persist-backup\`，若发压缩包请连同 `build\` 一起打包；
+  同样的校验值。运行时备份目录会在 `build\oneclick-backup-*` 生成，不属于仓库内容；
   缺文件时脚本会明确报错停止。
-- 参考：`docs\A7R3A-PERSIST-OPERATIONS.md`（旧实验记录/手工恢复背景）、
-  `docs\A7R3A-AUTOLOADER-DESIGN.md`（loader 设计）。本指南优先描述一键流程的当前行为。
+- 参考：`docs\A7R3A-AUTOLOADER-DESIGN.md`（loader 设计）。本指南优先描述一键流程的当前行为。

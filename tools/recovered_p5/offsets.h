@@ -2,7 +2,7 @@
  * tree was unavailable.  This is NOT the original P5 source.  Each value was
  * read from the old, fully linked, debug-symbol-bearing dist/addon_lut.so
  * while it was resident in memory / from instruction immediates; see
- * docs/P5_RECOVERY.md for the derivation and limitations.
+ * the generated offset table and Git history for the derivation and limitations.
  *
  * merge_port.py only consumes `#define NAME 0x...` values, so these entries
  * are enough to build the complete current source tree.

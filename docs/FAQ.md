@@ -35,7 +35,7 @@ winget install Python.Python.3.11
 | 提示 `没有检测到相机` | 换数据线 / 换 USB 口 / 关掉"此电脑"里打开的相机盘符 |
 | 提示 `ALREADY_LOADED` / `File exists` | 本次开机已经注入过。先跑 `test.ps1 -Quit`（会顺手删掉 `addon_live`），再重跑一次；仍然拦才**拔电池 10 秒**（只有真正断电才清 RAM） |
 | `ModuleNotFoundError: No module named 'usb'` | 用的是便携/嵌入式 Python：它的 `pythonXY._pth` 会忽略 `PYTHONPATH`。`test.ps1` 现在会自动补好（同目录留 `.bak`）；也可手动把 `.toolchain`、`host`、`host\vendor` 三行写进 `_pth` |
-| 菜单出来了、方向键能选，但**点屏幕没反应** | 先看相机日志里有没有 `SDK_MT_EN`（每秒一条）：没有 = 后台线程没在跑；有但没有 `SDK_MTOUCH_TAP` = 钩子被旧副本顶掉了（多半二次注入过）。排查步骤见 [ISSUE-TOUCH-V132.md](ISSUE-TOUCH-V132.md) |
+| 菜单出来了、方向键能选，但**点屏幕没反应** | 先看相机日志里有没有 `SDK_MT_EN`（每秒一条）：没有 = 后台线程没在跑；有但没有 `SDK_MTOUCH_TAP` = 钩子被旧副本顶掉了（多半二次注入过）。先卸载并冷启动，再重新注入；仍复现请带上日志反馈 |
 | 想换一份 `.so` / 回退到能用的版本 | `test.ps1 -OneClick -Build v11-lut`（已知可用的 V1.1 LUT 版，随包）；`-Build release` 用来对照"是不是 LUT 那层的问题" |
 | `[!] FL4 内核模块未加载` | 菜单照常可用，只是 LUT 页无效；原因看 dmesg 里的 `a7r3_fl4:` 行 |
 | LUT 页是灰的 | 内核模块没装，或注入顺序反了：冷启动后重跑 `一键注入.cmd` |
