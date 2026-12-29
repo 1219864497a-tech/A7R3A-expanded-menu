@@ -40,14 +40,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "persist"))
 import persist_sd_layout as L  # noqa: E402
 
-# 2026-12-28: default plugin is now the current auto-loaded build (SA2 + classic
-# focus bracket + menu/touch optimizations).  The old label-enabled
-# addon_lut_zh_label.so stays in the pack as a rollback variant; --plugin still
-# lets an advanced user supply another build.
+# 2026-12-29: default plugin is the current auto-loaded build (touch/mask fixes
+# + trimmed 5-page menu).  The old label-enabled addon_lut_zh_label.so stays in
+# the pack as a rollback variant; --plugin still lets an advanced user supply
+# another build.
 ONECLICK_PACK = ROOT / "prebuilt" / "oneclick-a7r3a-20261226"
 PLUGIN_DEFAULT = ONECLICK_PACK / "addon_lut.so"
-PLUGIN_SIZE = 2326724
-PLUGIN_SHA256 = "691a6450f08b2f1aac47c64ef6b388abddb5f87feb2af98dd5ef06e1198b3a93"
+PLUGIN_SIZE = 2298164
+PLUGIN_SHA256 = "ff9b864d08cffc099b4a3fb2b761ec7f95deba3c0dd896bc5906b29700315fc1"
 
 FL4_DEFAULT = ONECLICK_PACK / "a7r3_fl4_r3a.ko"
 FL4_SIZE = 34652

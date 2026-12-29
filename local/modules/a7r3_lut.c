@@ -1297,7 +1297,7 @@ static int try_read_sd_dir(char drive, const char *subdir, unsigned *out_len)
     unsigned added = 0u;
 
     if (acquire_drive(drive, &drv, &mutex_id, &fs_type) != 0)
-        return -1;
+        return -2;   /* drive unusable: caller must not call get_drv again */
 
     {
         const char *dev_name = (const char *)drv + 0x954;
@@ -1479,6 +1479,14 @@ static int try_load_bundle_internal(int prefer_sd)
                     ((unsigned long)(unsigned char)('A' + d_idx) << 24) |
                     ((unsigned long)(unsigned char)dirs[dir_i][0] << 16) |
                     ((unsigned long)(unsigned)(n & 0xffff)));
+                if (n == -2) {
+                    /* The drive has no usable object.  Issue #4: a second
+                     * get_drv() on the same drive can block the worker
+                     * forever, so skip its other directory and move on. */
+                    a7r3_log_hex("SDK_LUT_DRIVE_SKIP=",
+                                 (unsigned long)(unsigned char)('A' + d_idx));
+                    break;
+                }
                 if (n > 0)
                     got += (unsigned)n;
             }

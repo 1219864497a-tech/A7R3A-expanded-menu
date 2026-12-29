@@ -1,15 +1,15 @@
 A7R3A 拓展菜单
-版本：V1.82（V1.82 + v2.4.4 同步 + SA2 + 经典对焦包围 + 触摸优化）
+版本：V1.82（V1.82 + v2.4.4 同步 + SA2 精简菜单 + 经典对焦包围 + 触摸/遮罩修复）
 项目名：A7R3A-拓展菜单（A7R3A Expanded Menu）
 性质：纯 RAM 注入 · 低风险 · 未固化（不写 Flash，拔电池即完全恢复）
 适用：ILCE-7RM3A（A7R3A），fw 1.00 / build 37161_01.2021032401
 日期：2026-12-29
 作者：A7R3A port（基于 Kevin2651486613/a7r3-ram-extension-menu，MIT/GPL-3.0）
 
-当前统一构建（2026-12-28 构建，2026-12-29 实机测试中）
+当前统一构建（2026-12-29 重建，2026-12-29 实机验证）
   发布件（以仓库文件与 SHA256SUMS 为准）：
   - prebuilt\oneclick-a7r3a-20261226\addon_lut.so
-    2,326,724 B，SHA-256 691A6450F08B2F1AAC47C64EF6B388ABDDB5F87FEB2AF98DD5EF06E1198B3A93
+    2,298,164 B，SHA-256 FF9B864D08CFFC099B4A3FB2B761EC7F95DEBA3C0DD896BC5906B29700315FC1
   - prebuilt\oneclick-a7r3a-20261226\a7r3_fl4_r3a.ko
     34,652 B，ABI 3，SHA-256 A54701B4AEADFBA4928A505A352E43718741CA1F2625ECAF10C5362D1DE83978
     （必须冷启动后加载，且先于 addon）
@@ -20,9 +20,11 @@ A7R3A 拓展菜单
   - V1.82 LUT 细节完整栈（FL4 ABI3）及 v2.4.4 默认值/恢复后 latch 清零
   - 屏幕校色 9 轴升级（opt-in）
   - SFX v2.2 加固、34 个自定义快门 WAV（SD 上限 63 + 内置 1）
-  - SA2 拍摄辅助（EV/LUT 包围、延时摄影、EV Hold、SD 参数记忆、焦点记忆 A/B、定时 B 门 HDR）
-  - 经典对焦包围（默认第 4 页第 1 行）与直驱对焦包围（opt-in 第 6 页）
-  - 触摸优化（120x50 返回区、单次 MENU、触摸去重、LUT 自动扫描限定）
+  - SA2 拍摄辅助（延时摄影、EV Hold、SD 参数记忆、定时 B 门 HDR；焦点记忆 A/B 与包围曝光已从菜单移除）
+  - 经典对焦包围（默认第 4 页第 1 行）与 B门选项（B门 14-bit RAW + 定时 B 门 HDR）
+  - 触摸优化（120x50 返回区、单次 MENU、触摸去重、10px 滑动位移阈值、LUT 自动扫描限定）
+  - 画幅遮罩只需 /tmp_bt/addon_grid 一个门；菜单固定 5 页、五页标题统一为“拓展菜单”
+  - 已删除直驱对焦包围第 6 页、4:3 空操作遮罩项、旧独立 opt-in 门和 LCD60 探针
   - 国行自动触发持久化 loader 的一键固化默认 pin
 
   实机验证状态：见 docs/DEVICE-VERIFIED.md。

@@ -1,61 +1,89 @@
 # 实机验证记录（A7R3A / ILCE-7RM3A，fw 1.00 build 37161_01.2021032401）
 
-> **状态：中间记录（2026-12-29 修复前基线）**  
+> **状态：2026-12-29 最终构建已实机验证。**
 > 本文件是实机验证状态的唯一事实来源。只有“屏幕/声音/镜头动作”被用户确认，
 > 或对应日志/文件证据被明确读取并记录，才算已验证；日志标记不能替代视觉/听觉确认。
-> 最终修复构建与 B1–B5 补测完成后会更新本文件。
 
 ## 构建与测试对象
 
 | 项 | 值 |
 |---|---|
 | 测试日期 | 2026-12-29 |
-| addon | `prebuilt/oneclick-a7r3a-20261226/addon_lut.so`，2,326,724 B，SHA-256 `691A6450F08B2F1AAC47C64EF6B388ABDDB5F87FEB2AF98DD5EF06E1198B3A93` |
-| FL4 | `prebuilt/oneclick-a7r3a-20261226/a7r3_fl4_r3a.ko`，34,652 B，ABI 3，SHA-256 `A54701B4AEADFBA4928A505A352E43718741CA1F2625ECAF10C5362D1DE83978`（冷启动后先于 addon 加载） |
+| 最终 addon | `prebuilt/oneclick-a7r3a-20261226/addon_lut.so`，2,298,164 B，SHA-256 `FF9B864D08CFFC099B4A3FB2B761EC7F95DEBA3C0DD896BC5906B29700315FC1` |
+| FL4 | `prebuilt/oneclick-a7r3a-20261226/a7r3_fl4_r3a.ko`，34,652 B，ABI 3，SHA-256 `A54701B4AEADFBA4928A505A352E43718741CA1F2625ECAF10C5362D1DE83978`（冷启动 5/5 加载成功） |
 | 自动 loader | `prebuilt/oneclick-a7r3a-20261226/a7r3_auto_preload_cn.so`，225,952 B，SHA-256 `DD718A0EEFB5E8FEEC99C1EE43AC68D7982FB24192FC09E1231988B4F9D50B14` |
-| 证据来源 | 相机 `/tmp_bt/addon.log` 的有界读取 + 用户对屏幕/声音/动作的确认；本轮未读 SD 卡 |
+| 注入配置 | `-Gates lut,grid,lutdetail,fnswipe,dcal`，FL4 5/5，`SDK_INSTALL_MASK=0x7f`，`SDK_INSTALL_COMPLETE`，`SDK_MT_EN=0x1` |
+| 证据来源 | 相机 `/tmp_bt/addon.log` 有界读取 + 用户对屏幕/声音/镜头动作的确认；本轮未从 PC 读取 SD 卡文件 |
 
-## 默认配置（gates=`lut`）
-
-| 项目 | 结果 | 证据 |
-|---|---|---|
-| 菜单 5 页结构、第 4/5 页项目、经典对焦包围子菜单、版本 V1.82 | 已验证 | 用户确认；无第 6 页/直驱项（该构建默认隐藏） |
-| 经典对焦包围实拍 3 张并回起点 | 已验证 | 用户确认成功；日志出现两次 `SDK_FB_FINISH`，无 FAULT |
-| 快门音效 | 已验证（范围见备注） | SD 识别 34 个 WAV；用户确认列表/9 个中文别名/试听/快门播放正常；日志 `SDK_SFX_SD_CNT=0x22`、多次 `SDK_SFX_PLAY`/`SDK_SFX_TRIG` |
-| 焦点记忆 A/B | 用户反馈“应该正常” | 未做逐项详细记录 |
-| 经典对焦包围与 SA2 互斥 | 用户反馈“回到 menu 会自动退出当前拍摄任务，可接受” | 非逐项日志验证 |
-| 定时 B 门 HDR | 已验证 | 用户确认正常 |
-| B1 EV Hold | **未测** | 待补测 |
-| B2 EV 包围 | **未测** | 待补测 |
-| B3 LUT 包围 | **未测** | 待补测 |
-| B4 延时摄影 | **未测** | 待补测 |
-| B5 SD 参数记忆 | **未测** | 待补测 |
-
-## opt-in 配置
+## 菜单与核心功能（最终布局）
 
 | 项目 | 结果 | 证据 |
 |---|---|---|
-| LUT 细节 | 已验证 | 需先在「SD 卡 LUT 包」/「LUT 风格」中选中 look，才会从灰色变为可用；选中后用户确认正常。日志 `SDK_LUT_SEL=0x10/0xf/0x11`、`SDK_LUT_DETAIL_RESET=1`、`SDK_LUT_DETAIL=0x200`，改 Level 有 `SDK_LUT_DETAIL_LEVEL` 变化 |
-| 屏幕校色（dcal） | 已验证（部分） | 用户反馈“B11 正常”；4 页菜单/9 轴/蓝增益/Fn 对比等，未逐项记录数值 |
-| Fn 上下滑（`addon_fnswipe`） | 已验证 | 门开启时用户确认正常（B12） |
-| 画幅遮罩 | **部分验证 / 有缺陷** | 仅开 `addon_grid`（或再开 griddraw/griddraw2）时切换无效果；同时开启 `grid,griddraw,griddraw2,gd1,gd2,gd3` 后用户确认正常（日志 `SDK_MASK_RATIO/STYLE` 有变化、`SDK_MASK_APPS` 非 0）。隐藏调试门是待修复问题 |
-| 直驱对焦包围（`addon_sa_dof`，第 6 页） | 用户确认正常 | 未给出镜头/序列细节日志；默认隐藏 |
-| 国行自动 loader / 一键固化 | 沿用 2026-12-28 历史用户确认 | 本轮未重新验证 |
+| 固定 5 页、五页标题统一「拓展菜单」 | 已验证 | 用户在最终菜单布局构建上逐项确认；第 1 页 EV 长按调曝光在 EV 屏蔽下方，第 5 页为 参数自动保存 / 立即保存 / 插件版本 |
+| 第 4 页：经典对焦包围 / B门选项 / 延时摄影间隔定时 / 拍摄进度小窗 / 停止当前拍摄任务 | 已验证 | 用户确认全部正常；「B门选项」二级菜单同时包含 B门 14-bit RAW 与 定时 B 门 HDR，两项均可进入/切换 |
+| 已删除项确实不在菜单 | 已验证 | 用户确认无焦点记忆 A/B、包围曝光·胶片包围、恢复拍摄辅助默认参数、第 5 页重复 EV 屏蔽、直驱对焦包围第 6 页、4:3 遮罩项 |
+| 触摸滑动不误触 | 已验证 | 用户在触控修复构建上确认：滑页正常、轻点/进入/返回/Fn 触摸正常；最终构建保留同一 10px 位移阈值代码（`local/modules/a7r3_touch_judge.h`） |
+| 画幅遮罩（只开 `addon_grid`） | 已验证 | 用户确认无 4:3 选项，1:1 / 2.35:1 与半透明/纯黑/仅框线可实际显示并可关闭，无冻结；最终构建仍只需 `/tmp_bt/addon_grid` |
+| LUT 细节（opt-in） | 已验证 | 用户确认正常；需先选中 LUT look 才会从灰显变可用 |
+| 屏幕校色（dcal，opt-in） | 已验证 | 用户确认菜单/9 轴/蓝增益/Fn 对比等正常（未逐项记录数值） |
+| Fn 上下滑（opt-in） | 已验证 | 门开启时用户确认正常 |
+| 经典对焦包围 | 已验证 | 实拍 3 张并回到起点；用户确认成功 |
+| 定时 B 门 HDR | 已验证 | 用户确认正常（最终构建并入 B门选项） |
+| 快门音效 | 已验证 | SD 识别 34 个 WAV；用户确认列表/中文别名/试听/快门播放正常；日志 `SDK_SFX_SD_CNT=0x22` |
+| 相册显示增强 / STAPLE / 5GHz WiFi / UI60 / 双显 / EV 屏蔽 | 已验证 | 菜单与原有功能正常（用户最终布局确认）；5GHz 为旧版六档选择器，见下方“上游 5G 差异” |
+| B1 EV Hold | 已验证 | 用户按 B1 清单确认正常；最终布局移到第 1 页 EV 屏蔽下方，用户确认正常 |
+| B2 EV 包围 | 已验证后按用户要求删除 | 用户确认正常；随后从菜单删除（不再提供） |
+| B3 LUT 包围 | 已验证后按用户要求删除 | 用户确认正常；随后从菜单删除（不再提供） |
+| B4 延时摄影间隔定时 | 已验证 | 用户确认正常；最终布局保留在第 4 页 |
+| B5 SD 参数记忆 | 已验证（用户确认） | 用户确认自动保存/立即保存正常；**未从 PC 读取 `A7R3EXT\CONFIG.CFG` 文件复核** |
+| 国行自动 loader / 一键固化 | 沿用 2026-12-28 历史用户确认 | 本轮未重新执行一键固化 |
 
-## 已知问题（待修复/回归）
+## 远端 issue #4（单卡 LUT 扫卡死锁）验证
 
-1. **触摸滑动误触菜单项**：滑动有概率被当作点击进入菜单项。根因方向：`a7r3_menu_touch.c`
-   的 tap 轮询只对竖向 swipe 做了分支，其他带位移触摸抬起仍进入 `process_one_tap()`。
-2. **画幅遮罩按文档开启方式无效**：源码要求 `griddraw`、`griddraw2`、`gd1`、`gd2`、`gd3`
-   等隐藏调试门，README 却宣称只开 `addon_grid`。
+最终构建已包含并实机验证 issue #4 的剩余修复：
 
-## 未验证 / 环境缺口
+- 扫描从 A: 开始并遵循挂载掩码；`try_read_sd_dir()` 在 acquire 失败时返回 `-2`，外层打印
+  `SDK_LUT_DRIVE_SKIP` 并跳过同一盘符的第二个目录，不再对无驱动对象的盘符二次 `get_drv`；
+- 安装顺序改为 BULB14 / STAPLE / 5GHz 先于 LUT 扫卡；
+- `tools/addon_log.py` 增加 LUT 安装未返回的 FAIL 判定和 worker 未启动的 WARN。
 
-- **B1–B5 全部未测**（见上表）。
-- **SD 卡核验未做**：照片数量、`A7R3EXT\CONFIG.CFG`、`SHUTTER_SFX` 文件未从卡上复核。
-- 离线测试（2026-12-29 修复前）：600 项，15 failures / 5 errors / 2 skipped。
-  - 5 个失败缺 `numpy`（`convert_cube_luts`）。
-  - 其余为缺 gitignored 的 `build/` 探测/冒烟产物或 Windows 平台差异，不能当作代码回归。
-  - C 生命周期 `tests/test_lifecycle.c` 通过；`local/a7r3a_entry.c` 语法检查通过；
-    `kmod/fl4/fl4.c` 在 Windows MinGW 下的 `_Static_assert` 布局检查失败（Ubuntu CI 才可，环境限制）。
-  - `tools/check_release_hashes.py` 通过；PowerShell 脚本 BOM/语法检查通过。
+本轮实机日志（最终构建，卡片在 B:、A: 不可用；打开第 7 类触发自动扫描）：
+
+```
+SDK_LUT_DRIVES=0x3
+SDK_LUT_TRY=0x41004c
+SDK_LUT_DRV=0x41000001
+SDK_LUT_MUT=0x410004
+SDK_LUT_TRY_RET=0x414cfffe
+SDK_LUT_DRIVE_SKIP=0x41
+SDK_LUT_TRY=0x42004c
+SDK_LUT_DRV=0x42000001
+SDK_LUT_MUT=0x420003
+SDK_LUT_PACK=0xc40
+SDK_LUT_TRY_RET=0x424c0040
+SDK_LUT_TRY=0x42005a
+SDK_LUT_TRY_RET=0x425affff
+SDK_LUT_LOADED=0x40cf565e
+SDK_LUT_PACKNUM=0x2
+SDK_LUT_AUTOSCAN_OK=0x40
+SDK_MT_EN=0x1
+```
+
+同时存在 `SDK_NEW_LUT_BEFORE`/`SDK_NEW_LUT_AFTER`、`SDK_BULB14_READY=0x10000`、
+`SDK_STAPLE_READY=0x10000`、`SDK_WIFI5G_READY=0x10000`，无 `SDK_FAULT`。用户在相机屏幕上确认
+**LUT 列表正常显示、不是整页置灰**。本轮未单独测试“完全无卡”和“双卡”场景。
+
+## 已知限制 / 未验证项
+
+- 未从 PC 读取 SD 卡：照片数量、`A7R3EXT\CONFIG.CFG`、`SHUTTER_SFX` 文件未做文件级复核。
+- 一键固化/自动 loader 未在本轮重新实机验证，沿用历史确认。
+- 5GHz WiFi 仍是旧版六档选择器：上游 Kevin `origin/main` 的新版 `74f2837` 还包含
+  SDIO TXGLOM/RXCHAIN、1024×680@30fps HD 图传、TCP 调优，需要 A7R3A 专属
+  `libInfraStreamingServer` 偏移与 kmod 二进制补丁；本仓库**尚未移植**。
+- 离线测试（2026-12-29 最终树）：611 项，15 failures / 5 errors / 1 skipped。
+  - 5 个失败缺 `numpy`（`test_convert_cube_luts`）。
+  - 其余为缺 gitignored 的 `build/` 探测/冒烟产物或 Windows 平台差异，和修复前基线同类，
+    不是本轮代码回归；新增的触摸/菜单/issue #4 测试均通过。
+  - C 生命周期 `tests/test_lifecycle.c` 通过；`tools/check_release_hashes.py` 通过；
+    `test.ps1`/`build.ps1` PowerShell 语法解析 0 error；完整 addon 构建强未定义符号 0。
+  - `kmod/fl4/fl4.c` 的 Windows MinGW `_Static_assert` 布局检查仍受环境限制（Ubuntu CI 才可）。

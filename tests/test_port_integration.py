@@ -149,6 +149,21 @@ class LutFixes(unittest.TestCase):
         self.assertIn("if (!(drives & (1u << (unsigned)d_idx)))", lut)
         self.assertIn("return g_lut_installed;", lut)
 
+    def test_issue4_no_second_get_drv_on_unusable_drive_and_safe_install_order(self) -> None:
+        lut = read("local/modules/a7r3_lut.c")
+        self.assertIn("return -2;   /* drive unusable: caller must not call get_drv again */", lut)
+        self.assertIn('a7r3_log_hex("SDK_LUT_DRIVE_SKIP="', lut)
+        scan = lut.split("if (!found && g_fsys_mount_drives) {", 1)[1].split(
+            "if (!found && try_load_ram_packs", 1)[0]
+        self.assertIn("for (d_idx = 0; d_idx < 26; d_idx++)", scan)
+        self.assertIn("if (n == -2) {", scan)
+        self.assertIn("break;", scan)
+        self.assertIn("if (!(drives & (1u << (unsigned)d_idx)))", scan)
+        entry = read("local/a7r3a_entry.c")
+        self.assertLess(entry.index("a7r3_bulb14_install()"), entry.index("a7r3_lut_install()"))
+        self.assertLess(entry.index("a7r3_staple_track_install()"), entry.index("a7r3_lut_install()"))
+        self.assertLess(entry.index("a7r3_wifi5g_install()"), entry.index("a7r3_lut_install()"))
+
     def test_first_open_of_pack_list_rescans_and_clamps(self) -> None:
         tab = read("local/modules/a7r3_native_tab7.c")
         block = tab.split("if (node == NODE_LUT_PACK) {", 1)[1].split(
@@ -217,7 +232,7 @@ class DisplayCalibrationPort(unittest.TestCase):
         self.assertIn('#include "a7r3_display_cal.h"', tab)
         self.assertIn("#define PROC_ID_EXT_DCAL_SUBMENU     0x7f2f", tab)
         self.assertIn("#define PROC_ID_EXT_DCAL_RESET       0x7f37", tab)
-        self.assertRegex(tab, r"#define\s+PROC_ID_EXT_MAX\s+0x7f72\b")
+        self.assertRegex(tab, r"#define\s+PROC_ID_EXT_MAX\s+0x7f73\b")
         self.assertIn("is_dcal_proc(proc_id) && !a7r3_display_cal_is_ready()", tab)
         self.assertIn("a7r3_display_cal_set_param(A7R3_DCAL_PARAM_TEMP", tab)
         self.assertIn("case PROC_ID_EXT_DCAL_RESET:", tab)
@@ -245,9 +260,9 @@ class FrameMaskSubmenuPort(unittest.TestCase):
         tab = read("local/modules/a7r3_native_tab7.c")
         self.assertIn("#define PROC_ID_EXT_MASK_SUBMENU     0x7f24", tab)
         self.assertIn("DECL_SUBMENU_ITEM(g_sub_mask_root, STR_SYN_MASK_T, STR_SYN_MASK_G, PROC_ID_EXT_MASK_SUBMENU)", tab)
-        self.assertIn("zero_node(&g_p2_nodes[5], node_vptr, g_sub_mask_page_ptrs, 1, &g_sub_mask_root_props);", tab)
+        self.assertIn("zero_node(&g_p2_nodes[4], node_vptr, g_sub_mask_page_ptrs, 1, &g_sub_mask_root_props);", tab)
         self.assertIn("zero_node(&g_sub_mask_nodes[0], node_vptr, g_mask_mode_ptrs, 3, &g_p2_mask_props);", tab)
-        self.assertIn("zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 6, &g_page2_props);", tab)
+        self.assertIn("zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 5, &g_page2_props);", tab)
         self.assertIn("proc_id == PROC_ID_EXT_MASK_SUBMENU", tab)
         self.assertIn("a7r3_frame_mask_is_ready()", tab)
         self.assertIn("WEAK int  a7r3_frame_mask_is_ready(void) { return 0; }", read("local/a7r3a_stubs.c"))
@@ -334,14 +349,14 @@ class EvDialPort(unittest.TestCase):
 
     def test_ev_hold_menu_row_wired_to_real_module_and_shield(self) -> None:
         tab = read("local/modules/a7r3_native_tab7.c")
-        # SA2 moved the row to the dedicated page 5 "操控与记忆" submenu.
+        # EV Hold sits directly under the EV-shield row on page 1.
         self.assertRegex(tab, r"#define\s+PROC_ID_EXT_EV_HOLD_KEY\s+0x7f60\b")
         self.assertIn(
             "DECL_TOGGLE_ITEM(g_ev_hold_row,  STR_SYN_EV_HOLD_T,    STR_SYN_EV_HOLD_LIVE, PROC_ID_EXT_EV_HOLD_KEY)",
             tab,
         )
         self.assertIn(
-            "zero_node(&g_p5_nodes[0], node_vptr, g_ev_hold_opt_ptrs, A7R3_EV_HOLD_COUNT, &g_ev_hold_row_props);",
+            "zero_node(&g_p1_nodes[1], node_vptr, g_ev_hold_opt_ptrs, A7R3_EV_HOLD_COUNT, &g_ev_hold_row_props);",
             tab,
         )
         self.assertIn("case PROC_ID_EXT_EV_HOLD_KEY:", tab)
@@ -381,9 +396,9 @@ class RemovedExperimentalFeatures(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertNotIn(needle, tab)
         self.assertIn("zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 5, &g_tab7_props);", tab)
-        # Progress-window toggle moved to page 5 instead of disappearing.
+        # Progress-window toggle stays on page 4 instead of disappearing.
         self.assertIn(
-            "zero_node(&g_p5_nodes[2], node_vptr, g_sa_prog_opt_ptrs, 2, &g_sa_prog_row_props);",
+            "zero_node(&g_p4_nodes[1], node_vptr, g_sa_prog_opt_ptrs, 2, &g_sa_prog_row_props);",
             tab,
         )
 
@@ -394,6 +409,31 @@ class RemovedExperimentalFeatures(unittest.TestCase):
         self.assertIn("DECL_OPT_REC(g_opt_mask_m2, STR_SYN_MASK_11,      STR_SYN_MASK_G, 0u, 0u, 2u)", tab)
         self.assertIn("DECL_OPT_REC(g_opt_mask_m3, STR_SYN_MASK_235,     STR_SYN_MASK_G, 0u, 0u, 3u)", tab)
         self.assertIn("static struct cmn_setting_node g_mask_mode_nodes[3];", tab)
+
+    def test_trimmed_menu_layout_and_bulb_submenu(self) -> None:
+        tab = read("local/modules/a7r3_native_tab7.c")
+        for needle in ("g_sa_sub_fm", "g_sa_fm_sava", "g_sa_sub_brk",
+                       "g_sa_brk_mode_row", "g_p5_evsh_row", "g_sa_reset_row"):
+            with self.subTest(needle=needle):
+                self.assertNotIn(needle, tab)
+        self.assertIn("static struct cmn_setting_node g_p1_nodes[6];", tab)
+        self.assertIn("static struct cmn_setting_node g_p2_nodes[5];", tab)
+        self.assertIn("static struct cmn_setting_node g_p4_nodes[3];", tab)
+        self.assertIn("static void *g_p4_ptrs[5] = {", tab)
+        self.assertIn("    &g_sub_fb_root, &g_sub_bulb_root, &g_p4_nodes[0],", tab)
+        self.assertIn("static struct cmn_setting_node g_p5_nodes[3];", tab)
+        self.assertIn("zero_node(&g_page_nodes[4], node_vptr, g_p5_ptrs, 3, &g_page5_props);", tab)
+        self.assertIn("zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 5, &g_page4_props);", tab)
+        self.assertIn("zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 5, &g_page2_props);", tab)
+        # Version row moved from page 2 to page 5.
+        self.assertIn("zero_node(&g_p5_nodes[2], node_vptr, NULL, 0, &g_p2_ver_props);", tab)
+        self.assertIn("zero_node(&g_p2_nodes[4], node_vptr, g_sub_mask_page_ptrs, 1, &g_sub_mask_root_props);", tab)
+        # B门选项 = BULB 14-bit RAW + timed BULB HDR submenu.
+        self.assertIn("DECL_SUBMENU_ITEM(g_sub_bulb_root, STR_SYN_BULB_OPT_SUB_T, STR_SYN_BULB_OPT_SUB_G,", tab)
+        self.assertIn("zero_node(&g_sub_bulb_nodes[0], node_vptr, g_bulb_opt_ptrs, 2, &g_p1_bulb_props);", tab)
+        self.assertIn("zero_node(&g_sub_bulb_nodes[1], node_vptr, g_sub_sa_tb_page_ptrs, 1, &g_sa_sub_tb_props);", tab)
+        self.assertIn('case STR_SYN_BULB_OPT_SUB_T:   return "B门选项";', tab)
+        self.assertIn("PROC_ID_EXT_BULB_OPT_SUBMENU 0x7f73", tab)
 
 
 class FrameMaskDrawFixPort(unittest.TestCase):

@@ -211,6 +211,20 @@ class AddonLogVerdictTests(unittest.TestCase):
         self.assertEqual(rc, 1, text)
         self.assertIn("SDK_INSTALL_COMPLETE missing", text)
 
+    def test_stuck_lut_install_is_fail_even_with_complete(self):
+        rc, text = self.verdict([
+            "SDK_A7R3A_PORT_ALIVE",
+            "SDK_PREFLIGHT_BAD=0x0",
+            "SDK_PF_BAD=0x0",
+            "SDK_INSTALL_MASK=0x7f",
+            "SDK_TAB7_INSTALLED=0x1",
+            "SDK_NEW_LUT_BEFORE",
+            "SDK_LUT_TRY=0x42004c",
+            "SDK_INSTALL_COMPLETE",
+        ])
+        self.assertEqual(rc, 2, text)
+        self.assertIn("SDK_NEW_LUT_AFTER missing", text)
+
     def test_clean_quit_and_partial_gate_are_not_admission_passes(self):
         base = [
             "SDK_A7R3A_PORT_ALIVE",

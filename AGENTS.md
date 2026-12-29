@@ -5,9 +5,10 @@
 
 ## 当前构建与验证
 
-- 当前统一发布件：`prebuilt/oneclick-a7r3a-20261226/addon_lut.so`，2,326,724 B，SHA-256 `691A6450F08B2F1AAC47C64EF6B388ABDDB5F87FEB2AF98DD5EF06E1198B3A93`。
+- 当前统一发布件：`prebuilt/oneclick-a7r3a-20261226/addon_lut.so`，2,298,164 B，SHA-256 `FF9B864D08CFFC099B4A3FB2B761EC7F95DEBA3C0DD896BC5906B29700315FC1`。
 - 配套内核模块：`prebuilt/oneclick-a7r3a-20261226/a7r3_fl4_r3a.ko`，34,652 B，ABI 3，SHA-256 `A54701B4AEADFBA4928A505A352E43718741CA1F2625ECAF10C5362D1DE83978`（必须冷启动后加载，先于 `.so`）。
-- 该构建合并了 v2.4.4 LUT 细节、SA2 拍摄辅助、经典对焦包围、触摸优化、34 个自定义快门 WAV（63 槽）及国行自动 loader 的固化配置。
+- 该构建合并了 v2.4.4 LUT 细节、SA2 拍摄辅助（精简后保留延时摄影 / EV Hold / SD 参数记忆 / 定时 B 门 HDR）、经典对焦包围、B门选项（14-bit RAW + 定时 B 门 HDR）、触摸/遮罩修复、34 个自定义快门 WAV（63 槽）及国行自动 loader 的固化配置。
+- 2026-12-29 菜单精简：固定 5 页、标题统一「拓展菜单」；EV 长按调曝光移到第 1 页 EV 屏蔽下方，版本信息移到第 5 页；删除焦点记忆 A/B、包围曝光·胶片包围、恢复拍摄辅助默认参数、第 5 页重复 EV 屏蔽、直驱对焦包围第 6 页、4:3 空操作遮罩项、旧独立 opt-in 门（addon_evdial/addon_config/addon_focus）和 LCD60 探针。画幅遮罩只需 `/tmp_bt/addon_grid`，触摸滑动超过 10px 不再当点击。
 - **实机验证状态以 `docs/DEVICE-VERIFIED.md` 为唯一事实来源**；日志只是证据，不能替代屏幕/声音/镜头动作的用户确认。
 - 架构与版本细节见 `README.md`、`docs/PORT-V1.82-CANDIDATE.md`、`docs/PORT-V2.4.4-20261228.md`、`docs/SA2-PORT-20261228.md`、`docs/TOUCHFIX-MERGE-20261228.md`。
 - 本仓库通常**无法单独重建发布用 `.so`**：需要外部 P5 源码树、从自有相机提取的 sysroot glibc、`libcompiler_rt_pic.a` 与 zig。`sysroot/*.so` 已被 `.gitignore` 忽略，不得提交。

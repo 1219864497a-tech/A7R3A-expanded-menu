@@ -124,9 +124,9 @@ python -u host\oneclick_persist_a7r3a.py --sd F:\ --skip-camera --yes
 
 ## 4. 升级/更换插件包（高级用户）
 
-2026-12-28 起，双击运行的默认包是 `prebuilt\oneclick-a7r3a-20261226\addon_lut.so`
-（2,326,724 B，SHA-256 `691A6450…8B3A93`），即当前最新构建：含 SA2、经典对焦包围、
-菜单与触摸优化。它不带原生 resource-id 的「认证标识 → 一键固化」改名钩子；**自动触发版
+2026-12-29 起，双击运行的默认包是 `prebuilt\oneclick-a7r3a-20261226\addon_lut.so`
+（2,298,164 B，SHA-256 `FF9B864D…315FC1`），即当前最新构建：含精简 5 页菜单、
+SA2、经典对焦包围、B门选项与触摸/遮罩修复。它不带原生 resource-id 的「认证标识 → 一键固化」改名钩子；**自动触发版
 loader 不需要那个入口**。旧默认包 `addon_lut_zh_label.so`（2,132,592 B，`5c80f41a…`，按
 原生 ID 改名 + 相册滑动手势修复）仍留在包内，可作回退或旧 EXEC/标签组合使用。
 若要换一个已构建好的插件，
@@ -212,7 +212,7 @@ python -u host\oneclick_persist_a7r3a.py --dry-run --yes --sd E:\
 
 | 文件 | 大小 | SHA-256 |
 |---|---:|---|
-| `prebuilt\oneclick-a7r3a-20261226\addon_lut.so`（**默认**，2026-12-28 最新构建：SA2 + 经典包围对焦 + 菜单/触摸优化 + 34 个自定义快门音源支持） | 2,326,724 | `691a6450f08b2f1aac47c64ef6b388abddb5f87feb2af98dd5ef06e1198b3a93` |
+| `prebuilt\oneclick-a7r3a-20261226\addon_lut.so`（**默认**，2026-12-29 最新构建：触摸/遮罩修复 + 精简 5 页菜单 + SA2/经典包围对焦 + 34 个自定义快门音源支持） | 2,298,164 | `ff9b864d08cffc099b4a3fb2b761ec7f95deba3c0dd896bc5906b29700315fc1` |
 | `prebuilt\oneclick-a7r3a-20261226\a7r3_fl4_r3a.ko`（ABI3 v2.4.4） | 34,652 | `a54701b4aeadfba4928a505a352e43718741ca1f2625ecaf10c5362d1de83978` |
 | `prebuilt\oneclick-a7r3a-20261226\addon_lut_zh_label.so`（旧默认包，保留回退；按原生 ID 改名 + 相册手势修复） | 2,132,592 | `5c80f41a321cea40c6f06d6393f99cc8e935655eed8e6edf4b652ad9d6c8aaea` |
 | `prebuilt\oneclick-a7r3a-20261226\a7r3_auto_preload_cn.so`（默认自动触发版 v2，国行菜单兼容，自动扩容 /tmp_bt） | 225,952 | `dd718a0eefb5e8feec99c1ee43ac68d7982fb24192fc09e1231988b4f9d50b14` |

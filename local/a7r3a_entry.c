@@ -725,6 +725,32 @@ static void *port_worker(void *arg)
         a7r3_log_hex("SDK_GESTURE_EN=", (unsigned long)a7r3_gesture_get_enabled());
         a7r3_log_str("SDK_NEW_GESTURE_AFTER\n");
     }
+    /* Install the independent SA-side switches BEFORE the LUT SD scan.
+     * Issue #4: if a filesystem probe ever blocks, BULB14 / STAPLE / 5GHz
+     * must already be live and the menu must not lose all of them. */
+    if (full_features) {
+        rc = a7r3_bulb14_install();
+        live |= A7R3A_LIFE_BULB14;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_BULB14_INSTALL_ERR=", (unsigned long)(-rc));
+            abort_init(&live, "bulb14");
+            return (void *)0;
+        }
+        rc = a7r3_staple_track_install();
+        live |= A7R3A_LIFE_STAPLE;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_STAPLE_INSTALL_ERR=", (unsigned long)(-rc));
+            abort_init(&live, "staple_track");
+            return (void *)0;
+        }
+        rc = a7r3_wifi5g_install();
+        live |= A7R3A_LIFE_WIFI5G;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_WIFI5G_INSTALL_ERR=", (unsigned long)(-rc));
+            abort_init(&live, "wifi5g");
+            return (void *)0;
+        }
+    }
     if (want_lut) {
         a7r3_log_str("SDK_NEW_LUT_BEFORE\n");
         rc = a7r3_lut_install();
@@ -749,29 +775,6 @@ static void *port_worker(void *arg)
                 abort_init(&live, "lut_view");
                 return (void *)0;
             }
-        }
-    }
-    if (full_features) {
-        rc = a7r3_bulb14_install();
-        live |= A7R3A_LIFE_BULB14;
-        if (rc != 0) {
-            a7r3_log_hex("SDK_BULB14_INSTALL_ERR=", (unsigned long)(-rc));
-            abort_init(&live, "bulb14");
-            return (void *)0;
-        }
-        rc = a7r3_staple_track_install();
-        live |= A7R3A_LIFE_STAPLE;
-        if (rc != 0) {
-            a7r3_log_hex("SDK_STAPLE_INSTALL_ERR=", (unsigned long)(-rc));
-            abort_init(&live, "staple_track");
-            return (void *)0;
-        }
-        rc = a7r3_wifi5g_install();
-        live |= A7R3A_LIFE_WIFI5G;
-        if (rc != 0) {
-            a7r3_log_hex("SDK_WIFI5G_INSTALL_ERR=", (unsigned long)(-rc));
-            abort_init(&live, "wifi5g");
-            return (void *)0;
         }
     }
     /* Old R3 v3.1 focus bracket (包围对焦设置): the shutter-count source is the

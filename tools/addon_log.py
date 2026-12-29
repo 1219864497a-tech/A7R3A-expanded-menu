@@ -103,6 +103,13 @@ def main(argv: list[str] | None = None) -> int:
         warns.append("SDK_INSTALL_MASK missing (installation stage not proven)")
     if "SDK_INSTALL_COMPLETE" not in v:
         warns.append("SDK_INSTALL_COMPLETE missing (installation is dry, partial or unfinished)")
+    # Issue #4: a LUT SD probe must either finish (NEW_LUT_AFTER) or the
+    # worker must never reach the main loop.  A truncated log that still has
+    # INSTALL_COMPLETE is impossible, but a stuck install can show only one.
+    if "SDK_NEW_LUT_BEFORE" in v and "SDK_NEW_LUT_AFTER" not in v:
+        problems.append("SDK_NEW_LUT_AFTER missing (LUT install blocked before returning)")
+    if "SDK_LUT_TRY" in v and "SDK_MT_EN" not in v:
+        warns.append("SDK_LUT_TRY seen but SDK_MT_EN missing (LUT scan may have stalled the worker)")
     if "SDK_A7R3A_PORT_QUIT" in v or "SDK_QUIT_LIVE" in v:
         warns.append("module logged a clean quit; this is not a live installation")
     if "SDK_INSTALL_MASK" in v and v["SDK_INSTALL_MASK"] != 0x7f:

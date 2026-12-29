@@ -1,5 +1,9 @@
 # LCD60 phase-1 read-only probe — implementation (2026-12-21)
 
+> **2026-12-29：已移除。** 该探针未经过实机验证，已从 `local/modules/`、
+> `build.ps1`、入口、生命周期和 weak stub 中删除。本文仅保留为历史实现记录；
+> 当前构建不再包含 `/tmp_bt/addon_lcd60probe`。
+
 Offline implementation only. No camera, USB, deployment, or live gate was
 used. The probe has not been executed on a camera.
 

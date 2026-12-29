@@ -172,7 +172,8 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_FB_DIR           0x7f70
 #define PROC_ID_EXT_FB_RETURN        0x7f71
 #define PROC_ID_EXT_FB_GROUP         0x7f72
-#define PROC_ID_EXT_MAX               0x7f72
+#define PROC_ID_EXT_BULB_OPT_SUBMENU 0x7f73
+#define PROC_ID_EXT_MAX               0x7f73
 
 /* Custom synthetic string resource IDs */
 #define STR_SYN_BASE              0x7f010000u
@@ -431,7 +432,6 @@ extern volatile unsigned long g_a7r3a_res;
 /* SA2 synthetic strings: 0x7f010400..0x7f01043f fixed titles/guides,
  * 0x7f010440..0x7f010443 dynamic guides, 0x7f010450..0x7f010488 option labels.
  * tab7_text_setstr_hook upper bound raised to 0x7f0107ff. */
-#define STR_SYN_TAB5_TITLE        0x7f010400u
 #define STR_SYN_SA_PROG_T         0x7f010403u
 #define STR_SYN_SA_PROG_G         0x7f010404u
 #define STR_SYN_SA_IVL_SUB_T      0x7f010405u
@@ -486,6 +486,8 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_SA_IVL_START_BASE 0x7f01047cu /* 2: 0x47c..0x47d */
 #define STR_SYN_EV_HOLD_BASE      0x7f01047eu /* 9: 0x47e..0x486 */
 #define STR_SYN_SA_RESET_BASE     0x7f010487u /* 2: 0x487..0x488 */
+#define STR_SYN_BULB_OPT_SUB_T    0x7f010489u
+#define STR_SYN_BULB_OPT_SUB_G    0x7f01048au
 
 static const char *const g_dcal_lvl_labels[61] = {
     "-30", "-29", "-28", "-27", "-26", "-25", "-24", "-23", "-22", "-21", "-20", "-19", "-18", "-17", "-16", "-15", "-14", "-13", "-12", "-11", "-10", "-9", "-8", "-7", "-6", "-5", "-4", "-3", "-2", "-1", "+0", "+1", "+2", "+3", "+4", "+5", "+6", "+7", "+8", "+9", "+10", "+11", "+12", "+13", "+14", "+15", "+16", "+17", "+18", "+19", "+20", "+21", "+22", "+23", "+24", "+25", "+26", "+27", "+28", "+29", "+30",
@@ -665,8 +667,8 @@ static const struct cmn_setting_prop_rec g_page4_recs[] = {
 static const struct cmn_setting_props g_page4_props = { g_page4_recs, 3 };
 
 static const struct cmn_setting_prop_rec g_page5_recs[] = {
-    { 0x00, 0, STR_SYN_TAB5_TITLE },
-    { 0x06, 0, STR_SYN_TAB5_TITLE },
+    { 0x00, 0, STR_SYN_TAB_TITLE },
+    { 0x06, 0, STR_SYN_TAB_TITLE },
     { 0x0b, 1, 5u },
 };
 static const struct cmn_setting_props g_page5_props = { g_page5_recs, 3 };
@@ -751,20 +753,15 @@ DECL_SUBMENU_ITEM(g_sub_lut_detail_root, STR_SYN_LUTDET_T, STR_SYN_LUTDET_G, PRO
 DECL_SUBMENU_ITEM(g_sub_lut_detail_adj_root, STR_SYN_LUTDET_ADJ_T, STR_SYN_LUTDET_ADJ_G, PROC_ID_EXT_LUTDETAIL_ADJ_SUBMENU)
 
 /* Shoot-assist page 4 (Tab7 第 4 页) */
-DECL_SUBMENU_ITEM(g_sa_sub_fm,   STR_SYN_SA_FMEM_SUB_T, STR_SYN_SA_FMEM_SUB_G, PROC_ID_EXT_SA_FMEM_SUB)
 DECL_SUBMENU_ITEM(g_sa_sub_tb,   STR_SYN_SA_TB_SUB_T,   STR_SYN_SA_TB_LIVE,   PROC_ID_EXT_SA_TB_SUB)
-DECL_EXEC_ITEM   (g_sa_fm_sava,      STR_SYN_SA_FMEM_SAVE_A_T, STR_SYN_SA_FMEM_A_LIVE, PROC_ID_EXT_SA_FMEM_SAVE_A)
-DECL_EXEC_ITEM   (g_sa_fm_goa,       STR_SYN_SA_FMEM_GO_A_T,   STR_SYN_SA_STATUS_MSG,  PROC_ID_EXT_SA_FMEM_GO_A)
-DECL_EXEC_ITEM   (g_sa_fm_savb,      STR_SYN_SA_FMEM_SAVE_B_T, STR_SYN_SA_FMEM_B_LIVE, PROC_ID_EXT_SA_FMEM_SAVE_B)
-DECL_EXEC_ITEM   (g_sa_fm_gob,       STR_SYN_SA_FMEM_GO_B_T,   STR_SYN_SA_STATUS_MSG,  PROC_ID_EXT_SA_FMEM_GO_B)
 DECL_TOGGLE_ITEM (g_sa_tb_sec_row,   STR_SYN_SA_TB_SEC_T,   STR_SYN_SA_TB_SEC_G,   PROC_ID_EXT_SA_TB_SEC_OPT)
 DECL_TOGGLE_ITEM (g_sa_tb_cust_row,  STR_SYN_SA_TB_CUST_T,  STR_SYN_SA_TB_CUST_G,  PROC_ID_EXT_SA_TB_CUSTOM_IDX)
 DECL_TOGGLE_ITEM (g_sa_tb_mode_row,  STR_SYN_SA_TB_MODE_T,  STR_SYN_SA_TB_MODE_G,  PROC_ID_EXT_SA_TB_MODE)
 DECL_EXEC_ITEM   (g_sa_tb_stop,  STR_SYN_SA_TB_STOP_T,  STR_SYN_SA_TB_LIVE,    PROC_ID_EXT_SA_TB_STOP)
 DECL_EXEC_ITEM   (g_sa_stop_all, STR_SYN_SA_STOP_ALL_T, STR_SYN_SA_STATUS_MSG, PROC_ID_EXT_SA_STOP_ALL)
 
-/* SA2 page 4 additions: interval timer, EV/LUT bracketing.  The progress
- * window toggle moved to the page-5 "操控与记忆" page. */
+/* SA2 page 4 additions: interval timer.  Timed BULB moved under the
+ * "B门选项" submenu; the progress-window toggle lives on page 4. */
 DECL_SUBMENU_ITEM(g_sa_sub_ivl,  STR_SYN_SA_IVL_SUB_T,  STR_SYN_SA_IVL_LIVE, PROC_ID_EXT_SA_IVL_SUB)
 DECL_TOGGLE_ITEM (g_sa_ivl_count_row, STR_SYN_SA_IVL_COUNT_T, STR_SYN_SA_IVL_LIVE,     PROC_ID_EXT_SA_IVL_COUNT)
 DECL_TOGGLE_ITEM (g_sa_ivl_sec_row,   STR_SYN_SA_IVL_SEC_T,   STR_SYN_SA_IVL_SEC_G,    PROC_ID_EXT_SA_IVL_SEC)
@@ -773,21 +770,15 @@ DECL_TOGGLE_ITEM (g_sa_ivl_mf_row,    STR_SYN_SA_IVL_MF_T,    STR_SYN_SA_IVL_MF_
 DECL_TOGGLE_ITEM (g_sa_ivl_start_row, STR_SYN_SA_IVL_START_T, STR_SYN_SA_IVL_LIVE,     PROC_ID_EXT_SA_IVL_START)
 DECL_EXEC_ITEM   (g_sa_ivl_stop_row,  STR_SYN_SA_IVL_STOP_T,  STR_SYN_SA_IVL_LIVE,     PROC_ID_EXT_SA_IVL_STOP)
 
-DECL_SUBMENU_ITEM(g_sa_sub_brk,  STR_SYN_SA_BRK_SUB_T,  STR_SYN_SA_BRK_LIVE, PROC_ID_EXT_SA_BRK_SUB)
-DECL_TOGGLE_ITEM (g_sa_brk_mode_row,  STR_SYN_SA_BRK_MODE_T,  STR_SYN_SA_BRK_LIVE,      PROC_ID_EXT_SA_BRK_MODE)
-DECL_TOGGLE_ITEM (g_sa_brk_step_row,  STR_SYN_SA_BRK_STEP_T,  STR_SYN_SA_BRK_STEP_G,    PROC_ID_EXT_SA_BRK_EVSTEP)
-DECL_TOGGLE_ITEM (g_sa_brk_enum_row,  STR_SYN_SA_BRK_ENUM_T,  STR_SYN_SA_BRK_LIVE,      PROC_ID_EXT_SA_BRK_EVNUM)
-DECL_TOGGLE_ITEM (g_sa_brk_lnum_row,  STR_SYN_SA_BRK_LNUM_T,  STR_SYN_SA_BRK_LNUM_G,    PROC_ID_EXT_SA_BRK_LNUM)
-DECL_TOGGLE_ITEM (g_sa_brk_start_row, STR_SYN_SA_BRK_START_T, STR_SYN_SA_BRK_LIVE,      PROC_ID_EXT_SA_BRK_START)
-DECL_EXEC_ITEM   (g_sa_brk_stop_row,  STR_SYN_SA_BRK_STOP_T,  STR_SYN_SA_BRK_LIVE,      PROC_ID_EXT_SA_BRK_STOP)
-
-/* SA2 page 5: EV Hold + physical dial shield + SD config persistence */
-DECL_TOGGLE_ITEM(g_p5_evsh_row,  STR_SYN_EV_SHIELD_T,  STR_SYN_EV_SHIELD_G, PROC_ID_EXT_EV_SHIELD)
+/* SA2 page 5: EV Hold + SD config persistence */
 DECL_TOGGLE_ITEM(g_ev_hold_row,  STR_SYN_EV_HOLD_T,    STR_SYN_EV_HOLD_LIVE, PROC_ID_EXT_EV_HOLD_KEY)
 DECL_TOGGLE_ITEM(g_cfg_auto_row, STR_SYN_CFG_AUTO_T,   STR_SYN_CFG_LIVE,    PROC_ID_EXT_CFG_AUTOSAVE)
 DECL_EXEC_ITEM  (g_cfg_save_row, STR_SYN_CFG_SAVE_T,   STR_SYN_CFG_LIVE,    PROC_ID_EXT_CFG_SAVE_NOW)
-DECL_TOGGLE_ITEM(g_sa_reset_row, STR_SYN_SA_RESET_T,   STR_SYN_SA_RESET_G,  PROC_ID_EXT_SA_RESET_DEFAULT)
 DECL_TOGGLE_ITEM(g_sa_prog_row,  STR_SYN_SA_PROG_T,    STR_SYN_SA_PROG_G,   PROC_ID_EXT_SA_PROGRESS)
+
+/* B门选项: BULB 14-bit RAW + timed BULB HDR in one submenu. */
+DECL_SUBMENU_ITEM(g_sub_bulb_root, STR_SYN_BULB_OPT_SUB_T, STR_SYN_BULB_OPT_SUB_G,
+                  PROC_ID_EXT_BULB_OPT_SUBMENU)
 
 /* V1.81: screen calibration rows (menu pages 1/2) */
 DECL_TOGGLE_ITEM(g_dcal_enable, STR_SYN_DCAL_ENABLE_T, STR_SYN_DCAL_ENABLE_G, PROC_ID_EXT_DCAL_ENABLE)
@@ -1096,9 +1087,9 @@ static void *g_p1_ptrs[6] = {
     &g_p1_nodes[3], &g_p1_nodes[4], &g_p1_nodes[5]
 };
 
-static struct cmn_setting_node g_p2_nodes[6];
-static void *g_p2_ptrs[6] = {
-    &g_p2_nodes[0], &g_p2_nodes[1], &g_p2_nodes[2], &g_p2_nodes[3], &g_p2_nodes[4], &g_p2_nodes[5]
+static struct cmn_setting_node g_p2_nodes[5];
+static void *g_p2_ptrs[5] = {
+    &g_p2_nodes[0], &g_p2_nodes[1], &g_p2_nodes[2], &g_p2_nodes[3], &g_p2_nodes[4]
 };
 
 /* V1.81: frame-mask sub-menu (2 rows, one page) */
@@ -1262,20 +1253,10 @@ DECL_SA_OPT_ARENA(g_sa_ivl_sec_opt, SA_IVL_SEC_OPT_COUNT);
 DECL_SA_OPT_ARENA(g_sa_ivl_gap_opt, SA_IVL_GAP_OPT_COUNT);
 DECL_SA_OPT_ARENA(g_sa_ivl_mf_opt, 2);
 DECL_SA_OPT_ARENA(g_sa_ivl_start_opt, 2);
-DECL_SA_OPT_ARENA(g_sa_brk_mode_opt, SA_BRK_MODE_COUNT);
-DECL_SA_OPT_ARENA(g_sa_brk_step_opt, SA_BRK_STEP_OPT_COUNT);
-DECL_SA_OPT_ARENA(g_sa_brk_enum_opt, SA_BRK_EV_NUM_OPT_COUNT);
-DECL_SA_OPT_ARENA(g_sa_brk_lnum_opt, SA_BRK_LUT_NUM_OPT_COUNT);
-DECL_SA_OPT_ARENA(g_sa_brk_start_opt, 2);
 DECL_SA_OPT_ARENA(g_ev_hold_opt, A7R3_EV_HOLD_COUNT);
 DECL_SA_OPT_ARENA(g_cfg_auto_opt, 2);
-DECL_SA_OPT_ARENA(g_sa_reset_opt, 2);
 
 #undef DECL_SA_OPT_ARENA
-
-/* Dedicated physical-EV-dial-shield option nodes for page 5 (reuses on/off props). */
-static struct cmn_setting_node g_p5_evsh_opt_nodes[2];
-static void *g_p5_evsh_opt_ptrs[2] = { &g_p5_evsh_opt_nodes[0], &g_p5_evsh_opt_nodes[1] };
 
 static struct cmn_setting_node g_sub_sa_ivl_nodes[6];
 static void *g_sub_sa_ivl_ptrs[6] = {
@@ -1285,22 +1266,6 @@ static void *g_sub_sa_ivl_ptrs[6] = {
 static struct cmn_setting_node g_sub_sa_ivl_page;
 static void *g_sub_sa_ivl_page_ptrs[1] = { &g_sub_sa_ivl_page };
 
-static struct cmn_setting_node g_sub_sa_brk_nodes[6];
-static void *g_sub_sa_brk_ptrs[6] = {
-    &g_sub_sa_brk_nodes[0], &g_sub_sa_brk_nodes[1], &g_sub_sa_brk_nodes[2],
-    &g_sub_sa_brk_nodes[3], &g_sub_sa_brk_nodes[4], &g_sub_sa_brk_nodes[5]
-};
-static struct cmn_setting_node g_sub_sa_brk_page;
-static void *g_sub_sa_brk_page_ptrs[1] = { &g_sub_sa_brk_page };
-
-static struct cmn_setting_node g_sub_sa_fm_nodes[4];
-static void *g_sub_sa_fm_ptrs[4] = {
-    &g_sub_sa_fm_nodes[0], &g_sub_sa_fm_nodes[1],
-    &g_sub_sa_fm_nodes[2], &g_sub_sa_fm_nodes[3]
-};
-static struct cmn_setting_node g_sub_sa_fm_page;
-static void *g_sub_sa_fm_page_ptrs[1] = { &g_sub_sa_fm_page };
-
 static struct cmn_setting_node g_sub_sa_tb_nodes[4];
 static void *g_sub_sa_tb_ptrs[4] = {
     &g_sub_sa_tb_nodes[0], &g_sub_sa_tb_nodes[1],
@@ -1309,16 +1274,22 @@ static void *g_sub_sa_tb_ptrs[4] = {
 static struct cmn_setting_node g_sub_sa_tb_page;
 static void *g_sub_sa_tb_page_ptrs[1] = { &g_sub_sa_tb_page };
 
-static struct cmn_setting_node g_p4_nodes[5];
-static void *g_p4_ptrs[6] = {
-    &g_sub_fb_root, &g_p4_nodes[0], &g_p4_nodes[1],
-    &g_p4_nodes[2], &g_p4_nodes[3], &g_p4_nodes[4]
+/* B门选项 submenu: row 0 = BULB 14-bit RAW toggle, row 1 = timed BULB HDR. */
+static struct cmn_setting_node g_sub_bulb_nodes[2];
+static void *g_sub_bulb_ptrs[2] = { &g_sub_bulb_nodes[0], &g_sub_bulb_nodes[1] };
+static struct cmn_setting_node g_sub_bulb_page;
+static void *g_sub_bulb_page_ptrs[1] = { &g_sub_bulb_page };
+static struct cmn_setting_node g_sub_bulb_root;
+
+static struct cmn_setting_node g_p4_nodes[3];
+static void *g_p4_ptrs[5] = {
+    &g_sub_fb_root, &g_sub_bulb_root, &g_p4_nodes[0],
+    &g_p4_nodes[1], &g_p4_nodes[2]
 };
 
-static struct cmn_setting_node g_p5_nodes[6];
-static void *g_p5_ptrs[6] = {
-    &g_p5_nodes[0], &g_p5_nodes[1], &g_p5_nodes[2],
-    &g_p5_nodes[3], &g_p5_nodes[4], &g_p5_nodes[5]
+static struct cmn_setting_node g_p5_nodes[3];
+static void *g_p5_ptrs[3] = {
+    &g_p5_nodes[0], &g_p5_nodes[1], &g_p5_nodes[2]
 };
 
 static struct cmn_setting_node g_page_nodes[5];
@@ -1384,8 +1355,6 @@ static void build_native_tree_nodes(unsigned node_vptr)
 
     for (i = 0u; i < 8u; i++)
         zero_node(&g_opt_nodes_onoff[i], node_vptr, NULL, 0, onoff_props[i]);
-    zero_node(&g_p5_evsh_opt_nodes[0], node_vptr, NULL, 0, onoff_props[0]);
-    zero_node(&g_p5_evsh_opt_nodes[1], node_vptr, NULL, 0, onoff_props[1]);
 
     zero_node(&g_pb_mode_nodes[0], node_vptr, NULL, 0, &g_opt_pb_m0_props);
     zero_node(&g_pb_mode_nodes[1], node_vptr, NULL, 0, &g_opt_pb_m1_props);
@@ -1491,31 +1460,12 @@ static void build_native_tree_nodes(unsigned node_vptr)
     init_seq_opt_table(node_vptr, g_sa_ivl_start_opt_recs, g_sa_ivl_start_opt_props,
                        g_sa_ivl_start_opt_nodes, g_sa_ivl_start_opt_ptrs,
                        2u, STR_SYN_SA_IVL_START_BASE, STR_SYN_SA_IVL_START_G);
-    init_seq_opt_table(node_vptr, g_sa_brk_mode_opt_recs, g_sa_brk_mode_opt_props,
-                       g_sa_brk_mode_opt_nodes, g_sa_brk_mode_opt_ptrs,
-                       SA_BRK_MODE_COUNT, STR_SYN_SA_BRK_MODE_BASE, STR_SYN_SA_BRK_LIVE);
-    init_seq_opt_table(node_vptr, g_sa_brk_step_opt_recs, g_sa_brk_step_opt_props,
-                       g_sa_brk_step_opt_nodes, g_sa_brk_step_opt_ptrs,
-                       SA_BRK_STEP_OPT_COUNT, STR_SYN_SA_BRK_STEP_BASE, STR_SYN_SA_BRK_STEP_G);
-    init_seq_opt_table(node_vptr, g_sa_brk_enum_opt_recs, g_sa_brk_enum_opt_props,
-                       g_sa_brk_enum_opt_nodes, g_sa_brk_enum_opt_ptrs,
-                       SA_BRK_EV_NUM_OPT_COUNT, STR_SYN_SA_BRK_ENUM_BASE, STR_SYN_SA_BRK_LIVE);
-    init_seq_opt_table(node_vptr, g_sa_brk_lnum_opt_recs, g_sa_brk_lnum_opt_props,
-                       g_sa_brk_lnum_opt_nodes, g_sa_brk_lnum_opt_ptrs,
-                       SA_BRK_LUT_NUM_OPT_COUNT, STR_SYN_SA_BRK_LNUM_BASE, STR_SYN_SA_BRK_LNUM_G);
-    init_seq_opt_table(node_vptr, g_sa_brk_start_opt_recs, g_sa_brk_start_opt_props,
-                       g_sa_brk_start_opt_nodes, g_sa_brk_start_opt_ptrs,
-                       2u, STR_SYN_SA_BRK_START_BASE, STR_SYN_SA_BRK_LIVE);
     init_seq_opt_table(node_vptr, g_ev_hold_opt_recs, g_ev_hold_opt_props,
                        g_ev_hold_opt_nodes, g_ev_hold_opt_ptrs,
                        A7R3_EV_HOLD_COUNT, STR_SYN_EV_HOLD_BASE, STR_SYN_EV_HOLD_LIVE);
     init_seq_opt_table(node_vptr, g_cfg_auto_opt_recs, g_cfg_auto_opt_props,
                        g_cfg_auto_opt_nodes, g_cfg_auto_opt_ptrs,
                        2u, STR_SYN_SA_ONOFF_BASE, STR_SYN_CFG_AUTO_G);
-    init_seq_opt_table(node_vptr, g_sa_reset_opt_recs, g_sa_reset_opt_props,
-                       g_sa_reset_opt_nodes, g_sa_reset_opt_ptrs,
-                       2u, STR_SYN_SA_RESET_BASE, STR_SYN_SA_RESET_G);
-
     /* V1.82: LUT Detail option tables (Level/Mode/VH/BW/Limit/Crisp/Hi). */
     init_seq_opt_table(node_vptr,
                        &g_lutdet_opt_recs[LUTDET_OPT_LEVEL],
@@ -1594,16 +1544,16 @@ static void build_native_tree_nodes(unsigned node_vptr)
 
     /* page 1 */
     zero_node(&g_p1_nodes[0], node_vptr, g_ev_opt_ptrs,     2, &g_p1_ev_props);
-    zero_node(&g_p1_nodes[1], node_vptr, g_dh_opt_ptrs,     2, &g_p1_dual_props);
-    zero_node(&g_p1_nodes[2], node_vptr, g_sub_pbe_page_ptrs, 1, &g_sub_pbe_root_props);
-    zero_node(&g_p1_nodes[3], node_vptr, g_tch_opt_ptrs,    2, &g_p1_tch_props);
-    zero_node(&g_p1_nodes[4], node_vptr, g_perf_opt_ptrs,   2, &g_p1_perf_props);
+    zero_node(&g_p1_nodes[1], node_vptr, g_ev_hold_opt_ptrs, A7R3_EV_HOLD_COUNT, &g_ev_hold_row_props);
+    zero_node(&g_p1_nodes[2], node_vptr, g_dh_opt_ptrs,     2, &g_p1_dual_props);
+    zero_node(&g_p1_nodes[3], node_vptr, g_sub_pbe_page_ptrs, 1, &g_sub_pbe_root_props);
+    zero_node(&g_p1_nodes[4], node_vptr, g_tch_opt_ptrs,    2, &g_p1_tch_props);
+    zero_node(&g_p1_nodes[5], node_vptr, g_perf_opt_ptrs,   2, &g_p1_perf_props);
     zero_node(&g_bulb_opt_nodes[0], node_vptr, NULL, 0, &g_opt_on_bulb_props);
     zero_node(&g_bulb_opt_nodes[1], node_vptr, NULL, 0, &g_opt_off_bulb_props);
-    zero_node(&g_p1_nodes[5], node_vptr, g_bulb_opt_ptrs,   2, &g_p1_bulb_props);
     /* V1.3: frame mask + mask style are gone until the kernel side exists. */
 
-    /* page 2: 快门音效子菜单 / STAPLE 增强 / 恢复全部默认 */
+    /* page 2: 快门音效子菜单 / STAPLE 增强 / 5GHz WiFi / 恢复全部默认 / 画幅遮罩 */
     zero_node(&g_staple_opt_nodes[0], node_vptr, NULL, 0, &g_opt_on_staple_props);
     zero_node(&g_staple_opt_nodes[1], node_vptr, NULL, 0, &g_opt_off_staple_props);
     zero_node(&g_p2_nodes[0], node_vptr, g_sub_sfx_page_ptrs, 1, &g_sub_sfx_root_props);
@@ -1611,9 +1561,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_p2_nodes[2], node_vptr, g_wifi5g_ptrs, 6, &g_p2_wifi5g_props);
     zero_node(&g_p2_nodes[3], node_vptr, g_reset_opt_ptrs, 2, &g_p2_rst_props);
     /* V1.73: read-only version row (no child options) */
-    zero_node(&g_p2_nodes[4], node_vptr, NULL, 0, &g_p2_ver_props);
-
-    zero_node(&g_p2_nodes[5], node_vptr, g_sub_mask_page_ptrs, 1, &g_sub_mask_root_props);
+    zero_node(&g_p2_nodes[4], node_vptr, g_sub_mask_page_ptrs, 1, &g_sub_mask_root_props);
     zero_node(&g_sub_mask_nodes[0], node_vptr, g_mask_mode_ptrs, 3, &g_p2_mask_props);
     zero_node(&g_sub_mask_nodes[1], node_vptr, g_mstyle_ptrs, 3, &g_p2_mstyle_props);
     zero_node(&g_sub_mask_page, node_vptr, g_sub_mask_ptrs, 2, &g_subpage_props);
@@ -1707,13 +1655,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_lut_p1_nodes[3], node_vptr, g_lutv_s1_ptrs,        2, &g_lutv_s1_props);
     zero_node(&g_sub_lut_pages[0], node_vptr, g_sub_lut_p1_ptrs, 4, &g_subpage_props);
 
-    /* Shoot-assist page 4 (5 style-3 sub-menus + stop-all) and page 5 */
-    zero_node(&g_sub_sa_fm_nodes[0], node_vptr, NULL, 0, &g_sa_fm_sava_props);
-    zero_node(&g_sub_sa_fm_nodes[1], node_vptr, NULL, 0, &g_sa_fm_goa_props);
-    zero_node(&g_sub_sa_fm_nodes[2], node_vptr, NULL, 0, &g_sa_fm_savb_props);
-    zero_node(&g_sub_sa_fm_nodes[3], node_vptr, NULL, 0, &g_sa_fm_gob_props);
-    zero_node(&g_sub_sa_fm_page, node_vptr, g_sub_sa_fm_ptrs, 4, &g_subpage_props);
-
+    /* Shoot-assist: timed BULB HDR rows (under B门选项) and page-4 interval rows. */
     zero_node(&g_sub_sa_tb_nodes[0], node_vptr, g_sa_tb_sec_ptrs, SA_TB_OPT_COUNT, &g_sa_tb_sec_row_props);
     zero_node(&g_sub_sa_tb_nodes[1], node_vptr, g_sa_tb_cust_ptrs, TB_CUSTOM_COUNT, &g_sa_tb_cust_row_props);
     zero_node(&g_sub_sa_tb_nodes[2], node_vptr, g_sa_tb_mode_ptrs, TB_MODE_COUNT, &g_sa_tb_mode_row_props);
@@ -1728,36 +1670,30 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_sa_ivl_nodes[5], node_vptr, NULL, 0, &g_sa_ivl_stop_row_props);
     zero_node(&g_sub_sa_ivl_page, node_vptr, g_sub_sa_ivl_ptrs, 6, &g_subpage_props);
 
-    zero_node(&g_sub_sa_brk_nodes[0], node_vptr, g_sa_brk_mode_opt_ptrs, SA_BRK_MODE_COUNT, &g_sa_brk_mode_row_props);
-    zero_node(&g_sub_sa_brk_nodes[1], node_vptr, g_sa_brk_step_opt_ptrs, SA_BRK_STEP_OPT_COUNT, &g_sa_brk_step_row_props);
-    zero_node(&g_sub_sa_brk_nodes[2], node_vptr, g_sa_brk_enum_opt_ptrs, SA_BRK_EV_NUM_OPT_COUNT, &g_sa_brk_enum_row_props);
-    zero_node(&g_sub_sa_brk_nodes[3], node_vptr, g_sa_brk_lnum_opt_ptrs, SA_BRK_LUT_NUM_OPT_COUNT, &g_sa_brk_lnum_row_props);
-    zero_node(&g_sub_sa_brk_nodes[4], node_vptr, g_sa_brk_start_opt_ptrs, 2, &g_sa_brk_start_row_props);
-    zero_node(&g_sub_sa_brk_nodes[5], node_vptr, NULL, 0, &g_sa_brk_stop_row_props);
-    zero_node(&g_sub_sa_brk_page, node_vptr, g_sub_sa_brk_ptrs, 6, &g_subpage_props);
+    /* Page 4: classic focus bracket / B门选项 / interval / progress / stop-all. */
+    zero_node(&g_p4_nodes[0], node_vptr, g_sub_sa_ivl_page_ptrs, 1, &g_sa_sub_ivl_props);
+    zero_node(&g_p4_nodes[1], node_vptr, g_sa_prog_opt_ptrs, 2, &g_sa_prog_row_props);
+    zero_node(&g_p4_nodes[2], node_vptr, NULL, 0, &g_sa_stop_all_props);
+    zero_node(&g_sub_bulb_nodes[0], node_vptr, g_bulb_opt_ptrs, 2, &g_p1_bulb_props);
+    zero_node(&g_sub_bulb_nodes[1], node_vptr, g_sub_sa_tb_page_ptrs, 1, &g_sa_sub_tb_props);
+    zero_node(&g_sub_bulb_page, node_vptr, g_sub_bulb_ptrs, 2, &g_subpage_props);
+    zero_node(&g_sub_bulb_root, node_vptr, g_sub_bulb_page_ptrs, 1, &g_sub_bulb_root_props);
+    zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 5, &g_page4_props);
 
-    zero_node(&g_p4_nodes[0], node_vptr, g_sub_sa_fm_page_ptrs,  1, &g_sa_sub_fm_props);
-    zero_node(&g_p4_nodes[1], node_vptr, g_sub_sa_tb_page_ptrs,  1, &g_sa_sub_tb_props);
-    zero_node(&g_p4_nodes[2], node_vptr, g_sub_sa_ivl_page_ptrs, 1, &g_sa_sub_ivl_props);
-    zero_node(&g_p4_nodes[3], node_vptr, g_sub_sa_brk_page_ptrs, 1, &g_sa_sub_brk_props);
-    zero_node(&g_p4_nodes[4], node_vptr, NULL, 0, &g_sa_stop_all_props);
-    zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 6, &g_page4_props);
-
-    zero_node(&g_p5_nodes[0], node_vptr, g_ev_hold_opt_ptrs, A7R3_EV_HOLD_COUNT, &g_ev_hold_row_props);
-    zero_node(&g_p5_nodes[1], node_vptr, g_p5_evsh_opt_ptrs, 2, &g_p5_evsh_row_props);
-    zero_node(&g_p5_nodes[2], node_vptr, g_sa_prog_opt_ptrs, 2, &g_sa_prog_row_props);
-    zero_node(&g_p5_nodes[3], node_vptr, g_cfg_auto_opt_ptrs, 2, &g_cfg_auto_row_props);
-    zero_node(&g_p5_nodes[4], node_vptr, NULL, 0, &g_cfg_save_row_props);
-    zero_node(&g_p5_nodes[5], node_vptr, g_sa_reset_opt_ptrs, 2, &g_sa_reset_row_props);
-    zero_node(&g_page_nodes[4], node_vptr, g_p5_ptrs, 6, &g_page5_props);
+    /* Page 5: SD config auto-save / save-now / version. */
+    zero_node(&g_p5_nodes[0], node_vptr, g_cfg_auto_opt_ptrs, 2, &g_cfg_auto_row_props);
+    zero_node(&g_p5_nodes[1], node_vptr, NULL, 0, &g_cfg_save_row_props);
+    zero_node(&g_p5_nodes[2], node_vptr, NULL, 0, &g_p2_ver_props);
+    zero_node(&g_page_nodes[4], node_vptr, g_p5_ptrs, 3, &g_page5_props);
 
     zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 6, &g_page1_props);
-    zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 6, &g_page2_props);
+    zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 5, &g_page2_props);
     zero_node(&g_page_nodes[2], node_vptr, g_p3_ptrs, 6, &g_page3_props);
 
     /* Fixed 5-page layout.  The duplicate SA2 direct-drive focus-bracket
-     * entry (old opt-in page 6) was removed; the classic bracket stays on
-     * page 4 and the progress-window toggle moved to page 5. */
+     * entry, focus-memory A/B, bracketing, the page-5 EV-shield duplicate
+     * and shoot-assist reset row were removed.  BULB 14-bit RAW and timed
+     * BULB HDR now share the page-4 "B门选项" submenu. */
     zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 5, &g_tab7_props);
 }
 
@@ -2306,7 +2242,8 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         return g_sa_dyn_buf;
     case STR_SYN_SA_STATUS_MSG:
         return a7r3_shoot_assist_status_msg();
-    case STR_SYN_TAB5_TITLE:       return "操控与记忆";
+    case STR_SYN_BULB_OPT_SUB_T:   return "B门选项";
+    case STR_SYN_BULB_OPT_SUB_G:   return "B门拍摄设置：14-bit RAW 与定时 B 门 HDR";
     case STR_SYN_SA_PROG_T:        return "拍摄进度小窗";
     case STR_SYN_SA_PROG_G:        return "拍摄时在屏幕左下角叠加当前张数与总张数（开菜单自动隐藏，不覆盖原生 OSD）";
     case STR_SYN_SA_IVL_SUB_T:     return "延时摄影间隔定时";

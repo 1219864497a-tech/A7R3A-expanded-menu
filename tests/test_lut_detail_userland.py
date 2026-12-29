@@ -321,7 +321,7 @@ class DetailGateAndArming(unittest.TestCase):
         self.assertIn('#define GATE_LUTDETAIL "/tmp_bt/addon_lutdetail"', ENTRY)
         self.assertIn('SDK_WANT_LUTDETAIL=', ENTRY)
         install_block = ENTRY.split("if (want_lut) {", 1)[1].split(
-            "if (full_features) {\n        rc = a7r3_bulb14_install();", 1
+            "if (want_focus) {", 1
         )[0]
         self.assertIn("a7r3_lut_detail_sync();", install_block)
         self.assertIn("if (live & A7R3A_LIFE_LUT)\n                a7r3_lut_detail_sync();", ENTRY)
@@ -623,9 +623,10 @@ class NativeDetailMenu(unittest.TestCase):
         self.assertEqual(values["PROC_ID_EXT_LUTDETAIL_ADJ_SUBMENU"], 0x7F40)
         # SA2 appended proc ids 0x7f41..0x7f63, then the P1-1 dcal upgrade was
         # shifted above them to 0x7f64..0x7f6b; the old focus-bracket block is
-        # 0x7f6c..0x7f72 (MAX = 0x7f72).  The LUT Detail
+        # 0x7f6c..0x7f72.  The trimmed "B门选项" submenu takes 0x7f73
+        # (MAX = 0x7f73).  The LUT Detail
         # block itself is unchanged at 0x7f38..0x7f40.
-        self.assertEqual(define_int(TAB7, "PROC_ID_EXT_MAX"), 0x7F72)
+        self.assertEqual(define_int(TAB7, "PROC_ID_EXT_MAX"), 0x7F73)
         existing = {}
         for m in re.finditer(
             r"#define\s+(PROC_ID_EXT_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+)", TAB7
@@ -677,7 +678,7 @@ class NativeDetailMenu(unittest.TestCase):
         lut_page = lut_page.split("static struct cmn_setting_node g_sub_lut_pages[2];", 1)[0]
         self.assertNotIn("g_sub_lut_detail", lut_page)
         # v2.4.4 / SA2 five-page layout: page 3 row 6 is the independent LUT
-        # detail submenu; page 4 is shoot-assist; page 5 is 操控与记忆.
+        # detail submenu; page 4 is shoot-assist; page 5 is SD config/version.
         self.assertIn("static struct cmn_setting_node g_p3_nodes[6];", TAB7)
         self.assertNotIn("zero_node(&g_p3_nodes[6],", TAB7)
         self.assertIn(

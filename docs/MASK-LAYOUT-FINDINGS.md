@@ -1,5 +1,10 @@
 # A7R3A 画幅遮罩：`PAS_Grid` / `GEN_Lines` 实机布局静态分析
 
+> **2026-12-29 产品化更新**：绘制路径的 `griddraw` / `griddraw2` / `gd1` / `gd2` / `gd3` /
+> `gridnodraw` / `gridnohook` / `gridsize` 调试门已全部删除，最终实现以
+> `local/modules/a7r3_frame_mask.c` 为准；现在只需 `/tmp_bt/addon_grid` 即可安装并绘制。
+> 下文保留的是当时逐步定位过程的历史记录，不代表当前仍需要这些门。
+
 > 2026-12-21，**纯离线**分析。没有接触相机标 USB、没有部署、没有改运行时源文件。
 > 输入（只读，MD5 与当时实机记录一致）：
 > `build/fw_r3a/viewUnified2.so` = `1fa57a6d951dc022fb91839e1fa24449`（10,752,440 B），

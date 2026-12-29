@@ -200,8 +200,8 @@ class OneClickPersistOffline(unittest.TestCase):
         self.assertEqual(O.LOADER_MD5, "1a2a70722635c77edf064b3deaf2a7b1")
         self.assertEqual(O.LOADER.name, "a7r3_auto_preload_cn.so")
         # 2026-12-28: default plugin/FL4 are the current optimized build pins.
-        self.assertEqual(O.PLUGIN_SIZE, 2326724)
-        self.assertTrue(O.PLUGIN_SHA256.startswith("691a6450"))
+        self.assertEqual(O.PLUGIN_SIZE, 2298164)
+        self.assertTrue(O.PLUGIN_SHA256.startswith("ff9b864d"))
         self.assertEqual(O.PLUGIN_DEFAULT.name, "addon_lut.so")
         self.assertEqual(O.FL4_SIZE, 34652)
         self.assertTrue(O.FL4_SHA256.startswith("a54701b4"))

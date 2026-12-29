@@ -5,6 +5,36 @@
 
 ---
 
+## 2026-12-29（触摸/遮罩修复 + 菜单精简，实机回归）
+
+- 修复触摸滑动误触：设置菜单的 tap 判定新增起点/终点位移阈值（单轴 10px）；
+  超过阈值只保留竖向 popup 翻页和 gesture 模块的左右/上下滑动，不再合成点击。
+  极短触摸的孤立抬起恢复、250ms 同位置去重、顶部标签快速连点、右下返回和 Fn 触摸保持。
+- 画幅遮罩只需 `/tmp_bt/addon_grid` 一个门：删除 `addon_griddraw`、`addon_griddraw2`、
+  `addon_gd1/gd2/gd3`、`addon_gridnodraw/nohook/size` 等隐藏调试门，绘制路径直接调用
+  `lines_set_num / lines_draw / set_color`，不再做门文件 I/O。
+- 菜单精简（2026-12-29 实机清单）：
+  - 删除直驱对焦包围（旧 opt-in 第 6 页）、4:3 空操作遮罩项、焦点记忆 A/B、
+    包围曝光·胶片包围、恢复拍摄辅助默认参数、第 5 页重复的物理 EV 屏蔽；
+  - 删除旧独立 opt-in 门 `addon_evdial`/`addon_config`/`addon_focus`（由 SA2 统一安装/卸载）
+    和未验证的 LCD60 探针；
+  - 定时 B 门 HDR 与 B 门 14-bit RAW 合并为第 4 页「B门选项」二级菜单；
+  - EV 长按调曝光移到第 1 页 EV 屏蔽下方，版本信息移到第 5 页，五页标题统一「拓展菜单」。
+- 新增 `tests/test_tap_judge.py`（纯逻辑 + host C harness），同步更新菜单/门/生命周期测试。
+- 对照远端 issue #4（单卡 LUT 扫卡死锁）补齐剩余项：
+  - `try_read_sd_dir()` 在 acquire 失败时返回 `-2`，外层跳过同一盘符的 `ZVC`，不再对无驱动对象的盘符
+    二次 `get_drv`；从 A: 起扫、恢复挂载掩码过滤、检查 `get_drv` 返回值均保留；
+  - 安装顺序改为 BULB14 / STAPLE / 5GHz 先于 LUT 扫卡，LUT 异常不会再拖死其余模块；
+  - `tools/addon_log.py` 新增 `SDK_NEW_LUT_BEFORE` 有而 `SDK_NEW_LUT_AFTER` 缺失的 FAIL 判定，
+    以及 `SDK_LUT_TRY` 后无 `SDK_MT_EN` 的 WARN。
+- 发布件：`prebuilt/oneclick-a7r3a-20261226/addon_lut.so`，2,298,164 B，
+  SHA-256 `FF9B864D08CFFC099B4A3FB2B761EC7F95DEBA3C0DD896BC5906B29700315FC1`；
+  FL4 34,652 B / `A54701B4…1DE83978` 不变。实机验证矩阵见
+  [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md)。
+- 上游核对：Kevin `origin/main` 的 5GHz 新版 `74f2837`（SDIO TXGLOM/RXCHAIN + HD 图传 +
+  TCP 调优）未移植；当前 A7R3A 仍是旧版六档信道切换，差异记录在 README 与
+  [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md)。
+
 ## V1.81（2026-12-19，离线构建）
 
 - 并入 `A7R3A-customized` 的 A7R3A 专用修订：
