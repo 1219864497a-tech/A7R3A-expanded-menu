@@ -1,7 +1,7 @@
 # A7R3A 画幅遮罩：`PAS_Grid` / `GEN_Lines` 实机布局静态分析
 
 > 2026-12-21，**纯离线**分析。没有接触相机标 USB、没有部署、没有改运行时源文件。
-> 输入（只读，MD5 与 `docs/DEVICE-SESSION-2026-12-20.md` 一致）：
+> 输入（只读，MD5 与当时实机记录一致）：
 > `build/fw_r3a/viewUnified2.so` = `1fa57a6d951dc022fb91839e1fa24449`（10,752,440 B），
 > `build/fw_r3a/libObj.so` = `f9b0e2f6ad4e8a88e626b49b8bce4a16`（19,484,036 B）。
 > 反汇编用 `arm-none-eabi-objdump -d --no-show-raw-insn`；两个库的代码 LOAD 段

@@ -5,7 +5,7 @@
 
 > **2026-12-19 更新**：本文关于“旧恢复值未证”的判断后来得到 `A7R3A-customized`
 > 的实机槽校验/日志补充；V1.81 已纠正 FeaCore vptr 与 6 个 ObjSystemSound 值，
-> 并保留本文的全部生命周期/ABI 风险。修正值见 [PORT-V1.81.md](PORT-V1.81.md)。
+> 并保留本文的全部生命周期/ABI 风险。修正值见 `docs/CHANGELOG.md` 的 V1.81 条目。
 > 值修正不等于 pb_focus/shutter_sfx 已安全，默认仍禁用。
 
 ## 结论速览
@@ -27,7 +27,7 @@
   且新增 `if (!g_real_get_disp_type) return 0;` 保护。
 - 历史 VSPB 七个 REAL 相对 R3 是整组 `+0x70`；旧 dist 有这些值并会在安装前做
   `*slot == base+REAL` fail-closed。旧记录中的“VSPB 必崩”不能静态归因于 wrong REAL。
-  但旧 `DEVICE-SESSION-RESULTS` 的二分也没有明确是否已彻底去掉 GetDispType，
+  但旧实机二分记录也没有明确是否已彻底去掉 GetDispType，
   与 `FEATURE-MATRIX` 冲突；**删掉毒 GOT 后 VSPB 是否还崩，需要一次干净实机测试。**
 - 新增安装前检查：
   - `core_inst` 非空且 `a7r3_pm_readable(core_inst,4)`；

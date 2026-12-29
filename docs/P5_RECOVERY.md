@@ -5,7 +5,7 @@
 > **2026-12-19 重要更正**：下文是 12/17 的恢复记录，不是最终真值。后续
 > `A7R3A-customized` 的实机槽校验和运行日志反证了其中三组值（pb_focus 的
 > FeaCore vptr、shutter_sfx 的 6 个 ObjSystemSound 值、frame_mask 的 8 个值及
-> Thumb 位）。当前使用的修正值见 [PORT-V1.81.md](PORT-V1.81.md) 与
+> Thumb 位）。当前使用的修正值见
 > `tools/recovered_p5/offsets.h`；下表已把已确认的行改为修正值。其余未逐项
 > 复证的值仍只是“旧二进制里出现过”的候选，不是已验证 ABI。
 
@@ -21,8 +21,8 @@
   - 大小：719,516 字节（第二轮复核及 pb/sfx 进一步静态修复后的重建）
   - SHA-256：`119902C867CFFE39C29CF798409836F626BE245ACE690C4328F373C3B3CE1C27`
   - 含真实 `dual_hud` / `pb_focus` / `shutter_sfx` / `frame_mask` 模块，不再用禁用桩
-  - 因 `DEVICE-SESSION-RESULTS.md` 记录了 `pb_focus`/`shutter_sfx` 的实机崩溃，
-    默认无 gate 配置**不安装** `pb_focus`/`shutter_sfx`/依赖它们的 `pb_wave`；
+  - 因 `pb_focus`/`shutter_sfx` 有历史实机崩溃记录，默认无 gate 配置**不安装**
+    `pb_focus`/`shutter_sfx`/依赖它们的 `pb_wave`；
     完整代码仍已编入，需显式 `iN` gate 才启用。其余模块默认行为不变。
   - 含四个新 `.so` 加固标记，`validate_arm32_shared_elf` 通过
   - `undef_check.py`：强未定义 0，弱引用 3

@@ -4,7 +4,7 @@
 > 软浮点辅助）。本机已从 `D:\opencode\elser3a\A7R3A-customized\expanded-menu\sysroot`
 > 复制 1,283,594 B、SHA-256 `38B2322D…1C7388` 的归档；它是 LLVM compiler-rt，
 > Apache-2.0 WITH LLVM-exception，不是 Sony 固件。缺少它时完整构建会报错；Core/Release
-> 不需要它。详见 [docs/PORT-V1.81.md](../docs/PORT-V1.81.md)。
+> 不需要它。详见 [docs/HARDENING.md](../docs/HARDENING.md)。
 
 > **2026-12-17 加固提示**：当前 `dist/`、`prebuilt/` 还是加固前旧构建，新的主机
 > 脚本会检查 fail-closed 标记并拒绝它们。那些旧产物不能再当作“可直接使用的预编译件”；

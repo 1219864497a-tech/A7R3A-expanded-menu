@@ -26,7 +26,7 @@
 > `B8DC9419…`）。LUT 细节需 `/tmp_bt/addon_lutdetail` 且必须与新 ABI3 FL4 成对使用，
 > Fn 上下滑需 `/tmp_bt/addon_fnswipe`，两者默认关闭。细节和未验证边界见
 > [docs/PORT-V1.82-CANDIDATE.md](docs/PORT-V1.82-CANDIDATE.md) 与
-> [docs/DEVICE-SESSION-2026-12-21-V182.md](docs/DEVICE-SESSION-2026-12-21-V182.md)。
+> [docs/DEVICE-VERIFIED.md](docs/DEVICE-VERIFIED.md)。
 > 旧 `dist/`、`prebuilt/` 仍是旧构建，新主机脚本会拒绝它们。驱动切换会修改 Windows
 > 驱动库（结束时会只还原本工具安装的包），因此“纯 RAM”仅指相机侧。
 >
@@ -247,7 +247,7 @@ a7r3_fl4: installed 5/5 hooks ...
 | V1.3 / V1.2 / V1.1 / V1.00 | 画幅遮罩下线 / 原生二级菜单+触摸 / FL4 内核模块 / 首次移植 |
 
 完整历史见 [docs/CHANGELOG.md](docs/CHANGELOG.md)；
-本次改动与遗留项见 [docs/DEVLOG.md](docs/DEVLOG.md)。
+最新实机验证状态见 [docs/DEVICE-VERIFIED.md](docs/DEVICE-VERIFIED.md)。
 
 ---
 

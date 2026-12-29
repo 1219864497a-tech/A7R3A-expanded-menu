@@ -36,7 +36,7 @@
 
 /* A5 (V1.75): Fn belt upper-half horizontal swipe = rear dial. Values and
  * semantics are upstream v3.10 (2deb2b4); belt_open() means "the upper
- * option panel is already open" on this firmware (see V1.74 DEVLOG). */
+ * option panel is already open" on this firmware (historical device note). */
 #define FN_SWIPE_SPLIT_Y        304
 #define FN_SWIPE_STEP_PX        46
 #define FN_SWIPE_COOLDOWN_MS    55u

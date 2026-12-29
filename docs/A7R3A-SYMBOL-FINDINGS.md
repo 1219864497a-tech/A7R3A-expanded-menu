@@ -61,7 +61,7 @@ void a7r3_input_set_ev_hold_cb(a7r3_key_raw_cb cb);
 
 ## SD 配置所需 libInfraFsys 符号
 
-见 [DEVICE-SESSION-2026-12-20.md](DEVICE-SESSION-2026-12-20.md)：`pf2_fwrite` 0x2cd74、
+已确认的 libInfraFsys 符号：`pf2_fwrite` 0x2cd74、
 `pf2_fsync` 0x2cd54、`pf2_mkdir` 0x2cf70 等，已用于新 `a7r3_config.c`。
 
 ## 状态

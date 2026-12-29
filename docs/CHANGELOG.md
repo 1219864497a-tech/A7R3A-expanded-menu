@@ -17,8 +17,7 @@
   pb_focus/shutter_sfx/pb_wave 仍默认跳过，frame_mask 仍需 `addon_grid`。
 - 恢复 `addon_grid` 下的画幅遮罩二级菜单（比率/样式），未安装时灰显。
 - 新增 `tests/test_port_integration.py` 静态回归；Python 测试 114 项通过。完整/Core/Release
-  离线构建通过，强未定义 0。**新 `.so` 未经相机验证**；详见
-  [PORT-V1.81.md](PORT-V1.81.md)。
+  离线构建通过，强未定义 0。**新 `.so` 未经相机验证**。
 
 ## V1.80（2026-12-13）
 
@@ -288,7 +287,7 @@ V1.71.1 让 110%..200% 真正生效后暴露出来的语义问题：`blend` 是"
 | `a7r3_fl4_r3a_probe.ko` | 20,608 B | 只读探针同步重建 |
 | `addon_lut.so` | 635,864 B | 强未定义 0；`.rodata` 内含 20 条标签指针与 `(10%-200%)` |
 
-**其它** — `dist/SHA256SUMS.txt` 重算；`docs/ACCEPTANCE-V150.md` 的 200% FAQ 改为真实根因；
+**其它** — `dist/SHA256SUMS.txt` 重算；200% FAQ 改为真实根因；
 网格型 look 的 200% 视觉增量小于纯矩阵型（`scale_s7` 的 7-bit ±64 钳位是硬件边界，不是 bug）。
 本轮只做本地提交，未推送远端。
 

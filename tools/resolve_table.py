@@ -371,7 +371,7 @@ SPEC = [
          r3=0x00152C38, port=0x00152C38,
          note="vu2 .plt[0]; same value as VU2_POPUP_OPEN_PLT0"),
 
-    # ---- frame mask: PAS_Grid::setSize (semantic match, see DEVICE-TEST-PLAN) --
+    # ---- frame mask: PAS_Grid::setSize (semantic match) --
     dict(k="VU2_PAS_GRID_SET_SIZE", lib="vu2", kind="const", value=0x005447DC,
          r3=0x00544C85, port=0x00544C85,
          note="stores w/h to +0x1c8/+0x1cc then clamps; sits in PAS_Grid TU next to cast 0x544739"),
@@ -643,4 +643,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

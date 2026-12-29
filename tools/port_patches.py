@@ -434,7 +434,7 @@ PATCHES = [
      "\n"
      "/* A5 (V1.75): Fn belt upper-half horizontal swipe = rear dial. Values and\n"
      " * semantics are upstream v3.10 (2deb2b4); belt_open() means \"the upper\n"
-     " * option panel is already open\" on this firmware (see V1.74 DEVLOG). */\n"
+      " * option panel is already open\" on this firmware (historical device note). */\n"
      "#define FN_SWIPE_SPLIT_Y        304\n"
      "#define FN_SWIPE_STEP_PX        46\n"
      "#define FN_SWIPE_COOLDOWN_MS    55u"),
@@ -974,7 +974,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
 
 
 

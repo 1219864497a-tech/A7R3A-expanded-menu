@@ -8,7 +8,7 @@
  *      modules are part of the complete default configuration and are never
  *      brought up by a partial bisect run.  Teardown is driven by what was
  *      actually installed, never by a gate file.
- *   3. the poisoned GetDispType hook is simply never installed (see PORT-NOTES).
+ *   3. the poisoned GetDispType hook is simply never installed.
  *
  * Gates (same paths as upstream, so tooling keeps working):
  *   /tmp_bt/addon_arm   must exist  -> arm
@@ -579,7 +579,7 @@ static void *port_worker(void *arg)
     }
     if (mask == 0u || (mask & 8u)) {
         if (default_config) {
-            /* DEVICE-SESSION-RESULTS records crashes from the VSPB hooks even
+            /* Historical device tests recorded crashes from the VSPB hooks even
              * with GetDispType disabled.  Keep the code in the build, but do
              * not install it in the no-gate configuration until re-validated;
              * explicit addon_i4 gates remain the opt-in path. */
@@ -640,7 +640,7 @@ static void *port_worker(void *arg)
         if (a7r3_file_exists(GATE_NOSFX)) {
             a7r3_log_str("SDK_SFX_SKIPPED\n");
         } else if (default_config && !want_focus) {
-            /* DEVICE-SESSION-RESULTS records a crash inside the installer;
+            /* Historical device tests recorded a crash inside the installer;
              * never enable it without an explicit gate opt-in. */
             a7r3_log_str("SDK_SFX_SKIPPED_DEFAULT\n");
         } else {

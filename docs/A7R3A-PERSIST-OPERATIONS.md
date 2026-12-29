@@ -210,5 +210,5 @@ python -u build\readonly_cmd.py "/bin/busybox grep -a -E 'SDK_INSTALL_COMPLETE|S
 - 没有长期稳定性/硬断电耐久/异常负载验收；不能保证防死机。
 - 持久入口涉及 nflasha10 `/etc` 写入与 nflasha5 WBI 头变更；勿动 nflashB0/B1 或分区表。
 - 当前 `/etc` 为实验早取盘版 pin9b4e（md5 d43c…）；其旧 f5a2 备份、各阶段日志均在
-  `build\persist-loader\` 与 `build\device_persist_*.log`；设计与证据详见
-  `docs\PERSISTENCE-FEASIBILITY.md` §22。
+  `build\persist-loader\` 与 `build\device_persist_*.log`；设计与运行说明见
+  `docs\A7R3A-AUTOLOADER-DESIGN.md` 与 `docs\AUTO-LOADER-CN-20261227.md`。

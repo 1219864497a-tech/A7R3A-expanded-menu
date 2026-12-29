@@ -86,12 +86,12 @@ R3 的 loader 触发与完整逻辑只用于理解；本仓库 `persist/` 中没
 | libdl | base 用 `/libdl-2.11.2.so` 在 maps 中查得；`dlopen = base + 0xBB1`，`dlerror = base + 0xDED` | `docs/MOBILE-INJECT.md`、`host/deploy_ram.py`；`sysroot/libdl-2.11.2.so` 仅本地核对。`RTLD_NOW=2` |
 | FL4 | `build/a7r3_fl4_r3a.ko`：34,620 B，ABI 3，ELF32 ARM ET_REL；`FD_ABI=0x7E5F` 返回 3，`FD_STAT=0x7E59` | `kmod/fl4/fl4_abi.h`、`fl4_meta.S`、`build/src/modules/a7r3_lut.c` 的 `kmod_query_abi()`；现有 addon 已实机验证 ABI3 的 FL4，但**不是**由本 loader 加载的 |
 | `libpthread` | `sysroot/libpthread-2.11.2.so`；R3 用弱符号 `pthread_create` | 本骨架沿用弱符号；A7R3A `im.elf` 中符号解析/线程创建时机未验证 |
-| `/tmp`、`/etc` | 都在 `nflasha10` 上（vfat rw）；`/tmp_bt` 是在主机挂载之后才见到的 tmpfs | `docs/PERSISTENCE-FEASIBILITY.md` §1/§7；**不能**把 `/tmp` 当日志或 staging 目录 |
+| `/tmp`、`/etc` | 都在 `nflasha10` 上（vfat rw）；`/tmp_bt` 是在主机挂载之后才见到的 tmpfs | **不能**把 `/tmp` 当日志或 staging 目录 |
 | syscall | ARM EABI open=5 read=3 close=6 nanosleep=162；`build/src/core/a7r3_sys.c` 用内联 `svc #0` | 本骨架同类内联；容器门禁只读 `/proc/self/comm` |
 | `a7r3_comm_is_im()` | 现有代码 open/read `/proc/self/comm` 并比较前 6 字节 `im.elf` | 本骨架改成严格比较 `im.elf`（6 B）或 `im.elf\n`（7 B）；不接受前缀 |
 
-**没有验证的“已知”**：`/etc/ld.so.preload` 在 A7R3A 的 `ld.so` 上是否生效目前仍是强推断
-（`PERSISTENCE-FEASIBILITY.md` §10）；本原型也没有读写 `/lib/ld-linux*`。
+**没有验证的“已知”**：`/etc/ld.so.preload` 在 A7R3A 的 `ld.so` 上是否生效目前仍是强推断；
+本原型也没有读写 `/lib/ld-linux*`。
 
 **ELF 检查的定位**：`a7r3p_check_plugin_elf()` / `a7r3p_check_fl4_elf()` 只做 ELF32
 头字段、`e_phoff + e_phnum*e_phentsize <= len` 等结构边界以及 FL4 vermagic 的字节子串

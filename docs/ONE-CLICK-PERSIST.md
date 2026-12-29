@@ -129,7 +129,6 @@ python -u host\oneclick_persist_a7r3a.py --sd F:\ --skip-camera --yes
 菜单与触摸优化。它不带原生 resource-id 的「认证标识 → 一键固化」改名钩子；**自动触发版
 loader 不需要那个入口**。旧默认包 `addon_lut_zh_label.so`（2,132,592 B，`5c80f41a…`，按
 原生 ID 改名 + 相册滑动手势修复）仍留在包内，可作回退或旧 EXEC/标签组合使用。
-该旧包的相册手势修复说明见 `docs/GESTURE-PLAYBACK-20261226.md`。
 若要换一个已构建好的插件，
 在管理员 PowerShell 中运行：
 
@@ -237,5 +236,4 @@ python -u host\oneclick_persist_a7r3a.py --dry-run --yes --sd E:\
   同样的校验值。首次备份用的小 helper 在 `build\persist-backup\`，若发压缩包请连同 `build\` 一起打包；
   缺文件时脚本会明确报错停止。
 - 参考：`docs\A7R3A-PERSIST-OPERATIONS.md`（旧实验记录/手工恢复背景）、
-  `docs\A7R3A-AUTOLOADER-DESIGN.md`（loader 设计）、`docs\PERSISTENCE-LESSONS-LEARNED.md`
-  （若当前分支保留）。本指南优先描述一键流程的当前行为。
+  `docs\A7R3A-AUTOLOADER-DESIGN.md`（loader 设计）。本指南优先描述一键流程的当前行为。

@@ -5,8 +5,7 @@
 > `build/addon_lut.so` 为 1,858,156 B，
 > SHA-256 `814D50826813FA0EE4B1A9F7C08AAF77CFD11210770B20363EB60B66EA4A63A5`；
 > FL4 `.ko`/探针仍是下列 12/17 构建，未改动。**这些新产物全部未上机验收。**
-> 屏幕校色默认不装，仅完整构建 + `/tmp_bt/addon_dcal`；详见
-> [PORT-V1.81.md](PORT-V1.81.md)。下方 12/17 的旧哈希/说明是当时记录，
+> 屏幕校色默认不装，仅完整构建 + `/tmp_bt/addon_dcal`。下方 12/17 的旧哈希/说明是当时记录，
 > 最新偏移纠错覆盖了其中把旧 `.so` 恢复值当作已验证 ABI 的部分。
 >
 > 旧的 `build/addon_lut.so`（719,516 B，SHA-256 `119902C8…CE1C27`）包含真实
@@ -35,7 +34,7 @@
   从未装过 ioctl 钩子的失败路径仍正常 unmap/fd 清理。清理链始终调用 `fb_close()`，
   也补齐了仅开 `i4` 等隐式 `fb_open()` 的泄漏。
 - 入口：无任何 `iN` gate 的默认配置跳过 `pb_focus`、`shutter_sfx`、`pb_wave`
-  （记录在本仓库 `DEVICE-SESSION-RESULTS.md` 的已知崩溃路径），完整代码仍在 `.so`
+  （此前实机记录中的已知崩溃路径），完整代码仍在 `.so`
   中；只由显式 gate 重新启用。触摸在可选模块之前启用；卸载顺序改为
   `TOUCH → GESTURE`、`DUAL → PB_FOCUS`，与函数调用依赖一致。
 - 构建：`A7R3A_FULL_BUILD` 只赋予无 `-Core/-Release/-Minimal` 的完整构建；

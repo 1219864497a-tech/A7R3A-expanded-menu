@@ -46,7 +46,7 @@ ZADIG_SHA256 = "20E4CD7B6768718848F603FE928F36E207DC5CA96FC9DB7085D841410D0ABAE4
 ZADIG_URL = "https://github.com/pbatard/libwdi/releases/download/v1.5.0/zadig-2.8.exe"
 # Zadig 2.8（libwdi 1.5.0）带的是 libusb-win32 **1.2.7.3**；这份包是在已经用 Zadig 绑过一次的
 # 机器上从驱动库导出的（INF+CAT+SYS+DLL），一键注入用它自动绑 MSC 节点。
-# libwdi 1.5.1 自带的 1.4.0 在本机 libusb_open 恒为 Access denied（见 docs/LESSONS.md），
+# libwdi 1.5.1 自带的 1.4.0 在本机 libusb_open 恒为 Access denied，
 # 只用于 Service Mode(0336) 的补绑——那条路实测可用。
 LIBUSB1273_DIR = TOOLS_DIR / "win_driver" / "drv" / "libusb-win32-1.2.7.3"
 LIBUSB1273_INF = LIBUSB1273_DIR / "ilce-7rm3a.inf"

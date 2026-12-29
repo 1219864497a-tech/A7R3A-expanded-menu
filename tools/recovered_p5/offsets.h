@@ -11,7 +11,7 @@
  * literal the old port wrote, not that it was the right A7R3A ABI.  The grid
  * vtable/function offsets, the FeaCore vptr and the ObjSystemSound PM slots
  * below were corrected against A7R3A-customized's running-slot checks and
- * device logs (see docs/ELSER3A-REUSE-ANALYSIS.md).  The remaining entries
+ * device logs.  The remaining entries
  * are still unverified recovery candidates, not proven true addresses.
  */
 

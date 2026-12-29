@@ -23,7 +23,7 @@
  *       +0x954 "/dev/..." name, +0x135c state-word pointer; 0x140 = busy bits.
  *   - libdl-2.11.2.so: dlopen = base + 0xBB1, dlerror = base + 0xDED,
  *     RTLD_NOW = 2.
- *   - /tmp_bt was observed to be a tmpfs mount (docs/PERSISTENCE-FEASIBILITY.md)
+ *   - /tmp_bt was observed to be a tmpfs mount
  *     but it is NOT guaranteed to exist/be mounted at preload time.  This
  *     port never mounts anything and checks /proc/mounts before staging.
  *
