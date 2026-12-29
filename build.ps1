@@ -228,6 +228,8 @@ if ((-not $Core) -and (-not $Release)) {
         (Join-Path $src "modules\a7r3_wifi5g.c"),
         # V1.80: playback info-page luma waveform (needs the fb overlay API)
         (Join-Path $src "modules\a7r3_pb_wave.c"),
+        # V2.10: rear LCD 60fps, using its verified runtime symbols
+        (Join-Path $src "modules\a7r3_rear_lcd60.c"),
         # Old R3 v3.1 focus-bracket menu (from the worktree; default on now)
         (Join-Path $src "modules\a7r3_focus_bracket.c")
     )

@@ -37,6 +37,7 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #include "a7r3_perf_fix.h"
 #include "a7r3_wifi5g.h"
 #include "a7r3_pb_wave.h"
+#include "a7r3_rear_lcd60.h"
 #include "a7r3_native_tab7.h"
 #include "a7r3_shoot_assist.h"
 #include "a7r3_focus_bracket.h"
@@ -334,6 +335,10 @@ static void retire_modules(unsigned *live)
         case A7R3A_LIFE_TOUCH:    a7r3_menu_touch_remove();      break;
         case A7R3A_LIFE_SFX:      a7r3_shutter_sfx_uninstall();  break;
         case A7R3A_LIFE_PB_WAVE:  a7r3_pb_wave_remove();         break;
+        case A7R3A_LIFE_REAR_LCD60:
+            a7r3_rear_lcd60_set_enabled(0, 0);
+            a7r3_rear_lcd60_remove();
+            break;
         case A7R3A_LIFE_PB_FOCUS: a7r3_pb_focus_remove();        break;
         case A7R3A_LIFE_DUAL:     a7r3_dual_hud_remove();        break;
         case A7R3A_LIFE_INPUT:    a7r3_input_remove();           break;
@@ -622,6 +627,20 @@ static void *port_worker(void *arg)
             a7r3_log_hex("SDK_PBWAVE_INSTALL_ERR=", (unsigned long)(-rc));
             abort_init(&live, "pb_wave");
             return (void *)0;
+        }
+    }
+    /* V2.10 rear-LCD 60fps.  Its hook stays passive while the menu option is
+     * off; the installer is fail-closed and never aborts the rest of the
+     * feature set when the runtime resolver cannot prove both symbols. */
+    if (full_features) {
+        rc = a7r3_rear_lcd60_install();
+        live |= A7R3A_LIFE_REAR_LCD60;
+        if (rc != 0 || !a7r3_rear_lcd60_is_ready()) {
+            a7r3_log_hex("SDK_RLCD60_DISABLED=", (unsigned long)(-rc));
+            a7r3_rear_lcd60_remove();
+            live &= ~A7R3A_LIFE_REAR_LCD60;
+        } else {
+            a7r3_log_hex("SDK_RLCD60_INSTALLED=", 1UL);
         }
     }
     if (mask & 16u) {

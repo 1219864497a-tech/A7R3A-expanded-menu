@@ -250,7 +250,7 @@ class DisplayCalibrationPort(unittest.TestCase):
     def test_lifecycle_tears_down_menu_before_dcal(self) -> None:
         life = read("local/a7r3a_lifecycle.h")
         self.assertIn("A7R3A_LIFE_DCAL", life)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x6fffffu", life)
+        self.assertIn("#define A7R3A_LIFE_ALL 0x7fffffu", life)
         order = life.split("static const unsigned A7R3A_TEARDOWN_ORDER[] = {", 1)[1]
         self.assertLess(order.index("A7R3A_LIFE_TAB7"), order.index("A7R3A_LIFE_DCAL"))
 
@@ -380,14 +380,16 @@ class EvDialPort(unittest.TestCase):
 
 
 class RemovedExperimentalFeatures(unittest.TestCase):
-    def test_lcd60_probe_is_removed_from_source_build_and_lifecycle(self) -> None:
+    def test_old_lcd60_probe_stays_removed_while_v2_rear_lcd_is_lifecycle_owned(self) -> None:
         self.assertFalse((ROOT / "local/modules/a7r3_lcd60_probe.c").exists())
         self.assertFalse((ROOT / "local/modules/a7r3_lcd60_probe.h").exists())
-        for rel in ("local/a7r3a_entry.c", "local/a7r3a_lifecycle.h",
-                    "local/a7r3a_stubs.c", "build.ps1"):
-            with self.subTest(rel=rel):
-                self.assertNotIn("lcd60", read(rel).lower())
-        self.assertIn("#define A7R3A_LIFE_ALL 0x6fffffu", read("local/a7r3a_lifecycle.h"))
+        lifecycle = read("local/a7r3a_lifecycle.h")
+        self.assertIn("A7R3A_LIFE_REAR_LCD60", lifecycle)
+        self.assertIn("#define A7R3A_LIFE_ALL 0x7fffffu", lifecycle)
+        self.assertIn("a7r3_rear_lcd60_remove();", read("local/a7r3a_entry.c"))
+        self.assertIn("WEAK int  a7r3_rear_lcd60_install(void) { return -1; }",
+                      read("local/a7r3a_stubs.c"))
+        self.assertIn('"modules\\a7r3_rear_lcd60.c"', read("build.ps1"))
 
     def test_direct_drive_dof_menu_entry_is_removed(self) -> None:
         tab = read("local/modules/a7r3_native_tab7.c")

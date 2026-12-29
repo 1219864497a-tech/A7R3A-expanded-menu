@@ -14,6 +14,7 @@
 #include "a7r3_wifi5g.h"
 #include "a7r3_display_cal.h"
 #include "a7r3_pb_wave.h"
+#include "a7r3_rear_lcd60.h"
 #include "a7r3_shoot_assist.h"
 #include "a7r3_shoot_assist_core.h"
 extern int a7r3_frame_mask_is_ready(void);
@@ -173,6 +174,7 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_FB_RETURN        0x7f71
 #define PROC_ID_EXT_FB_GROUP         0x7f72
 #define PROC_ID_EXT_BULB_OPT_SUBMENU 0x7f73
+#define PROC_ID_EXT_REAR_LCD60        0x7f20  /* free slot between version and WiFi */
 #define PROC_ID_EXT_MAX               0x7f73
 
 /* Custom synthetic string resource IDs */
@@ -304,6 +306,8 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_PBWAVE_G          0x7f0101c3u
 #define STR_SYN_PBWAVE_GREEN      0x7f0101c4u
 #define STR_SYN_PBWAVE_WHITE      0x7f0101c5u
+#define STR_SYN_RLCD60_T          0x7f01048bu
+#define STR_SYN_RLCD60_G          0x7f01048cu
 
 /* Shown by that row; keep in sync with VERSION.txt. */
 #define A7R3A_BUILD_VERSION       "V1.80+SA2"
@@ -742,6 +746,7 @@ DECL_TOGGLE_ITEM(g_p2_wifi5g, STR_SYN_WIFI5G_T,     STR_SYN_WIFI5G_G,     PROC_I
  * 与上游结构一致：原来那一行「回放对焦」变成菜单里的第 1 项。 */
 DECL_SUBMENU_ITEM(g_sub_pbe_root, STR_SYN_PBE_SUB_T, STR_SYN_PBE_SUB_G, PROC_ID_EXT_PBE_SUBMENU)
 DECL_TOGGLE_ITEM(g_pbwave, STR_SYN_PBWAVE_T, STR_SYN_PBWAVE_G, PROC_ID_EXT_PB_WAVE)
+DECL_TOGGLE_ITEM(g_rlcd60, STR_SYN_RLCD60_T, STR_SYN_RLCD60_G, PROC_ID_EXT_REAR_LCD60)
 
 /* A7R3A: style-3 sub-menu roots (native PAS_MenuListCategorizedItem). */
 DECL_SUBMENU_ITEM(g_sub_mask_root, STR_SYN_MASK_T, STR_SYN_MASK_G, PROC_ID_EXT_MASK_SUBMENU)
@@ -855,6 +860,8 @@ DECL_OPT_REC(g_opt_on_tch,  SONY_STR_ON,  STR_SYN_TOUCH_G,     SONY_ICON_ON,  SO
 DECL_OPT_REC(g_opt_off_tch, SONY_STR_OFF, STR_SYN_TOUCH_G,     SONY_ICON_OFF, SONY_STAT_OFF, 1u)
 DECL_OPT_REC(g_opt_on_perf,  SONY_STR_ON,  STR_SYN_PERF_G,      SONY_ICON_ON,  SONY_STAT_ON,  0u)
 DECL_OPT_REC(g_opt_off_perf, SONY_STR_OFF, STR_SYN_PERF_G,      SONY_ICON_OFF, SONY_STAT_OFF, 1u)
+DECL_OPT_REC(g_opt_on_rlcd60,  SONY_STR_ON,  STR_SYN_RLCD60_G, SONY_ICON_ON,  SONY_STAT_ON,  0u)
+DECL_OPT_REC(g_opt_off_rlcd60, SONY_STR_OFF, STR_SYN_RLCD60_G, SONY_ICON_OFF, SONY_STAT_OFF, 1u)
 DECL_OPT_REC(g_opt_on_bulb,  SONY_STR_ON,  STR_SYN_BULB_G,      SONY_ICON_ON,  SONY_STAT_ON,  0u)
 DECL_OPT_REC(g_opt_off_bulb, SONY_STR_OFF, STR_SYN_BULB_G,      SONY_ICON_OFF, SONY_STAT_OFF, 1u)
 DECL_OPT_REC(g_opt_on_staple,  SONY_STR_ON,  STR_SYN_STAPLE_G,  SONY_ICON_ON,  SONY_STAT_ON,  0u)
@@ -1052,8 +1059,12 @@ static struct cmn_setting_node g_pbwave_nodes[3];
 static void *g_pbwave_ptrs[3] = {
     &g_pbwave_nodes[0], &g_pbwave_nodes[1], &g_pbwave_nodes[2]
 };
-static struct cmn_setting_node g_sub_pbe_nodes[2];
-static void *g_sub_pbe_ptrs[2] = { &g_sub_pbe_nodes[0], &g_sub_pbe_nodes[1] };
+static struct cmn_setting_node g_rlcd60_opt_nodes[2];
+static void *g_rlcd60_opt_ptrs[2] = { &g_rlcd60_opt_nodes[0], &g_rlcd60_opt_nodes[1] };
+static struct cmn_setting_node g_sub_pbe_nodes[3];
+static void *g_sub_pbe_ptrs[3] = {
+    &g_sub_pbe_nodes[0], &g_sub_pbe_nodes[1], &g_sub_pbe_nodes[2]
+};
 static struct cmn_setting_node g_sub_pbe_page;
 static void *g_sub_pbe_page_ptrs[1] = { &g_sub_pbe_page };
 
@@ -1364,9 +1375,12 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_pbwave_nodes[0], node_vptr, NULL, 0, &g_opt_pbwave_m0_props);
     zero_node(&g_pbwave_nodes[1], node_vptr, NULL, 0, &g_opt_pbwave_m1_props);
     zero_node(&g_pbwave_nodes[2], node_vptr, NULL, 0, &g_opt_pbwave_m2_props);
+    zero_node(&g_rlcd60_opt_nodes[0], node_vptr, NULL, 0, &g_opt_on_rlcd60_props);
+    zero_node(&g_rlcd60_opt_nodes[1], node_vptr, NULL, 0, &g_opt_off_rlcd60_props);
     zero_node(&g_sub_pbe_nodes[0], node_vptr, g_pb_mode_ptrs, 3, &g_p1_pb_props);
     zero_node(&g_sub_pbe_nodes[1], node_vptr, g_pbwave_ptrs,  3, &g_pbwave_props);
-    zero_node(&g_sub_pbe_page, node_vptr, g_sub_pbe_ptrs, 2, &g_subpage_props);
+    zero_node(&g_sub_pbe_nodes[2], node_vptr, g_rlcd60_opt_ptrs, 2, &g_rlcd60_props);
+    zero_node(&g_sub_pbe_page, node_vptr, g_sub_pbe_ptrs, 3, &g_subpage_props);
 
     zero_node(&g_mask_mode_nodes[0], node_vptr, NULL, 0, &g_opt_mask_m0_props);
     zero_node(&g_mask_mode_nodes[1], node_vptr, NULL, 0, &g_opt_mask_m2_props);
@@ -2113,13 +2127,18 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_WIFI5G_CH149:      return "信道 149";
     case STR_SYN_WIFI5G_CH161:      return "信道 161";
     /* V1.80: 相册显示增强 */
-    case STR_SYN_PBE_SUB_T:   return "相册显示增强";
-    case STR_SYN_PBE_SUB_G:   return "进入二级菜单设置相册对焦点显示与二维亮度波形图";
+    case STR_SYN_PBE_SUB_T:   return "显示增强";
+    case STR_SYN_PBE_SUB_G:   return "进入二级菜单设置相册焦点、回放波形和实时取景显示";
     case STR_SYN_PBWAVE_T:    return "相册显示波形图";
     case STR_SYN_PBWAVE_G:
         return "在相册信息页（DISP 第一页）叠加二维亮度波形图，翻页自动刷新";
     case STR_SYN_PBWAVE_GREEN: return "绿色";
     case STR_SYN_PBWAVE_WHITE: return "白色";
+    case STR_SYN_RLCD60_T: return "机背屏 60fps 取景";
+    case STR_SYN_RLCD60_G:
+        return a7r3_rear_lcd60_is_ready()
+            ? "显示质量设为「高」时，在机背 LCD 解锁 60fps 实时取景；EVF 保持原质量"
+            : "机背屏模块未就绪（A7R3A 符号或 GOT 校验不匹配），当前不可用";
     case STR_SYN_RESET_T:     return "恢复全部默认设置";
     case STR_SYN_RESET_G:     return "弹窗确认后，把增强开关、LUT 参数与细节、UI 加速恢复默认";
     case STR_SYN_RESET_NO:    return "取消";
@@ -2661,6 +2680,9 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
         case PROC_ID_EXT_PB_WAVE:
             *out_val = a7r3_pb_wave_get_mode();
             return 1;
+        case PROC_ID_EXT_REAR_LCD60:
+            *out_val = a7r3_rear_lcd60_get_enabled() ? 0 : 1;
+            return 1;
         case PROC_ID_EXT_LUT_PACK:
             *out_val = a7r3_lut_get_pack();
             return 1;
@@ -2871,6 +2893,9 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
         case PROC_ID_EXT_PB_WAVE:
             a7r3_pb_wave_set_mode(val);
             return 1;
+        case PROC_ID_EXT_REAR_LCD60:
+            a7r3_rear_lcd60_set_enabled(val == 0 ? 1 : 0, 1);
+            return 1;
         case PROC_ID_EXT_LUT_PACK:
             a7r3_lut_set_pack(val);
             return 1;
@@ -3065,6 +3090,8 @@ static int mgr_is_grayout_hook(void *mgr, int proc_id)
         return 1;
     if (proc_id == PROC_ID_EXT_EV_HOLD_KEY)
         return !a7r3_ev_dial_is_ready();
+    if (proc_id == PROC_ID_EXT_REAR_LCD60)
+        return !a7r3_rear_lcd60_is_ready();
     if (is_sa_proc(proc_id))
         return sa_grayout_for_proc(proc_id);
     if ((proc_id == PROC_ID_EXT_MASK_SUBMENU ||
@@ -3104,6 +3131,8 @@ static int mgr_is_grayout_val_hook(void *mgr, int proc_id, int val)
         return 1;
     if (proc_id == PROC_ID_EXT_EV_HOLD_KEY)
         return !a7r3_ev_dial_is_ready();
+    if (proc_id == PROC_ID_EXT_REAR_LCD60)
+        return !a7r3_rear_lcd60_is_ready();
     if (is_sa_proc(proc_id))
         return sa_grayout_for_proc(proc_id);
     if ((proc_id == PROC_ID_EXT_MASK_SUBMENU ||
@@ -3163,6 +3192,7 @@ static void do_reset_all(void)
     a7r3_perf_fix_reset();
     a7r3_wifi5g_reset();
     a7r3_pb_wave_set_mode(0);
+    a7r3_rear_lcd60_reset();
     a7r3_display_cal_reset();
     /* P1-1: global reset also puts the dcal sidebar back to its defaults
      * (shortcut off, left, S1 exit on). */

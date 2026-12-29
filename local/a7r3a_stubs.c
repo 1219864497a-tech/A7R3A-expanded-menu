@@ -240,3 +240,12 @@ WEAK unsigned a7r3_wifi5g_get_channel(void) { return 0u; }
 WEAK int  a7r3_wifi5g_get_enabled(void) { return 0; }
 WEAK void a7r3_wifi5g_set_enabled(int on) { (void)on; }
 WEAK void a7r3_wifi5g_reset(void) {}
+
+/* ---- V2.10 rear LCD 60fps (optional in Core/Release builds) ----------- */
+WEAK int  a7r3_rear_lcd60_install(void) { return -1; }
+WEAK void a7r3_rear_lcd60_remove(void) {}
+WEAK int  a7r3_rear_lcd60_is_ready(void) { return 0; }
+WEAK int  a7r3_rear_lcd60_get_enabled(void) { return 0; }
+WEAK void a7r3_rear_lcd60_set_enabled(int on, int apply_live)
+{ (void)on; (void)apply_live; }
+WEAK void a7r3_rear_lcd60_reset(void) {}
