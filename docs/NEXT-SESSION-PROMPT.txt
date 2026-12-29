@@ -1,0 +1,14 @@
+你在续接 A7R3A 拓展菜单的上游同步支线开发。工作目录是：
+C:\Users\12198\Desktop\A7R3A-拓展菜单
+
+先读取 AGENTS.md、docs/UPSTREAM-SYNC.md、docs/NEXT-SESSION-HANDOFF.md，并检查 git status、git log --oneline main..HEAD、远端 origin/feat/upstream-sync；不要只凭此提示假定工作树状态。
+
+当前状态：main 仍是稳定的 V1.82（6109234）；已验证的阶段保存在远端分支 feat/upstream-sync（2026-12-29 交接时为 5c73da2）。已在该支线完成并实机确认 EV 长按解耦、实时/回放五档示波器、机背 LCD 60fps、音频电平条避让；纯整数 JPEG codec 只有主机测试，还没有接入菜单。未合并 main。
+
+继续目标：只在 feat/upstream-sync 上分阶段移植 V2.10（48ea637，Kevin v3.3 8edba59）已证实适用于 A7R3A 的功能，保留本地独有特性和已实机验证的行为。不要引入 V2 main 的 v3.4 WIP（WB、USB RAW、LIRO、陀螺仪日志、完整 5GHz 等），不要 sudo/固件刷写，不改启动链或固化 loader，不混用不同来源的 .so/.ko。
+
+默认下一步先做双重曝光的 SD 文件读写闭环：先读 V2.10 的 a7r3_shutter_sfx.c 中 read/write SD 文件助手、a7r3_double_exp.c、a7r3_sw_jpeg.c 和本地 a7r3_shutter_sfx.c/头文件，复用或适配真实文件系统路径，写主机/离线测试，再把触发、合成、索引、浏览器逐项加回并保持默认关闭。不要复制 V2 全套替换本地快门音效；本地有 34 个 WAV 和自定义别名。若先做其他功能，按同一规则先说明依赖和回退。
+
+每个提交须有可重复的离线验证；涉及屏幕/按键/文件的改动需给出简明的 A7R3A 实机测试清单，只有用户确认后才能标验证通过。构建可设 A7R3A_PYTHON=py 和 ZIG_EXE=C:\dsh workspace\tool-deps\zig0171\ziglang\zig.exe，Zig 缓存/TMP 放到可写工作区。硬件注入用纯 RAM 并保留完整门 lut,grid,lutdetail,fnswipe,dcal；先核实连接和相机状态。已知细节见交接 MD，包括 framebuffer 本地安全保护、版本号待统一、旧功能回归范围和未完成模块。
+
+请先检查状态并用 1–2 句说明接下来做什么，然后直接开始实现、构建、测试、提交并推送同一支线；若遇到硬件验证或缺依赖等真实阻塞，明确说明需要用户做什么。不要在没有全部阶段和回归证据时合并 main。
