@@ -39,6 +39,7 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #include "a7r3_pb_wave.h"
 #include "a7r3_rear_lcd60.h"
 #include "a7r3_lv_wave.h"
+#include "a7r3_audio_pos.h"
 #include "a7r3_native_tab7.h"
 #include "a7r3_shoot_assist.h"
 #include "a7r3_focus_bracket.h"
@@ -341,6 +342,7 @@ static void retire_modules(unsigned *live)
             a7r3_rear_lcd60_remove();
             break;
         case A7R3A_LIFE_LV_WAVE:  a7r3_lv_wave_remove();         break;
+        case A7R3A_LIFE_AUDIO_POS: a7r3_audio_pos_remove();       break;
         case A7R3A_LIFE_PB_FOCUS: a7r3_pb_focus_remove();        break;
         case A7R3A_LIFE_DUAL:     a7r3_dual_hud_remove();        break;
         case A7R3A_LIFE_INPUT:    a7r3_input_remove();           break;
@@ -647,6 +649,15 @@ static void *port_worker(void *arg)
      * documented read-only scroll buffers.  A failed map disables just this
      * feature and never aborts the rest of the menu. */
     if (full_features) {
+        rc = a7r3_audio_pos_install();
+        live |= A7R3A_LIFE_AUDIO_POS;
+        if (rc != 0) {
+            a7r3_log_hex("SDK_AUDIOPOS_DISABLED=", (unsigned long)(-rc));
+            a7r3_audio_pos_remove();
+            live &= ~A7R3A_LIFE_AUDIO_POS;
+        }
+    }
+    if (full_features) {
         rc = a7r3_lv_wave_install();
         live |= A7R3A_LIFE_LV_WAVE;
         if (rc != 0 || !a7r3_lv_wave_is_ready()) {
@@ -929,9 +940,10 @@ static void *port_worker(void *arg)
         /* V1.80: playback waveform ~100 ms (upstream cadence). */
         if ((unsigned)(now - last_wave_ms) >= 100u) {
             last_wave_ms = now;
-        a7r3_pb_wave_tick();
-        a7r3_lv_wave_tick();
+            a7r3_pb_wave_tick();
         }
+        a7r3_lv_wave_tick();
+        a7r3_audio_pos_set_moved(a7r3_lv_wave_get_mode() != A7R3_LV_WAVE_OFF);
 
         if (want_grid) {
             a7r3_log_hex("SDK_MASK_HITS=", a7r3_frame_mask_stat(0));

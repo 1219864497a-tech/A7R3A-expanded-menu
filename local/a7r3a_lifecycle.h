@@ -37,11 +37,12 @@ enum a7r3a_life_bit {
     A7R3A_LIFE_EVDIAL   = 1u << 19,
     A7R3A_LIFE_REAR_LCD60 = 1u << 20, /* V2.10 rear LCD 60fps (independent display hook) */
     A7R3A_LIFE_LV_WAVE  = 1u << 23, /* V2.10 live-view scope (read-only /dev/mem mapping) */
+    A7R3A_LIFE_AUDIO_POS = 1u << 24, /* V2.10 audio-meter relocation while scope is on */
     A7R3A_LIFE_SHOOT    = 1u << 21,  /* SA2 shoot-assist umbrella (owns evdial/config) */
     A7R3A_LIFE_FOCUS_BRACKET = 1u << 22 /* old R3 focus-bracket menu (worktree port) */
 };
 
-#define A7R3A_LIFE_ALL 0xffffffu
+#define A7R3A_LIFE_ALL 0x1ffffffu
 
 /*
  * Dependants first, infrastructure last.  The plugin worker dispatches this
@@ -66,6 +67,7 @@ static const unsigned A7R3A_TEARDOWN_ORDER[] = {
     A7R3A_LIFE_PERF,
     A7R3A_LIFE_SFX,
     A7R3A_LIFE_PB_WAVE,
+    A7R3A_LIFE_AUDIO_POS,
     A7R3A_LIFE_LV_WAVE,
     A7R3A_LIFE_REAR_LCD60,
     A7R3A_LIFE_DUAL,

@@ -40,6 +40,15 @@ class ScopeBackendContract(unittest.TestCase):
         self.assertLess(touch, tap)
         self.assertIn("g_pbwave_key_cb = NULL;", inp)
         self.assertIn("g_touch_intercept_cb = NULL;", inp)
+        entry = read("local/a7r3a_entry.c")
+        scheduled = entry.split("if ((unsigned)(now - last_wave_ms) >= 100u) {", 1)[1]
+        scheduled = scheduled.split("}", 1)[0]
+        after = entry.split("if ((unsigned)(now - last_wave_ms) >= 100u) {", 1)[1].split("}", 1)[1]
+        self.assertIn("a7r3_pb_wave_tick();", scheduled)
+        self.assertNotIn("a7r3_lv_wave_tick();", scheduled)
+        self.assertIn("a7r3_lv_wave_tick();", after.split("if (want_grid)", 1)[0])
+        self.assertIn("a7r3_audio_pos_set_moved(a7r3_lv_wave_get_mode() != A7R3_LV_WAVE_OFF);",
+                      after.split("if (want_grid)", 1)[0])
 
     def test_missing_newer_ui_is_explicitly_adapted_without_fake_hooks(self) -> None:
         compat = read("local/modules/a7r3_v33_compat.c")
@@ -100,13 +109,24 @@ class ScopeMenuAndConfig(unittest.TestCase):
         life = read("local/a7r3a_lifecycle.h")
         entry = read("local/a7r3a_entry.c")
         self.assertIn("A7R3A_LIFE_LV_WAVE  = 1u << 23", life)
-        self.assertIn("#define A7R3A_LIFE_ALL 0xffffffu", life)
+        self.assertIn("#define A7R3A_LIFE_ALL 0x1ffffffu", life)
         order = life.split("static const unsigned A7R3A_TEARDOWN_ORDER[] = {", 1)[1]
         self.assertLess(order.index("A7R3A_LIFE_LV_WAVE"),
                         order.index("A7R3A_LIFE_FB_HOOK"))
         self.assertLess(order.index("A7R3A_LIFE_PB_WAVE"),
                         order.index("A7R3A_LIFE_LV_WAVE"))
         self.assertIn("case A7R3A_LIFE_LV_WAVE:  a7r3_lv_wave_remove();", entry)
+
+    def test_audio_relocation_follows_live_scope_and_fails_closed(self) -> None:
+        audio = read("local/modules/a7r3_audio_pos.c")
+        entry = read("local/a7r3a_entry.c")
+        life = read("local/a7r3a_lifecycle.h")
+        self.assertIn("if (!g_set_pos || !g_get_pos)", audio)
+        self.assertIn('a7r3_log_str("SDK_AUDIOPOS=RT_MISS\\n");', audio)
+        self.assertIn("if (*g_slot == (unsigned long)(uintptr_t)&hook_act_slot80)", audio)
+        self.assertIn("A7R3A_LIFE_AUDIO_POS = 1u << 24", life)
+        self.assertIn("live &= ~A7R3A_LIFE_AUDIO_POS;", entry)
+        self.assertIn("case A7R3A_LIFE_AUDIO_POS: a7r3_audio_pos_remove();", entry)
 
 
 if __name__ == "__main__":

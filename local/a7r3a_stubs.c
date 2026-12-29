@@ -262,3 +262,9 @@ WEAK void a7r3_lv_wave_tick(void) {}
 WEAK int  a7r3_lv_wave_handle_touch(unsigned phase, int x, int y, unsigned ms)
 { (void)phase; (void)x; (void)y; (void)ms; return 0; }
 WEAK void a7r3_lv_wave_clear_grab(void) {}
+
+/* ---- V2.10 audio-meter relocation (optional in Core/Release builds) ---- */
+WEAK int  a7r3_audio_pos_install(void) { return -1; }
+WEAK void a7r3_audio_pos_remove(void) {}
+WEAK void a7r3_audio_pos_set_moved(int moved) { (void)moved; }
+WEAK int  a7r3_audio_pos_is_moved(void) { return 0; }

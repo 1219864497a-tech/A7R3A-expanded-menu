@@ -233,6 +233,8 @@ if ((-not $Core) -and (-not $Release)) {
         # V2.10: live-view scope suite; optional module predicates are narrow stubs
         (Join-Path $src "modules\a7r3_lv_wave.c"),
         (Join-Path $src "modules\a7r3_v33_compat.c"),
+        # V2.10: move the audio meter while a live-view scope is active
+        (Join-Path $src "modules\a7r3_audio_pos.c"),
         # Old R3 v3.1 focus-bracket menu (from the worktree; default on now)
         (Join-Path $src "modules\a7r3_focus_bracket.c")
     )
