@@ -2272,7 +2272,7 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_SA_BRK_START_G:   return "选「开始包围拍摄」自动退菜单连拍；中途开菜单写完当前张即停并恢复参数";
     case STR_SYN_SA_BRK_STOP_T:    return "停止包围拍摄";
     case STR_SYN_EV_HOLD_T:        return "长按按键+拨轮调曝光补偿";
-    case STR_SYN_EV_HOLD_G:        return "按住所选按键同时转拨轮调 EV（320ms 内短按透传原键功能；自动开启物理拨盘屏蔽）";
+    case STR_SYN_EV_HOLD_G:        return "按住所选按键同时转拨轮调 EV（320ms 内短按透传原键功能；不依赖也不改动物理拨盘屏蔽）";
     case STR_SYN_CFG_AUTO_T:       return "参数自动保存到 SD 卡";
     case STR_SYN_CFG_AUTO_G:       return "参数改动后防抖写入 SD 卡 A7R3EXT\\CONFIG.CFG（只写 SD 卡 /dev/mmc，绝不写机身 Flash）";
     case STR_SYN_CFG_SAVE_T:       return "立即保存参数到 SD 卡";

@@ -347,7 +347,7 @@ class EvDialPort(unittest.TestCase):
         self.assertIn("g_ev_hold_cb = NULL;", inp)
         self.assertIn("void a7r3_input_set_ev_hold_cb(a7r3_key_raw_cb cb)", inp)
 
-    def test_ev_hold_menu_row_wired_to_real_module_and_shield(self) -> None:
+    def test_ev_hold_menu_row_wired_to_real_module_without_shield_coupling(self) -> None:
         tab = read("local/modules/a7r3_native_tab7.c")
         # EV Hold sits directly under the EV-shield row on page 1.
         self.assertRegex(tab, r"#define\s+PROC_ID_EXT_EV_HOLD_KEY\s+0x7f60\b")
@@ -364,10 +364,10 @@ class EvDialPort(unittest.TestCase):
         self.assertIn("a7r3_ev_dial_apply_hold_key(val);", tab)
         self.assertIn("a7r3_ev_dial_reset();", tab)
         self.assertIn("a7r3_ev_dial_get_hold_key()", tab)
-        # choosing a hold key auto-enables the physical EV shield (ev_dial.c)
+        # Choosing a hold key must not enable or require the physical EV shield.
         ev = read("local/modules/a7r3_ev_dial.c")
-        self.assertIn("if (mode != A7R3_EV_HOLD_OFF && !a7r3_input_get_ev_dial_shield())", ev)
-        self.assertIn("a7r3_input_set_ev_dial_shield(1);", ev)
+        self.assertNotIn("a7r3_input_get_ev_dial_shield()", ev)
+        self.assertNotIn("a7r3_input_set_ev_dial_shield(", ev)
 
     def test_ev_hold_and_lut_view_shortcut_conflict_is_resolved(self) -> None:
         cfg = read("local/modules/a7r3_config.c")

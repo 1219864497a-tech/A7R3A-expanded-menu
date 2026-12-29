@@ -156,7 +156,7 @@ static int ev_hold_raw_cb(unsigned code, unsigned w1, unsigned w2)
     if (g_hold_down) {
         int delta = 0;
 
-        if (!a7r3_input_get_ev_dial_shield() || g_hold_mode == A7R3_EV_HOLD_OFF) {
+        if (g_hold_mode == A7R3_EV_HOLD_OFF) {
             unsigned hk = g_hold_key;
             g_hold_down = 0;
             g_ev_used = 0;
@@ -192,7 +192,7 @@ static int ev_hold_raw_cb(unsigned code, unsigned w1, unsigned w2)
         return 0;
     }
 
-    if (!a7r3_input_get_ev_dial_shield() || g_hold_mode == A7R3_EV_HOLD_OFF)
+    if (g_hold_mode == A7R3_EV_HOLD_OFF)
         return 0;
 
     if (a7r3_menu_touch_menu_open() || a7r3_lut_view_is_open() || a7r3_display_cal_is_view_open())
@@ -345,8 +345,6 @@ void a7r3_ev_dial_apply_hold_key(int mode)
         a7r3_lut_view_set_shortcut(A7R3_LUTVIEW_SHORTCUT_OFF);
         a7r3_log_hex("SDK_EVDIAL_CLR_LUT=", (unsigned long)mode);
     }
-    if (mode != A7R3_EV_HOLD_OFF && !a7r3_input_get_ev_dial_shield())
-        a7r3_input_set_ev_dial_shield(1);
     a7r3_ev_dial_set_hold_key(mode);
 }
 
@@ -379,7 +377,6 @@ void a7r3_ev_dial_tick(void)
     }
 
     if (total_delta != 0 &&
-        a7r3_input_get_ev_dial_shield() &&
         g_hold_mode != A7R3_EV_HOLD_OFF &&
         !a7r3_menu_touch_menu_open() &&
         !a7r3_lut_view_is_open() &&
