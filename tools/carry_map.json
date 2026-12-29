@@ -1,0 +1,426 @@
+{
+  "A7R3_LIBOBJ_IOCTL_GOT": {
+    "source": "old-port-local:core\\a7r3_fb.h",
+    "value": 18992108
+  },
+  "BIZ_ADFCH_SYS_SETTABLE": {
+    "source": "research:A7R3A-customized-main:a7r3_shutter_sfx.c",
+    "value": 242333
+  },
+  "BIZ_DMMCH_ALLOC_NEW": {
+    "source": "research:A7R3A-customized-main:a7r3_shutter_sfx.c",
+    "value": 220185
+  },
+  "BIZ_DMMCH_DTOR": {
+    "source": "research:A7R3A-customized-main:a7r3_shutter_sfx.c",
+    "value": 219989
+  },
+  "BIZ_PHYCMEM_CTOR": {
+    "source": "research:A7R3A-customized-main:a7r3_shutter_sfx.c",
+    "value": 202653
+  },
+  "BIZ_PHYCMEM_DTOR": {
+    "source": "research:A7R3A-customized-main:a7r3_shutter_sfx.c",
+    "value": 202517
+  },
+  "BIZ_PHYCMEM_GETLOG": {
+    "source": "research:A7R3A-customized-main:a7r3_shutter_sfx.c",
+    "value": 202229
+  },
+  "FSYS_GET_DEV_MUTEX_ID": {
+    "source": "old-port-local:modules\\a7r3_lut.c",
+    "value": 92689
+  },
+  "FSYS_GET_DRV_FROM_PATH": {
+    "source": "old-port-local:modules\\a7r3_lut.c",
+    "value": 92913
+  },
+  "FSYS_GET_MOUNT_DRIVES": {
+    "source": "old-port-local:modules\\a7r3_lut.c",
+    "value": 97649
+  },
+  "FSYS_PF2_FCLOSE": {
+    "source": "old-port-local:modules\\a7r3_lut.c",
+    "value": 182777
+  },
+  "FSYS_PF2_FOPEN": {
+    "source": "old-port-local:modules\\a7r3_lut.c",
+    "value": 183173
+  },
+  "FSYS_PF2_FREAD": {
+    "source": "old-port-local:modules\\a7r3_lut.c",
+    "value": 183345
+  },
+  "FSYS_PRFILE_FSFIRST": {
+    "source": "old-port-local:modules\\a7r3_lut.c",
+    "value": 131901
+  },
+  "FSYS_PRFILE_FSNEXT": {
+    "source": "old-port-local:modules\\a7r3_lut.c",
+    "value": 132401
+  },
+  "FSYS_SET_CONTEXT": {
+    "source": "old-port-local:modules\\a7r3_lut.c",
+    "value": 151581
+  },
+  "FSYS_UNLOCK_DEVICE": {
+    "source": "old-port-local:modules\\a7r3_lut.c",
+    "value": 151305
+  },
+  "LIBOBJ_ICON_SET_SCALING": {
+    "source": "companion:3D6P/solomontsao",
+    "value": 3996879
+  },
+  "LIBOBJ_INFRAINPUT_PTR": {
+    "source": "old-port-local:core\\a7r3_input.c",
+    "value": 19746816
+  },
+  "LIBOBJ_INFRATP_PTR": {
+    "source": "old-port-local:a7r3a_entry.c",
+    "value": 19746772
+  },
+  "LIBOBJ_PARSER_CALL_RET": {
+    "source": "research:A7R3A-customized-main:a7r3_dual_hud.c",
+    "value": 5898058
+  },
+  "LIBOBJ_RECCNT_PARSE_REAL": {
+    "source": "research:A7R3A-customized-main:a7r3_shutter_sfx.c",
+    "value": 8798709
+  },
+  "MPR_FEACORE_PTR_OFF": {
+    "source": "research:A7R3A-customized-main:a7r3_pb_focus.c",
+    "value": 8804020
+  },
+  "MPR_FEACORE_SENDCB_REAL": {
+    "source": "research:A7R3A-customized-main:a7r3_pb_focus.c",
+    "value": 5231069
+  },
+  "MPR_FEACORE_VPTR_OFF": {
+    "source": "research:A7R3A-customized-main:a7r3_pb_focus.c",
+    "value": 10458064
+  },
+  "VU2_BELT_VPTR": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 9124888
+  },
+  "VU2_CAT_NAV_REAL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 5756669
+  },
+  "VU2_CAT_POPUP_OFF": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 47784
+  },
+  "VU2_CAT_UPD_REAL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 5758457
+  },
+  "VU2_CAT_VPTR": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 9171408
+  },
+  "VU2_CAUTION_WORD_OFF": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 10931836
+  },
+  "VU2_CERT_GETTER": {
+    "source": "research:A7R3A-customized-main:a7r3_entry_cert.c",
+    "value": 4114649
+  },
+  "VU2_CERT_GUARD": {
+    "source": "research:A7R3A-customized-main:a7r3_entry_cert.c",
+    "value": 10941648
+  },
+  "VU2_CERT_INST": {
+    "source": "research:A7R3A-customized-main:a7r3_entry_cert.c",
+    "value": 10941652
+  },
+  "VU2_ENLARGE_OPEN_OFF": {
+    "source": "research:A7R3A-customized-main:a7r3_pb_focus.c",
+    "value": 10931846
+  },
+  "VU2_GATE1_CALL_RET": {
+    "source": "research:A7R3A-customized-main:a7r3_dual_hud.c",
+    "value": 1763324
+  },
+  "VU2_GRP_NAV_REAL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 5473829
+  },
+  "VU2_GRP_UPD_REAL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 5474381
+  },
+  "VU2_GRP_VPTR": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 9126696
+  },
+  "VU2_LEVEL_ROUTE_REAL": {
+    "source": "research:A7R3A-customized-main:a7r3_dual_hud.c",
+    "value": 1548577
+  },
+  "VU2_MENU_ROOT_OFF": {
+    "source": "old-port-local:modules\\a7r3_native_tab7.c",
+    "value": 10821040
+  },
+  "VU2_MLT_CAT_REAL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 5695363
+  },
+  "VU2_MLT_GET_ROW_CNT_REAL": {
+    "source": "old-port-local:modules\\a7r3_native_tab7.c",
+    "value": 5691123
+  },
+  "VU2_MLT_NAV_REAL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 5695435
+  },
+  "VU2_MLT_PLACE_WGT_REAL": {
+    "source": "old-port-local:modules\\a7r3_native_tab7.c",
+    "value": 5691467
+  },
+  "VU2_MLT_POPUP_OFF": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 63432
+  },
+  "VU2_MLT_TAB6_BAR_OFF": {
+    "source": "old-port-local:modules\\a7r3_native_tab7.c",
+    "value": 10016
+  },
+  "VU2_MLT_UPDATE_REAL": {
+    "source": "old-port-local:modules\\a7r3_native_tab7.c",
+    "value": 5697645
+  },
+  "VU2_MLT_VPTR": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 9161496
+  },
+  "VU2_POPUP_GET_CNT_REAL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 5488581
+  },
+  "VU2_POPUP_HLT_REL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 25357
+  },
+  "VU2_POPUP_OPEN_REL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 25358
+  },
+  "VU2_POPUP_TOP_REL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 25356
+  },
+  "VU2_PROC_MGR_GUARD": {
+    "source": "old-port-local:modules\\a7r3_native_tab7.c",
+    "value": 10783836
+  },
+  "VU2_PROC_MGR_INST": {
+    "source": "old-port-local:modules\\a7r3_native_tab7.c",
+    "value": 10783840
+  },
+  "VU2_PROC_MGR_VPTR": {
+    "source": "old-port-local:modules\\a7r3_native_tab7.c",
+    "value": 8813608
+  },
+  "VU2_VIEW_SETTING_D0_REAL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 2127345
+  },
+  "VU2_VIEW_SETTING_D1_REAL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 2127237
+  },
+  "VU2_VIEW_SETTING_EV_REAL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 2165665
+  },
+  "VU2_VIEW_SETTING_VPTR": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 8796632
+  },
+  "VU7_VIEW_WB_D0_REAL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 173889
+  },
+  "VU7_VIEW_WB_D0_SLOT": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 515380
+  },
+  "VU7_VIEW_WB_D1_REAL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 173817
+  },
+  "VU7_VIEW_WB_D1_SLOT": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 515376
+  },
+  "VU7_VIEW_WB_EV_REAL": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 186449
+  },
+  "VU7_VIEW_WB_EV_SLOT": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 515580
+  },
+  "VU7_VIEW_WB_VPTR": {
+    "source": "old-port-local:modules\\a7r3_menu_touch.c",
+    "value": 515344
+  },
+  "VU2_GRID_VT_DTOR1": {
+    "source": "r3a-libs 2026-12-13: slot addend=0x0048C501 (+0x148 data)",
+    "value": 9026424
+  },
+  "VU2_GRID_VT_DTOR0": {
+    "source": "r3a-libs 2026-12-13: slot addend=0x0048C54D (+0x148 data)",
+    "value": 9026428
+  },
+  "VU2_GRID_VT_UPDATE": {
+    "source": "r3a-libs 2026-12-13: slot addend=0x0052DC69 (+0x148 data)",
+    "value": 9026744
+  },
+  "VU2_GRID_DTOR1_REAL": {
+    "source": "r3a-libs 2026-12-13: +0x130 code",
+    "value": 4769025
+  },
+  "VU2_GRID_DTOR0_REAL": {
+    "source": "r3a-libs 2026-12-13: +0x130 code",
+    "value": 4769101
+  },
+  "VU2_GRID_UPDATE_REAL": {
+    "source": "r3a-libs 2026-12-13: +0x130 code",
+    "value": 5430377
+  },
+  "VU2_GRID_UPDATE_IMPL": {
+    "source": "r3a-libs 2026-12-13: +0x130 code",
+    "value": 5429745
+  },
+  "VU2_GRID_HAS_DIRTY": {
+    "source": "r3a-libs 2026-12-13: +0x130 code",
+    "value": 5430289
+  },
+  "VU2_PLIST_FIND": {
+    "source": "r3a-libs 2026-12-13: +0x48",
+    "value": 1428093
+  },
+  "VU2_PARAMLIST_FIND": {
+    "source": "r3a-libs 2026-12-13: +0x48",
+    "value": 1428093
+  },
+  "VU2_PARAMINT_GET": {
+    "source": "r3a-libs 2026-12-13: +0x48",
+    "value": 1428085
+  },
+  "VU2_PARAM_GETINT_REAL": {
+    "source": "r3a-libs 2026-12-13: +0x48",
+    "value": 1428085
+  },
+  "VU2_PS_FIND_REAL": {
+    "source": "r3a-libs 2026-12-13: +0x48",
+    "value": 1428093
+  },
+  "VU2_STEP_FOCUS_NEAR": {
+    "source": "r3a-libs 2026-12-13: +0x120, prologue match",
+    "value": 2867725
+  },
+  "VU2_STEP_FOCUS_FAR": {
+    "source": "r3a-libs 2026-12-13: +0x120, prologue match",
+    "value": 2867801
+  },
+  "VU2_CUR_PB_BASE_OFF": {
+    "source": "r3a data section +0x150 (equals CAUTION_WORD)",
+    "value": 10931836
+  },
+  "VU2_MOVIE_PB_OFF": {
+    "source": "r3a data section +0x150",
+    "value": 10931875
+  },
+  "VU2_GROUP_PB_STAT_OFF": {
+    "source": "r3a data section +0x150",
+    "value": 10937144
+  },
+  "VU2_CONT_PB_GRP_OFF": {
+    "source": "r3a data section +0x150",
+    "value": 10937145
+  },
+  "VU2_VSPB_DTOR1_REAL": {
+    "source": "old-port P5 / r3a-libs: slot 0x00861AD8 target",
+    "value": 2010537
+  },
+  "VU2_VSPB_DTOR2_REAL": {
+    "source": "old-port P5 / r3a-libs: slot 0x00861ADC target",
+    "value": 2010609
+  },
+  "VU2_VSPB_OPEN_REAL": {
+    "source": "old-port P5 / r3a-libs (+0x70)",
+    "value": 2054891
+  },
+  "VU2_VSPB_CLOSE_REAL": {
+    "source": "old-port P5 / r3a-libs (+0x70)",
+    "value": 2055029
+  },
+  "VU2_VSPB_EXIT_REAL": {
+    "source": "old-port P5 / r3a-libs (+0x70)",
+    "value": 2062893
+  },
+  "VU2_ICON_SS_VT_SLOT": {
+    "source": "r3a-libs 2026-12-19: vtable slot 0x8AEF78 -> 0x4A79B9 (R3A)",
+    "value": 9105272
+  },
+  "VU2_ICON_SS_VT_REAL": {
+    "source": "r3a-libs 2026-12-19: original ACT_IconShutterSpeed vtable target",
+    "value": 4880825
+  },
+  "VU2_ICON_SS_UPDATE_REAL": {
+    "source": "old-port V1.87/1.89 research: ACT_IconShutterSpeed update (R3A)",
+    "value": 4879733
+  },
+  "VU2_GET_EXP_MODE_VAL": {
+    "source": "r3a-libs 2026-12-19: dynsym CmnViewModelWrpCameraExposureMode::getExposureModeActVal",
+    "value": 3804177
+  },
+  "VU2_GATE2_CALL_RET": {
+    "source": "r3a-libs 2026-12-23: UserGetLayoutMode call site GATE2 (A7R3+0x70)",
+    "value": 1763400
+  },
+  "VU2_SWITCH_RAW_RET": {
+    "source": "r3a-libs 2026-12-23: switchLcdDisp raw-mode call site (A7R3+0x70)",
+    "value": 1777526
+  },
+  "VU2_SWITCH_PICK_RET": {
+    "source": "r3a-libs 2026-12-23: switchLcdDisp layout-picker call site (A7R3+0x70)",
+    "value": 1777556
+  },
+  "VU2_BATT_HIDE_RET1": {
+    "source": "r3a-libs 2026-12-23: setDispState hide site 1 (A7R3+0x130)",
+    "value": 4978918
+  },
+  "VU2_BATT_HIDE_RET2": {
+    "source": "r3a-libs 2026-12-23: setDispState hide site 2 (A7R3+0x130)",
+    "value": 4978952
+  },
+  "VU2_BATT_HIDE_RET3": {
+    "source": "r3a-libs 2026-12-23: setDispState hide site 3 (A7R3+0x130)",
+    "value": 4979540
+  },
+  "VU2_WI_ROUTE_SLOT": {
+    "source": "r3a-libs 2026-12-23: DISP route table slot 0x86057C -> 0x17A651",
+    "value": 8783228
+  },
+  "VU2_WI_ROUTE_REAL": {
+    "source": "r3a-libs 2026-12-23: DISP route target (A7R3+0x70)",
+    "value": 1549905
+  },
+  "VU2_HIST_ROUTE_SLOT": {
+    "source": "r3a-libs 2026-12-23: DISP route table slot 0x8602BC -> 0x179759",
+    "value": 8782524
+  },
+  "VU2_HIST_ROUTE_REAL": {
+    "source": "r3a-libs 2026-12-23: DISP route target (A7R3+0x70)",
+    "value": 1546073
+  },
+  "VU2_ACT_AUDIO_SLOT80": {
+    "source": "r3a-libs 2026-12-23: ACT_AudioLevelMeter vtable slot 80 (RTTI 0x8B2A80)",
+    "value": 9120728
+  }
+}

@@ -1,0 +1,299 @@
+{
+  "LIBBKP_READ_REAL_OFF": {
+    "kind": "sym",
+    "lib": "bkp",
+    "sym": "Backup_read"
+  },
+  "LIBMPR_END_GROUP_REAL": {
+    "kind": "sym",
+    "lib": "libmpr.so",
+    "sym": "_ZN5MprIf18EndContentGroupingEPNS_23EndContentGroupingParamE"
+  },
+  "LIBMPR_PREREG_DCF_REAL": {
+    "kind": "sym",
+    "lib": "libmpr.so",
+    "sym": "_ZN5MprIf25PreRegisterDcfContentSyncEmN3MPR5T_LTMENS0_10DcfObjInfoEttNS0_12CategoryTypeEmPb"
+  },
+  "LIBMPR_WRITE_STILL_REAL": {
+    "kind": "sym",
+    "lib": "libmpr.so",
+    "sym": "_ZN5MprIf10WriteStillEPNS_15WriteStillParamEPN3MPR9StillInfoEm"
+  },
+  "LIBOBJ_BKUP_READ_REAL": {
+    "kind": "sym",
+    "lib": "libObj.so",
+    "sym": "_ZN13BackupManager9Bkup_ReadEiPv"
+  },
+  "LIBOBJ_CREATE_REQ_EV_GOT": {
+    "kind": "got",
+    "lib": "libObj.so",
+    "sym": "_ZN22AbstractUtilityManager30createRequestModelExecuteEventEimP9ParamList"
+  },
+  "LIBOBJ_CREATE_REQ_EV_REAL": {
+    "kind": "sym",
+    "lib": "libObj.so",
+    "sym": "_ZN22AbstractUtilityManager30createRequestModelExecuteEventEimP9ParamList"
+  },
+  "LIBOBJ_MPR_END_GROUP_GOT": {
+    "kind": "got",
+    "lib": "libObj.so",
+    "sym": "_ZN5MprIf18EndContentGroupingEPNS_23EndContentGroupingParamE"
+  },
+  "LIBOBJ_MPR_PREREG_DCF_GOT": {
+    "kind": "got",
+    "lib": "libObj.so",
+    "sym": "_ZN5MprIf25PreRegisterDcfContentSyncEmN3MPR5T_LTMENS0_10DcfObjInfoEttNS0_12CategoryTypeEmPb"
+  },
+  "LIBOBJ_MPR_WRITE_STILL_GOT": {
+    "kind": "got",
+    "lib": "libObj.so",
+    "sym": "_ZN5MprIf10WriteStillEPNS_15WriteStillParamEPN3MPR9StillInfoEm"
+  },
+  "LIBOBJ_PARAMLIST_DTOR": {
+    "kind": "sym",
+    "lib": "libObj.so",
+    "sym": "_ZN9ParamListD1Ev"
+  },
+  "VU2_BKUP_READ_GOT_OFF": {
+    "kind": "got",
+    "lib": "vu2",
+    "sym": "_ZN13BackupManager9Bkup_ReadEiPv"
+  },
+  "VU2_CAPTURE_STATUS": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN28CmnViewModelWrpStlRecCapture13captureStatusEv"
+  },
+  "VU2_DATASVC_READ_GOT": {
+    "kind": "got",
+    "lib": "vu2",
+    "sym": "_ZN11DataService4readE9DM_DATAIDPv"
+  },
+  "VU2_EV_GET_BIAS_REAL": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN33CmnViewModelWrpCameraExposureBias15getExposureBiasEv"
+  },
+  "VU2_EV_GET_STEP_REAL": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN33CmnViewModelWrpCameraExposureBias19getExposureBiasStepEv"
+  },
+  "VU2_EV_SET_BIAS_REAL": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN33CmnViewModelWrpCameraExposureBias15setExposureBiasEiib"
+  },
+  "VU2_GET_DISP_TYPE_REAL": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN18CmnViewPbContGroup24getDisplayTypeOfSinglePbEv"
+  },
+  "VU2_GET_DRIVE_MODE": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN30CmnViewModelWrpStlRecDriveMode18getDriveModeActValEv"
+  },
+  "VU2_GET_FOCUS_DIST": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN26CmnViewModelWrpCameraFocus16getFocusDistanceEv"
+  },
+  "VU2_GET_FOCUS_MODE": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN26CmnViewModelWrpCameraFocus12getFocusModeEv"
+  },
+  "VU2_GET_MODEL_PLT": {
+    "from_plt": "vu2",
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN17CmnModelAndTreeId25getCurrentStillRecModelIdEv"
+  },
+  "VU2_GET_PARAM_PLT": {
+    "from_plt": "vu2",
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN21CmnViewModelIfWrapper12getModelInfoEPKciP9ParamListPKS2_"
+  },
+  "VU2_GET_SELFTIMER_ST": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN30CmnViewModelWrpStlRecSelfTimer18getSelfTimerStatusEv"
+  },
+  "VU2_IS_MOVIE_REC_REAL": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN18WrapperSettingUtil16isMovieRecordingEP15ViewBaseProduct"
+  },
+  "VU2_OP_DELETE_GOT": {
+    "kind": "got",
+    "lib": "vu2",
+    "sym": "_ZdlPv"
+  },
+  "VU2_PARAMLIST_DTOR_GOT": {
+    "kind": "got",
+    "lib": "vu2",
+    "sym": "_ZN9ParamListD1Ev"
+  },
+  "VU2_PLT_GET_MODEL_INFO": {
+    "from_plt": "vu2",
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN21CmnViewModelIfWrapper12getModelInfoEPKciP9ParamListPKS2_"
+  },
+  "VU2_PLT_GET_MOVIE_MODEL": {
+    "from_plt": "vu2",
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN17CmnModelAndTreeId22getCurrentMovieModelIdEv"
+  },
+  "VU2_PLT_MODEL_ID_INST": {
+    "from_plt": "vu2",
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN17CmnModelAndTreeId11getInstanceEv"
+  },
+  "VU2_PLT_PLIST_CTOR": {
+    "from_plt": "vu2",
+    "kind": "sym",
+    "lib": "libObj.so",
+    "sym": "_ZN9ParamListC1Ej"
+  },
+  "VU2_PLT_PLIST_DTOR": {
+    "from_plt": "vu2",
+    "kind": "sym",
+    "lib": "libObj.so",
+    "sym": "_ZN9ParamListD1Ev"
+  },
+  "VU2_PS_CTOR_PLT": {
+    "from_plt": "vu2",
+    "kind": "sym",
+    "lib": "libObj.so",
+    "sym": "_ZN9ParamListC1Ej"
+  },
+  "VU2_PS_DTOR_PLT": {
+    "from_plt": "vu2",
+    "kind": "sym",
+    "lib": "libObj.so",
+    "sym": "_ZN9ParamListD1Ev"
+  },
+  "VU2_SET_EE_FPS_NOADP": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN29CmnViewModelWrpCameraEeStatus43setCameraDispResolutionEEFrameRateNoAdapterEi"
+  },
+  "VU2_SET_FOCUS_MODE": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN26CmnViewModelWrpCameraFocus12setFocusModeEi"
+  },
+  "VU2_START_CAP_UMREM": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN28CmnViewModelWrpStlRecCapture26StartStillCaptureFromUMRemEv"
+  },
+  "VU2_STOP_CAPTURE": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN28CmnViewModelWrpStlRecCapture11stopCaptureEi"
+  },
+  "VU2_STOP_STILL_CAP": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN28CmnViewModelWrpStlRecCapture11stopCaptureEi"
+  },
+  "VU2_WPH_FOCUS_DRIVE": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN34CmnViewModelWrpCameraWPHFocusDrive20setFocusWaterHousingEai"
+  },
+  "VU2_START_STILL_CAP": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN28CmnViewModelWrpStlRecCapture17startStillCaptureEi"
+  },
+  "VU2_SIRCS_CAPTURE": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN28CmnViewModelWrpStlRecCapture12sircsCaptureEv"
+  },
+  "A7R3_LIBOBJ_SET_ENTRY_GOT": {
+    "kind": "got",
+    "lib": "libObj.so",
+    "sym": "_ZN27C_DataflowInfra_StdData_OSD25SetEntry_OsdImageSizeInfoEP34C_DataflowInfra_Entry_OsdImageSize"
+  },
+  "LIBMPR_ENC_STILL_REAL": {
+    "kind": "sym",
+    "lib": "libmpr.so",
+    "sym": "_ZN5MprIf11EncodeStillEPNS_16EncodeStillParamE"
+  },
+  "LIBMPR_MAKE_WSI_REAL": {
+    "kind": "sym",
+    "lib": "libmpr.so",
+    "sym": "_ZN5MprIf19MakeWriteStillImageEPNS_20WriteStillImageParamEPN3MPR9StillInfoE"
+  },
+  "LIBOBJ_MPR_ENC_STILL_GOT": {
+    "kind": "got",
+    "lib": "libObj.so",
+    "sym": "_ZN5MprIf11EncodeStillEPNS_16EncodeStillParamE"
+  },
+  "LIBOBJ_MPR_MAKE_WSI_GOT": {
+    "kind": "got",
+    "lib": "libObj.so",
+    "sym": "_ZN5MprIf19MakeWriteStillImageEPNS_20WriteStillImageParamEPN3MPR9StillInfoE"
+  },
+  "LIBOBJ_GET_POS_OFF": {
+    "kind": "sym",
+    "lib": "libObj.so",
+    "sym": "_ZNK2ux6wgtsys6Widget11getLocalPosEv"
+  },
+  "LIBOBJ_SET_POS_OFF": {
+    "kind": "sym",
+    "lib": "libObj.so",
+    "sym": "_ZN2ux6wgtsys6Widget11setLocalPosERKNS_4core7Vector2E"
+  },
+  "MPR_LOAD": {
+    "kind": "sym",
+    "lib": "libmpr.so",
+    "sym": "_ZN5MprIf4LoadEmN3MPR11ContentTypeE"
+  },
+  "MPR_UNLOAD": {
+    "kind": "sym",
+    "lib": "libmpr.so",
+    "sym": "_ZN5MprIf6UnloadEmN3MPR11ContentTypeE"
+  },
+  "VU2_PARAMLIST_CTOR_PLT": {
+    "from_plt": "vu2",
+    "kind": "sym",
+    "lib": "libObj.so",
+    "sym": "_ZN9ParamListC1Ej"
+  },
+  "VU2_PARAMLIST_DTOR_PLT": {
+    "from_plt": "vu2",
+    "kind": "sym",
+    "lib": "libObj.so",
+    "sym": "_ZN9ParamListD1Ev"
+  },
+  "VU2_QUERY_MODEL_PLT": {
+    "from_plt": "vu2",
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN21CmnViewModelIfWrapper12getModelInfoEPKciP9ParamListPKS2_"
+  },
+  "VU2_LKM_GET_LAYOUT_GOT": {
+    "kind": "got",
+    "lib": "vu2",
+    "sym": "_ZN19LkmLayoutModeMngrIF13GetLayoutModeEi"
+  },
+  "VU2_LKM_GET_LAYOUT_REAL": {
+    "kind": "sym",
+    "lib": "vu2",
+    "sym": "_ZN19LkmLayoutModeMngrIF13GetLayoutModeEi"
+  },
+  "VU2_SET_DISP_STATE_GOT": {
+    "kind": "got",
+    "lib": "vu2",
+    "sym": "_ZN20LayoutableWidgetBase12setDispStateEb"
+  }
+}

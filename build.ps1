@@ -157,6 +157,12 @@ if (Test-Path -LiteralPath $dualB64) {
 }
 if ($RebaseOnly) { return }
 
+# Every literal V2 runtime lookup emitted into the generated tree must be in
+# the pinned A7R3A map.  A miss is fail-closed at runtime, but failing here
+# avoids shipping a menu item that can never become ready.
+& $py (Join-Path $root "tools\check_runtime_offsets.py") $src
+if ($LASTEXITCODE -ne 0) { throw "runtime-offset gate failed" }
+
 # ---------------------------------------------------------------- 2. compile
 Write-Host "[2/4] compile" -ForegroundColor Cyan
 if ($Minimal) {
@@ -173,6 +179,10 @@ $sources = @(
     (Join-Path $src "core\a7r3_input.c"),
     (Join-Path $src "core\a7r3_fb.c"),
     (Join-Path $src "core\a7r3_draw.c"),
+    # A7R3A runtime resolver imported from V2.10.  Newly ported modules use
+    # it for symbols absent from the old static table; existing modules keep
+    # their already-verified fixed offsets.
+    (Join-Path $src "core\a7r3_rt.c"),
     (Join-Path $src "modules\a7r3_native_tab7.c"),
     (Join-Path $src "modules\a7r3_menu_touch.c"),
     (Join-Path $src "modules\a7r3_dual_hud.c")
@@ -229,6 +239,7 @@ $zargs = @(
     '-shared', '-fPIC', '-O2', '-nostdlib', '-ffreestanding', '-fno-builtin',
     '-fno-exceptions', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
     '-fvisibility=hidden',
+    '-include', (Join-Path $src "core\a7r3_rt.h"),
     # pb_focus's GetDispType hook has no valid R3A target: the GOT slot it uses
     # is bound to ~WrapperSettingUtil and the "real" address is mid-function.
     # Upstream already guards the block with this macro; P5 shipped the same way.

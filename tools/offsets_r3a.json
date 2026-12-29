@@ -505,12 +505,12 @@
     "lib": "vu2",
     "kind": "vslot",
     "base": 8796632,
-    "idx": 57,
+    "idx": 59,
     "r3": 8796540,
-    "port": 8796860,
-    "resolved": 8796860,
+    "port": 8796868,
+    "resolved": 8796868,
     "verdict": "STRUCT_OK",
-    "evidence": "slot=0x00863abc -> 0x00216055; relative-reloc=True; in-rx=True; vtable-run=14"
+    "evidence": "slot=0x00863ac4 -> 0x00210ba1; relative-reloc=True; in-rx=True; vtable-run=14 (EV; idx 59)"
   },
   {
     "k": "VU2_CAT_UPD_SLOT",
@@ -1097,10 +1097,10 @@
     "value": 5523421,
     "r3": 5524613,
     "port": 5524613,
-    "note": "A7R3A Thumb call target 0x005447DD; the previous even value 0x005447DC was not a valid A7R3A target",
+    "note": "stores w/h to +0x1c8/+0x1cc then clamps; Thumb function at 0x5447DC, symbol/pointer must be 0x5447DD (bit0 set); sits in PAS_Grid TU next to cast 0x544739",
     "resolved": 5523421,
-    "verdict": "FIX",
-    "evidence": "A7R3A-customized frame_mask.c + SDK_MASK_INSTALLED/SDK_MASK_DRAW device evidence; corrected Thumb bit"
+    "verdict": "STRUCT_OK",
+    "evidence": "stores w/h to +0x1c8/+0x1cc then clamps; Thumb bit restored (0x5447DD); sits in PAS_Grid TU next to cast 0x544739"
   },
   {
     "k": "VU4_VIEW_FN_VPTR",
