@@ -112,11 +112,6 @@ WEAK void a7r3_focus_bracket_set_auto_return(int on) { (void)on; }
 WEAK int  a7r3_focus_bracket_get_group_photos(void) { return 0; }
 WEAK void a7r3_focus_bracket_set_group_photos(int on) { (void)on; }
 
-/* ---- LCD60 phase-1 read-only diagnostic probe (full build, opt-in) ------ */
-WEAK int  a7r3_lcd60_probe_install(void) { return -1; }
-WEAK void a7r3_lcd60_probe_remove(void) {}
-WEAK int  a7r3_lcd60_probe_is_ready(void) { return 0; }
-
 /* ---- lut ------------------------------------------------------------- */
 WEAK int  a7r3_lut_install(void) { return -1; }
 WEAK void a7r3_lut_remove(void) {}

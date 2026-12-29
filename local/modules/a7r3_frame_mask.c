@@ -196,25 +196,24 @@ static void slot_clear(void *w)
 
 __attribute__((noinline))
 
-/* Each Sony drawing call sits behind its own gate so a freeze can be narrowed
- * to one call. Nothing here logs (the render thread must never do file I/O). */
+/* Sony drawing calls.  The old per-call debug gates (addon_gd1/2/3,
+ * addon_griddraw*, addon_gridnodraw/nohook/size) were removed after the full
+ * set was validated on device: /tmp_bt/addon_grid is the single product gate
+ * and this path must never do file I/O on the render thread. */
 static void fm_set_num(void *lines, unsigned n)
 {
-    if (a7r3_file_exists("/tmp_bt/addon_gd1"))
-        g_lines_set_num(lines, n);
+    g_lines_set_num(lines, n);
 }
 
 static void fm_draw_lines(void *lines, unsigned idx,
                           uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 {
-    if (a7r3_file_exists("/tmp_bt/addon_gd2"))
-        g_lines_draw(lines, idx, x, y, w, h);
+    g_lines_draw(lines, idx, x, y, w, h);
 }
 
 static void fm_set_color(void *spr, unsigned idx, const void *col)
 {
-    if (a7r3_file_exists("/tmp_bt/addon_gd3"))
-        g_sprite_set_color(spr, idx, col);
+    g_sprite_set_color(spr, idx, col);
 }
 
 static void *fm_grid_dtor1_hook(void *self)
@@ -334,11 +333,6 @@ static void fm_grid_update_hook(void *act_grid)
         g_real_grid_update(act_grid);
         return;
     }
-    if (a7r3_file_exists("/tmp_bt/addon_gridnodraw")) {
-        g_real_grid_update(act_grid);
-        return;
-    }
-
     base = (uint8_t *)act_grid;
     {
         static int vp_once;
@@ -427,10 +421,6 @@ static void fm_grid_update_hook(void *act_grid)
         return;
     }
 
-    if (!a7r3_file_exists("/tmp_bt/addon_griddraw")) {
-        if (slot) slot->applied_ratio = A7R3_FRAME_MASK_OFF;
-        return;
-    }
     g_fm_applies++;
     if (!compute_mask_rects(ratio, gx, gy, gw, gh, rects)) {
         if (slot)
@@ -446,13 +436,6 @@ static void fm_grid_update_hook(void *act_grid)
     if (slot) {
         slot->base_disp = orig_disp;
         slot->base_lines = orig_lines;
-    }
-
-    if (a7r3_file_exists("/tmp_bt/addon_gridsize"))
-        g_fm_lines = orig_lines;
-    if (!a7r3_file_exists("/tmp_bt/addon_griddraw2")) {
-        if (slot) { slot->applied_ratio = ratio; slot->applied_style = style; }
-        return;
     }
 
     if (style == A7R3_FRAME_MASK_STYLE_SOLID) {
@@ -519,6 +502,7 @@ static void fm_grid_update_hook(void *act_grid)
         slot->applied_ratio = ratio;
         slot->applied_style = style;
     }
+    g_fm_lines = (unsigned long)add_cnt;
 
     sig = (((uint32_t)ratio & 0xfu) << 28) |
           (((uint32_t)style & 0xfu) << 24) |
@@ -602,13 +586,9 @@ int a7r3_frame_mask_install(void)
     g_sprite_set_color = (sprite_set_color_fn)(obj_base + OBJ_SPRITE_SET_COLOR);
 
     a7r3_dsb();
-    if (a7r3_file_exists("/tmp_bt/addon_gridnohook")) {
-        a7r3_log_str("SDK_MASK_NOHOOK\n");
-    } else {
     *vt_dtor1 = (unsigned long)(uintptr_t)&fm_grid_dtor1_hook;
     *vt_dtor0 = (unsigned long)(uintptr_t)&fm_grid_dtor0_hook;
     *vt_update = (unsigned long)(uintptr_t)&fm_grid_update_hook;
-    }
     a7r3_dsb();
 
     g_vt_dtor1 = vt_dtor1;
@@ -663,6 +643,10 @@ void a7r3_frame_mask_set_ratio(int ratio)
         ratio = A7R3_FRAME_MASK_OFF;
     if (ratio > A7R3_FRAME_MASK_235_1)
         ratio = A7R3_FRAME_MASK_235_1;
+    /* The menu no longer offers 4:3 (640x480 panel = 4:3, so it drew nothing).
+     * An older CONFIG.CFG may still store 1: treat it as OFF. */
+    if (ratio == A7R3_FRAME_MASK_4_3)
+        ratio = A7R3_FRAME_MASK_OFF;
     if (ratio == g_mask_ratio)
         return;
     g_mask_ratio = ratio;
@@ -700,7 +684,5 @@ int a7r3_frame_mask_is_ready(void)
 
 void a7r3_frame_mask_tick(void)
 {
-    if (a7r3_file_exists("/tmp_bt/addon_gridnodraw"))
-        return;
     /* Native widget rendering runs directly on Sony's UI thread via ACT_IconGridLine. */
 }

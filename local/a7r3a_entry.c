@@ -28,7 +28,6 @@
 #include "a7r3_frame_mask.h"
 extern unsigned long a7r3_frame_mask_stat(int idx);
 #include "a7r3_ev_dial.h"
-#include "a7r3_lcd60_probe.h"
 #include "a7r3_display_cal.h"
 #include "a7r3_config.h"
 #include "a7r3_lut.h"
@@ -51,11 +50,7 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #define GATE_NOSFX "/tmp_bt/addon_nosfx"   /* A7R3A: UI-only bisect (no sfx) */
 #define GATE_NOLVIEW "/tmp_bt/addon_nolview" /* V1.50: LUT stays, sidebar off */
 #define GATE_DCAL "/tmp_bt/addon_dcal"     /* opt-in: direct VPH display calibration */
-#define GATE_CONFIG "/tmp_bt/addon_config" /* opt-in: SD config persistence */
-#define GATE_EVDIAL "/tmp_bt/addon_evdial" /* opt-in: hold key + dial exposure */
-#define GATE_LCD60PROBE "/tmp_bt/addon_lcd60probe" /* opt-in: read-only Bkup_Read probe */
 #define GATE_LUTDETAIL "/tmp_bt/addon_lutdetail" /* opt-in: LUT Detail (ABI>=3, default off) */
-#define GATE_FOCUS "/tmp_bt/addon_focus"     /* legacy gate name; default is ON now */
 #define GATE_NOFOCUS "/tmp_bt/addon_nofocus" /* opt-out: old R3 focus-bracket menu */
 
 extern int pthread_create(unsigned long *tid, const void *attr,
@@ -315,7 +310,6 @@ static void retire_modules(unsigned *live)
         switch (bit) {
         case A7R3A_LIFE_SHOOT:    a7r3_shoot_assist_remove();    break;
         case A7R3A_LIFE_FOCUS_BRACKET: a7r3_focus_bracket_remove(); break;
-        case A7R3A_LIFE_LCD60PROBE: a7r3_lcd60_probe_remove();    break;
         case A7R3A_LIFE_CONFIG:   a7r3_config_remove();          break;
         case A7R3A_LIFE_TAB7:     a7r3_native_tab7_remove();     break;
         case A7R3A_LIFE_EVDIAL:   a7r3_ev_dial_remove();         break;
@@ -458,7 +452,7 @@ static void *port_worker(void *arg)
     unsigned last_wave_ms = 0u;
     unsigned quit_lut_tries = 0u;
     int want_gesture = 0, want_lut = 0, want_grid = 0, want_lview = 0;
-    int want_dcal = 0, want_config = 0, want_evdial = 0, want_lcd60probe = 0;
+    int want_dcal = 0;
     int want_focus = 0;
     int full_features;
     int default_config;
@@ -601,9 +595,6 @@ static void *port_worker(void *arg)
     want_lview   = want_lut && !a7r3_file_exists(GATE_NOLVIEW);
     want_grid    = full_features && a7r3_file_exists(GATE_GRID);
     want_dcal    = full_features && a7r3_file_exists(GATE_DCAL);
-    want_config  = full_features && a7r3_file_exists(GATE_CONFIG);
-    want_evdial  = full_features && a7r3_file_exists(GATE_EVDIAL);
-    want_lcd60probe = full_features && a7r3_file_exists(GATE_LCD60PROBE);
     /* 2026-12-28: the old R3 focus-bracket menu is now part of the default
      * full configuration (it was previously test-build-only in the worktree).
      * /tmp_bt/addon_nofocus opts out; the historical addon_focus gate is no
@@ -614,9 +605,6 @@ static void *port_worker(void *arg)
     a7r3_log_hex("SDK_WANT_LVIEW=", (unsigned long)want_lview);
     a7r3_log_hex("SDK_WANT_GRID=", (unsigned long)want_grid);
     a7r3_log_hex("SDK_WANT_DCAL=", (unsigned long)want_dcal);
-    a7r3_log_hex("SDK_WANT_CONFIG=", (unsigned long)want_config);
-    a7r3_log_hex("SDK_WANT_EVDIAL=", (unsigned long)want_evdial);
-    a7r3_log_hex("SDK_WANT_LCD60P=", (unsigned long)want_lcd60probe);
     a7r3_log_hex("SDK_WANT_FOCUS=", (unsigned long)want_focus);
     a7r3_log_hex("SDK_WANT_LUTDETAIL=", a7r3_file_exists(GATE_LUTDETAIL) ? 1UL : 0UL);
 
@@ -696,37 +684,6 @@ static void *port_worker(void *arg)
         }
     } else {
         a7r3_log_str("SDK_SHOOT_SKIPPED_NOSA\n");
-    }
-    if (want_evdial) {
-        rc = a7r3_ev_dial_install();
-        live |= A7R3A_LIFE_EVDIAL;
-        if (rc != 0) {
-            a7r3_log_hex("SDK_EVDIAL_INSTALL_ERR=", (unsigned long)(-rc));
-            a7r3_ev_dial_remove();
-            live &= ~A7R3A_LIFE_EVDIAL;
-            a7r3_log_str("SDK_EVDIAL_DISABLED\n");
-        } else {
-            a7r3_log_hex("SDK_EVDIAL_INSTALLED=", 1UL);
-        }
-    } else if (full_features) {
-        a7r3_log_str("SDK_EVDIAL_SKIPPED_OPT_IN\n");
-    }
-    if (want_lcd60probe) {
-        rc = a7r3_lcd60_probe_install();
-        live |= A7R3A_LIFE_LCD60PROBE;
-        if (rc != 0 || !a7r3_lcd60_probe_is_ready()) {
-            a7r3_log_hex("SDK_LCD60P_INSTALL_ERR=", (unsigned long)(-rc));
-            /* Diagnostic only: a rejected GOT/hook must not tear down the
-             * already-installed optional modules. */
-            a7r3_lcd60_probe_remove();
-            live &= ~A7R3A_LIFE_LCD60PROBE;
-            a7r3_log_str("SDK_LCD60P_DISABLED\n");
-            a7r3_dsb();
-        } else {
-            a7r3_log_hex("SDK_LCD60P_INSTALLED=", 1UL);
-        }
-    } else if (full_features) {
-        a7r3_log_str("SDK_LCD60P_SKIPPED_OPT_IN\n");
     }
     if (want_dcal) {
         rc = a7r3_display_cal_install();
@@ -843,21 +800,6 @@ static void *port_worker(void *arg)
         }
         a7r3_log_hex("SDK_GRID_ENABLED=", 1UL);
     }
-    if (want_config) {
-        rc = a7r3_config_install();
-        live |= A7R3A_LIFE_CONFIG;
-        if (rc != 0) {
-            a7r3_log_hex("SDK_CFG_INSTALL_ERR=", (unsigned long)(-rc));
-            a7r3_config_remove();
-            live &= ~A7R3A_LIFE_CONFIG;
-            a7r3_log_str("SDK_CFG_DISABLED\n");
-        } else {
-            a7r3_log_hex("SDK_CFG_INSTALLED=", 1UL);
-        }
-    } else if (full_features) {
-        a7r3_log_str("SDK_CFG_SKIPPED_OPT_IN\n");
-    }
-
     /* Terminal success marker for the host-side admission gate.  It is only
      * reached after every module for this install mask has been attempted,
      * default touch has been enabled, and no abort path was taken. */
@@ -943,10 +885,6 @@ static void *port_worker(void *arg)
             a7r3_display_cal_tick();
         if (live & A7R3A_LIFE_SHOOT)
             a7r3_shoot_assist_tick();     /* ticks its owned evdial + config too */
-        if ((live & A7R3A_LIFE_CONFIG) && !a7r3_shoot_assist_is_installed())
-            a7r3_config_tick();
-        if ((live & A7R3A_LIFE_EVDIAL) && !a7r3_shoot_assist_is_installed())
-            a7r3_ev_dial_tick();
         a7r3_menu_touch_tick();
         /* pb_focus tick is optional: /tmp_bt/addon_notick keeps the hooks but
          * stops the 20 ms poll, to tell a bad hook apart from a bad poll. */

@@ -689,15 +689,12 @@ class NativeDetailMenu(unittest.TestCase):
             "zero_node(&g_page_nodes[2], node_vptr, g_p3_ptrs, 6, &g_page3_props);",
             TAB7,
         )
-        # Default = 5 pages; page 6 is the opt-in SA2 direct-drive DOF entry.
-        self.assertIn(
-            'a7r3_file_exists("/tmp_bt/addon_sa_dof") ? 6 : 5, &g_tab7_props);',
-            TAB7,
-        )
-        self.assertIn("static void *g_tab7_page_ptrs[6] = {", TAB7)
-        self.assertIn("static struct cmn_setting_node g_page_nodes[6];", TAB7)
+        # Fixed 5-page layout; the duplicate direct-drive DOF page 6 is gone.
+        self.assertIn("zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 5, &g_tab7_props);", TAB7)
+        self.assertIn("static void *g_tab7_page_ptrs[5] = {", TAB7)
+        self.assertIn("static struct cmn_setting_node g_page_nodes[5];", TAB7)
         self.assertIn("{ 0x0b, 1, 5u },", TAB7)
-        self.assertIn("{ 0x0b, 1, 6u },", TAB7)
+        self.assertNotIn("{ 0x0b, 1, 6u },", TAB7)
         self.assertIn(
             "zero_node(&g_sub_lut_detail_root, node_vptr, g_sub_lut_detail_page_ptrs, 2,"
             " &g_sub_lut_detail_root_props);",
@@ -775,16 +772,14 @@ class NativeDetailMenu(unittest.TestCase):
         self.assertIn("LUTDET_OPT_COUNT = 48", TAB7)
 
     def test_page4_is_reachable_by_native_pages_and_existing_swipe_helper(self) -> None:
-        # Native category paging reads g_tab7_node.count (now 6: 1..6) and the
+        # Native category paging reads g_tab7_node.count (5: 1..5) and the
         # page property (0x0b) on each page.  No page-index cache is keyed to 3.
-        self.assertIn("static struct cmn_setting_node g_page_nodes[6];", TAB7)
-        self.assertIn("static void *g_tab7_page_ptrs[6] = {", TAB7)
-        self.assertIn(
-            'a7r3_file_exists("/tmp_bt/addon_sa_dof") ? 6 : 5, &g_tab7_props);',
-            TAB7,
-        )
-        for n in (4, 5, 6):
+        self.assertIn("static struct cmn_setting_node g_page_nodes[5];", TAB7)
+        self.assertIn("static void *g_tab7_page_ptrs[5] = {", TAB7)
+        self.assertIn("zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 5, &g_tab7_props);", TAB7)
+        for n in (4, 5):
             self.assertIn("{ 0x0b, 1, %du }," % n, TAB7)
+        self.assertNotIn("{ 0x0b, 1, 6u },", TAB7)
         # Touch left/right arrows in menu_touch only synthesize KEY_LEFT/RIGHT;
         # the native 4-page node tree handles the actual page wrap.  Horizontal
         # menu swipes are owned by gesture.c (fire_swipe -> KEY_LEFT/RIGHT),

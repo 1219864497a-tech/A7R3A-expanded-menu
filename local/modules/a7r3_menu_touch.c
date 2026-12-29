@@ -1,6 +1,7 @@
 #include "a7r3_menu_touch.h"
 #include "a7r3_gesture.h"
 #include "a7r3_input.h"
+#include "a7r3_touch_judge.h"
 #include "a7r3_sys.h"
 
 /* Verified A7R3 v3.10 viewUnified2.so RW vtable slots & targets */
@@ -1553,13 +1554,44 @@ void a7r3_menu_touch_tick(void)
         int dy = y - g_last_tap_y;
         int sx = x - x0;             /* whole-finger travel   */
         int sy = y - y0;
-        int ax = sx < 0 ? -sx : sx;
-        int ay = sy < 0 ? -sy : sy;
+        int swipe_dir = 0;
         const uint8_t *setting_vp = NULL;
         const uint8_t *fn_vp = NULL;
 
         now = a7r3_now_ms();
         g_mt_taps++;
+
+        /* A7R3A: vertical swipe = one popup page (6 rows), never a tap. */
+        if (a7r3_tap_is_vertical_popup_swipe(sx, sy, &swipe_dir)) {
+            const uint8_t *vsm = NULL, *popup = NULL;
+            int st = 0, lv = 0;
+            if (current_popup(&vsm, &popup, &st, &lv)) {
+                g_mt_actions++;
+                a7r3_log_hex("SDK_MTOUCH_SWIPE=",
+                             ((unsigned long)(unsigned)(swipe_dir > 0 ? 1 : 0) << 16) |
+                             ((unsigned long)(unsigned)(sy < 0 ? -sy : sy) & 0xffffu));
+                popup_scroll(vsm, popup, st, lv, swipe_dir, 6);
+                g_last_tap_ms = 0u;      /* do not dedupe the next tap */
+                drain_taps();
+            }
+            continue;
+        }
+
+        /* touchfix: a released touch that travelled farther than the tap
+         * threshold is a swipe.  The gesture module already turned it into
+         * LEFT/RIGHT (settings menu), Fn vertical open/close, or the A5 rear
+         * dial; do not additionally synthesise a tap on the row under the
+         * finger.  This runs before the Fn path so upper-panel horizontal
+         * swipes and vertical swipe-down-to-close never select a tile. */
+        if (!a7r3_tap_travel_ok(x0, y0, x, y)) {
+            a7r3_log_hex("SDK_MTOUCH_DROP=",
+                         ((unsigned long)(unsigned)x0 << 16) |
+                         ((unsigned long)(unsigned)y0 & 0xffffu));
+            a7r3_log_hex("SDK_MTOUCH_DROP2=",
+                         ((unsigned long)(unsigned)x << 16) |
+                         ((unsigned long)(unsigned)y & 0xffffu));
+            continue;
+        }
 
         /* Fn belt has the focus: handle the tap here and never fall through into
          * the settings-menu / swipe logic, otherwise one tap acts twice.
@@ -1583,22 +1615,6 @@ void a7r3_menu_touch_tick(void)
                          ((unsigned long)(unsigned)x << 16) | ((unsigned)y & 0xffffu));
             a7r3_log_hex("SDK_FNTOUCH_RES=", (unsigned long)acted);
             drain_taps();
-            continue;
-        }
-
-        /* A7R3A: vertical swipe = one popup page (6 rows), never a tap. */
-        if (ay >= 40 && ay > (ax * 2)) {
-            const uint8_t *vsm = NULL, *popup = NULL;
-            int st = 0, lv = 0;
-            if (current_popup(&vsm, &popup, &st, &lv)) {
-                g_mt_actions++;
-                a7r3_log_hex("SDK_MTOUCH_SWIPE=",
-                             ((unsigned long)(unsigned)(sy < 0 ? 1 : 0) << 16) |
-                             ((unsigned long)(unsigned)ay & 0xffffu));
-                popup_scroll(vsm, popup, st, lv, sy < 0 ? 1 : -1, 6);
-                g_last_tap_ms = 0u;      /* do not dedupe the next tap */
-                drain_taps();
-            }
             continue;
         }
 

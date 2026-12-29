@@ -214,7 +214,6 @@ if ((-not $Core) -and (-not $Release)) {
         # SA2: shoot assist (景深合成 / 焦点记忆 / 定时B门 / 延时 / 包围 / EV hold / SD config)
         (Join-Path $src "modules\a7r3_shoot_assist.c"),
         (Join-Path $src "modules\a7r3_shoot_assist_core.c"),
-        (Join-Path $src "modules\a7r3_lcd60_probe.c"),
         # V1.77: 5GHz Wi-Fi channel selector (pure RAM; fails closed on its own)
         (Join-Path $src "modules\a7r3_wifi5g.c"),
         # V1.80: playback info-page luma waveform (needs the fb overlay API)

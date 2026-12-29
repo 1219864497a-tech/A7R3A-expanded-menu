@@ -40,7 +40,6 @@ int main(void)
     /* The menu must stop calling calibration getters/setters first. */
     assert(order_index(A7R3A_LIFE_TAB7) < order_index(A7R3A_LIFE_DCAL));
     assert(order_index(A7R3A_LIFE_TAB7) < order_index(A7R3A_LIFE_EVDIAL));
-    assert(order_index(A7R3A_LIFE_LCD60PROBE) < order_index(A7R3A_LIFE_EVDIAL));
     assert(order_index(A7R3A_LIFE_MASK) < order_index(A7R3A_LIFE_FB_HOOK));
     assert(order_index(A7R3A_LIFE_LUT_VIEW) < order_index(A7R3A_LIFE_LUT));
     assert(order_index(A7R3A_LIFE_GESTURE) < order_index(A7R3A_LIFE_INPUT));
@@ -63,7 +62,6 @@ int main(void)
                              A7R3A_LIFE_BULB14 | A7R3A_LIFE_STAPLE |
                              A7R3A_LIFE_WIFI5G | A7R3A_LIFE_DCAL |
                              A7R3A_LIFE_CONFIG | A7R3A_LIFE_EVDIAL |
-                             A7R3A_LIFE_LCD60PROBE |
                              A7R3A_LIFE_FB_OPEN;
         for (i = 0u; i < sizeof(A7R3A_TEARDOWN_ORDER) / sizeof(A7R3A_TEARDOWN_ORDER[0]); i++) {
             unsigned bit = A7R3A_TEARDOWN_ORDER[i];

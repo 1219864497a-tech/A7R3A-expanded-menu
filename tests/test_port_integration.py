@@ -235,7 +235,7 @@ class DisplayCalibrationPort(unittest.TestCase):
     def test_lifecycle_tears_down_menu_before_dcal(self) -> None:
         life = read("local/a7r3a_lifecycle.h")
         self.assertIn("A7R3A_LIFE_DCAL", life)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x7fffffu", life)
+        self.assertIn("#define A7R3A_LIFE_ALL 0x6fffffu", life)
         order = life.split("static const unsigned A7R3A_TEARDOWN_ORDER[] = {", 1)[1]
         self.assertLess(order.index("A7R3A_LIFE_TAB7"), order.index("A7R3A_LIFE_DCAL"))
 
@@ -246,28 +246,33 @@ class FrameMaskSubmenuPort(unittest.TestCase):
         self.assertIn("#define PROC_ID_EXT_MASK_SUBMENU     0x7f24", tab)
         self.assertIn("DECL_SUBMENU_ITEM(g_sub_mask_root, STR_SYN_MASK_T, STR_SYN_MASK_G, PROC_ID_EXT_MASK_SUBMENU)", tab)
         self.assertIn("zero_node(&g_p2_nodes[5], node_vptr, g_sub_mask_page_ptrs, 1, &g_sub_mask_root_props);", tab)
-        self.assertIn("zero_node(&g_sub_mask_nodes[0], node_vptr, g_mask_mode_ptrs, 4, &g_p2_mask_props);", tab)
+        self.assertIn("zero_node(&g_sub_mask_nodes[0], node_vptr, g_mask_mode_ptrs, 3, &g_p2_mask_props);", tab)
         self.assertIn("zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 6, &g_page2_props);", tab)
         self.assertIn("proc_id == PROC_ID_EXT_MASK_SUBMENU", tab)
         self.assertIn("a7r3_frame_mask_is_ready()", tab)
         self.assertIn("WEAK int  a7r3_frame_mask_is_ready(void) { return 0; }", read("local/a7r3a_stubs.c"))
 
     def test_mask_ready_helper_comes_from_real_module(self) -> None:
-        patches = read("tools/port_patches.py")
-        self.assertIn("int a7r3_frame_mask_is_ready(void)", patches)
-        self.assertIn("return g_fm_installed ? 1 : 0;", patches)
-        self.assertIn('"int a7r3_frame_mask_is_ready(void)"', patches)
+        src = read("local/modules/a7r3_frame_mask.c")
+        self.assertIn("int a7r3_frame_mask_is_ready(void)", src)
+        self.assertIn("return g_fm_installed ? 1 : 0;", src)
+        # The full file override is copied after port_patches; the vendor copy
+        # is no longer patched for the mask.
+        self.assertIn('"local\\modules"', read("build.ps1"))
+        self.assertNotIn('("modules/a7r3_frame_mask.c"', read("tools/port_patches.py"))
         if (ROOT / "build/src/modules/a7r3_frame_mask.c").is_file():
             self.assertIn("int a7r3_frame_mask_is_ready(void)",
                           read("build/src/modules/a7r3_frame_mask.c"))
 
 
 class ConfigPersistencePort(unittest.TestCase):
-    def test_config_is_opt_in_full_only_and_uses_lifecycle(self) -> None:
+    def test_config_is_owned_by_shoot_assist_and_uses_lifecycle(self) -> None:
         entry = read("local/a7r3a_entry.c")
-        self.assertIn('#define GATE_CONFIG "/tmp_bt/addon_config"', entry)
-        self.assertIn("want_config  = full_features && a7r3_file_exists(GATE_CONFIG);", entry)
-        self.assertIn('a7r3_log_str("SDK_CFG_SKIPPED_OPT_IN\\n");', entry)
+        # The independent /tmp_bt/addon_config gate was redundant: shoot-assist
+        # installs and ticks ev_dial + config itself.
+        self.assertNotIn("GATE_CONFIG", entry)
+        self.assertNotIn("want_config", entry)
+        self.assertIn("a7r3_shoot_assist_install()", entry)
         self.assertIn("case A7R3A_LIFE_CONFIG:   a7r3_config_remove();", entry)
         self.assertIn("A7R3A_LIFE_CONFIG", read("local/a7r3a_lifecycle.h"))
         self.assertIn("WEAK int  a7r3_config_install(void) { return -1; }",
@@ -306,12 +311,12 @@ class EvDialPort(unittest.TestCase):
         self.assertIn("a7r3_input_set_ev_hold_cb", src)
         self.assertIn("a7r3_ev_dial.c", read("build.ps1"))
 
-    def test_ev_dial_is_opt_in_and_lifecycle_managed(self) -> None:
+    def test_ev_dial_is_owned_by_shoot_assist_and_lifecycle_managed(self) -> None:
         entry = read("local/a7r3a_entry.c")
-        self.assertIn('#define GATE_EVDIAL "/tmp_bt/addon_evdial"', entry)
-        self.assertIn("want_evdial  = full_features && a7r3_file_exists(GATE_EVDIAL);", entry)
+        self.assertNotIn("GATE_EVDIAL", entry)
+        self.assertNotIn("want_evdial", entry)
+        self.assertIn("a7r3_shoot_assist_install()", entry)
         self.assertIn("case A7R3A_LIFE_EVDIAL:   a7r3_ev_dial_remove();", entry)
-        self.assertIn('a7r3_log_str("SDK_EVDIAL_SKIPPED_OPT_IN\\n");', entry)
         self.assertIn("A7R3A_LIFE_EVDIAL", read("local/a7r3a_lifecycle.h"))
         self.assertIn("WEAK int  a7r3_ev_dial_install(void) { return -1; }",
                       read("local/a7r3a_stubs.c"))
@@ -359,68 +364,51 @@ class EvDialPort(unittest.TestCase):
         self.assertIn("a7r3_lut_view_set_shortcut(0);", tab)
 
 
-class Lcd60ReadOnlyProbePort(unittest.TestCase):
-    def test_probe_uses_a7r3a_values_and_write_only_under_force_gate(self) -> None:
-        src = read("local/modules/a7r3_lcd60_probe.c")
-        d = defines(src)
-        self.assertEqual(d["VU2_BKUP_READ_GOT_OFF"], 0x008CBB4C)
-        self.assertEqual(d["LIBOBJ_BKUP_READ_REAL"], 0x00406351)
-        self.assertEqual(d["BK4_REAR_LCD_HIGH_FPS"], 0x01071489)
-        self.assertIn("idx < LCD60_PROBE_LOG_LIMIT", src)
-        self.assertIn('a7r3_log_hex("SDK_LCD60P_ID="', src)
-        self.assertIn('a7r3_log_hex("SDK_LCD60P_RC="', src)
-        self.assertIn('a7r3_log_hex("SDK_LCD60P_BYTE="', src)
-        hook = src.split("static int lcd60_bkup_read_hook", 1)[1].split(
-            "int a7r3_lcd60_probe_install", 1)[0]
-        self.assertIn("rc = real(id, out_buf);", hook)
-        self.assertIn("*(const volatile uint8_t *)out_buf", hook)
-        self.assertIn('g_force_high = a7r3_file_exists("/tmp_bt/addon_lcd60force") ? 1 : 0;', src)
-        self.assertIn("if (g_force_high && rc == 0 && out_buf)", hook)
-        self.assertIn("*(volatile uint8_t *)out_buf = 1u;", hook)
-        for forbidden in ("Bkup_Write", "Backup_write", "/dev/mem", "a7r3_mmap2",
-                          "0x04399000", "0x00295e05", "0x295e04"):
-            with self.subTest(forbidden=forbidden):
-                self.assertNotIn(forbidden, src)
+class RemovedExperimentalFeatures(unittest.TestCase):
+    def test_lcd60_probe_is_removed_from_source_build_and_lifecycle(self) -> None:
+        self.assertFalse((ROOT / "local/modules/a7r3_lcd60_probe.c").exists())
+        self.assertFalse((ROOT / "local/modules/a7r3_lcd60_probe.h").exists())
+        for rel in ("local/a7r3a_entry.c", "local/a7r3a_lifecycle.h",
+                    "local/a7r3a_stubs.c", "build.ps1"):
+            with self.subTest(rel=rel):
+                self.assertNotIn("lcd60", read(rel).lower())
+        self.assertIn("#define A7R3A_LIFE_ALL 0x6fffffu", read("local/a7r3a_lifecycle.h"))
 
-    def test_remove_restores_only_its_own_got_entry_and_keeps_forwarding(self) -> None:
-        src = read("local/modules/a7r3_lcd60_probe.c")
-        rem = src.split("void a7r3_lcd60_probe_remove(void)", 1)[1]
-        self.assertIn("g_probe_active = 0;", rem)
-        self.assertIn("*slot = g_orig_bkup_read;", rem)
-        self.assertIn("*slot == (unsigned long)(uintptr_t)&lcd60_bkup_read_hook", rem)
-        self.assertIn("g_got_slot = NULL;", rem)
-        self.assertIn("do NOT NULL g_real_bkup_read", rem)
-
-    def test_probe_gate_is_full_build_only_opt_in_and_lifecycle_managed(self) -> None:
-        entry = read("local/a7r3a_entry.c")
-        self.assertIn('#define GATE_LCD60PROBE "/tmp_bt/addon_lcd60probe"', entry)
+    def test_direct_drive_dof_menu_entry_is_removed(self) -> None:
+        tab = read("local/modules/a7r3_native_tab7.c")
+        for needle in ("g_sa_sub_dof", "PROC_ID_EXT_SA_DOF_", "addon_sa_dof",
+                       "g_page6_props", "g_p6_ptrs"):
+            with self.subTest(needle=needle):
+                self.assertNotIn(needle, tab)
+        self.assertIn("zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 5, &g_tab7_props);", tab)
+        # Progress-window toggle moved to page 5 instead of disappearing.
         self.assertIn(
-            "want_lcd60probe = full_features && a7r3_file_exists(GATE_LCD60PROBE);", entry)
-        self.assertIn('a7r3_log_str("SDK_LCD60P_SKIPPED_OPT_IN\\n");', entry)
-        self.assertIn("A7R3A_LIFE_LCD60PROBE: a7r3_lcd60_probe_remove();", entry)
-        self.assertIn("a7r3_lcd60_probe_install()", entry)
-        self.assertIn("a7r3_lcd60_probe_is_ready()", entry)
-        self.assertIn('a7r3_log_str("SDK_LCD60P_DISABLED\\n");', entry)
-        life = read("local/a7r3a_lifecycle.h")
-        self.assertIn("A7R3A_LIFE_LCD60PROBE = 1u << 20", life)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x7fffffu", life)
-        stubs = read("local/a7r3a_stubs.c")
-        for sig in ("int  a7r3_lcd60_probe_install(void) { return -1; }",
-                    "void a7r3_lcd60_probe_remove(void) {}",
-                    "int  a7r3_lcd60_probe_is_ready(void) { return 0; }"):
-            with self.subTest(sig=sig):
-                self.assertIn("WEAK " + sig, stubs)
-        self.assertIn("a7r3_lcd60_probe.c", read("build.ps1"))
+            "zero_node(&g_p5_nodes[2], node_vptr, g_sa_prog_opt_ptrs, 2, &g_sa_prog_row_props);",
+            tab,
+        )
+
+    def test_mask_43_option_removed_while_stored_values_stay_compatible(self) -> None:
+        tab = read("local/modules/a7r3_native_tab7.c")
+        self.assertNotIn("STR_SYN_MASK_43", tab)
+        self.assertNotIn("g_opt_mask_m1", tab)
+        self.assertIn("DECL_OPT_REC(g_opt_mask_m2, STR_SYN_MASK_11,      STR_SYN_MASK_G, 0u, 0u, 2u)", tab)
+        self.assertIn("DECL_OPT_REC(g_opt_mask_m3, STR_SYN_MASK_235,     STR_SYN_MASK_G, 0u, 0u, 3u)", tab)
+        self.assertIn("static struct cmn_setting_node g_mask_mode_nodes[3];", tab)
 
 
 class FrameMaskDrawFixPort(unittest.TestCase):
     def test_local_frame_mask_override_removes_unsafe_paths_and_reapplies(self) -> None:
         src = read("local/modules/a7r3_frame_mask.c")
         self.assertNotIn("/tmp_bt/addon_gd0", src)
+        for gate in ("gd1", "gd2", "gd3", "griddraw", "griddraw2",
+                     "gridnodraw", "gridnohook", "gridsize"):
+            with self.subTest(gate=gate):
+                self.assertNotIn('a7r3_file_exists("/tmp_bt/addon_' + gate + '"', src)
         self.assertNotIn("g_pas_grid_set_size(pas_grid", src)
         self.assertNotIn("fm_applied", src)
         self.assertNotIn("if (slot && slot->applied_ratio == ratio", src)
-        self.assertIn("if (a7r3_file_exists(\"/tmp_bt/addon_gd1\"))", src)
+        # Only the product gate /tmp_bt/addon_grid remains (owned by the entry).
+        self.assertIn('/tmp_bt/addon_grid ', src)
         self.assertIn("g_lines_set_num(lines, n)", src)
         self.assertIn("g_lines_draw(lines, idx, x, y, w, h)", src)
         self.assertIn("g_sprite_set_color(spr, idx, col)", src)

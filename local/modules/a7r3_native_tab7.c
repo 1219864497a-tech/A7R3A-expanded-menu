@@ -123,10 +123,7 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_LUTDETAIL_CRISP   0x7f3e
 #define PROC_ID_EXT_LUTDETAIL_HI      0x7f3f
 #define PROC_ID_EXT_LUTDETAIL_ADJ_SUBMENU 0x7f40
-/* Shoot-assist (page 4): DOF stacking / Focus memory A-B / Timed BULB HDR */
-#define PROC_ID_EXT_SA_DOF_SUB        0x7f41  /* style-3 submenu roots */
-#define PROC_ID_EXT_SA_DOF_OPT        0x7f42
-#define PROC_ID_EXT_SA_STEP_OPT       0x7f43
+/* Shoot-assist (page 4): Focus memory A-B / Timed BULB HDR / interval / bracket */
 #define PROC_ID_EXT_SA_FMEM_SUB       0x7f44
 #define PROC_ID_EXT_SA_FMEM_SAVE_A    0x7f45
 #define PROC_ID_EXT_SA_FMEM_GO_A      0x7f46
@@ -137,10 +134,8 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_SA_TB_CUSTOM_IDX  0x7f4b
 #define PROC_ID_EXT_SA_TB_MODE        0x7f4c
 #define PROC_ID_EXT_SA_STOP_ALL       0x7f4d
-#define PROC_ID_EXT_SA_DOF_STOP       0x7f4e
 #define PROC_ID_EXT_SA_TB_STOP        0x7f4f
-/* SA2: A/B/C extensions on page 4, D/F controls on new page 5 (0x7f50..0x7f63). */
-#define PROC_ID_EXT_SA_DOF_ORDER      0x7f50
+/* SA2: page-4 extensions, D/F controls on page 5 (0x7f50..0x7f63). */
 #define PROC_ID_EXT_SA_PROGRESS       0x7f51
 #define PROC_ID_EXT_SA_IVL_SUB        0x7f52
 #define PROC_ID_EXT_SA_IVL_COUNT      0x7f53
@@ -217,7 +212,6 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_MASK_G            0x7f010022u
 #define STR_SYN_MASK_11           0x7f010023u
 #define STR_SYN_MASK_235          0x7f010024u
-#define STR_SYN_MASK_43           0x7f010025u
 #define STR_SYN_MASK_STYLE_T      0x7f010026u
 #define STR_SYN_MASK_STYLE_G      0x7f010027u
 #define STR_SYN_MASK_STYLE_SEMI   0x7f010028u
@@ -407,12 +401,6 @@ extern volatile unsigned long g_a7r3a_res;
 
 /* Shoot-assist (Tab7 page 4): 0x7f010300..0x7f0103f4 (tab7_text_setstr_hook
  * range limit raised from 0x7f0102ff to 0x7f0103ff). */
-#define STR_SYN_SA_DOF_SUB_T      0x7f010300u
-#define STR_SYN_SA_DOF_SUB_G      0x7f010301u
-#define STR_SYN_SA_DOF_OPT_T      0x7f010302u
-#define STR_SYN_SA_STEP_T         0x7f010303u
-#define STR_SYN_SA_STEP_G         0x7f010304u
-#define STR_SYN_SA_DOF_STOP_T     0x7f010305u
 #define STR_SYN_SA_FMEM_SUB_T     0x7f010306u
 #define STR_SYN_SA_FMEM_SUB_G     0x7f010307u
 #define STR_SYN_SA_FMEM_SAVE_A_T  0x7f010308u
@@ -430,14 +418,11 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_SA_STOP_ALL_T     0x7f010314u
 #define STR_SYN_SA_STOP_ALL_G     0x7f010315u
 
-#define STR_SYN_SA_DOF_OPT_BASE   0x7f010330u /* 8 items: 0x330..0x337 */
-#define STR_SYN_SA_STEP_OPT_BASE  0x7f010338u /* 3 items: 0x338..0x33a */
 #define STR_SYN_SA_TB_SEC_BASE    0x7f010340u /* 14 items: 0x340..0x34d */
 #define STR_SYN_SA_TB_CUST_BASE   0x7f010350u /* 33 items: 0x350..0x370 */
 #define STR_SYN_SA_TB_MODE_BASE   0x7f010380u /* 3 items: 0x380..0x382 */
 
 /* Dynamic guide strings: resolved at lookup time from sa_core live state. */
-#define STR_SYN_SA_DOF_LIVE       0x7f0103f0u
 #define STR_SYN_SA_FMEM_A_LIVE    0x7f0103f1u
 #define STR_SYN_SA_FMEM_B_LIVE    0x7f0103f2u
 #define STR_SYN_SA_TB_LIVE        0x7f0103f3u
@@ -447,8 +432,6 @@ extern volatile unsigned long g_a7r3a_res;
  * 0x7f010440..0x7f010443 dynamic guides, 0x7f010450..0x7f010488 option labels.
  * tab7_text_setstr_hook upper bound raised to 0x7f0107ff. */
 #define STR_SYN_TAB5_TITLE        0x7f010400u
-#define STR_SYN_SA_DOF_ORDER_T    0x7f010401u
-#define STR_SYN_SA_DOF_ORDER_G    0x7f010402u
 #define STR_SYN_SA_PROG_T         0x7f010403u
 #define STR_SYN_SA_PROG_G         0x7f010404u
 #define STR_SYN_SA_IVL_SUB_T      0x7f010405u
@@ -491,7 +474,6 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_SA_BRK_LIVE       0x7f010442u
 #define STR_SYN_SA_IVL_LIVE       0x7f010443u
 
-#define STR_SYN_SA_DOF_ORDER_BASE 0x7f010450u /* 3: 0x450..0x452 */
 #define STR_SYN_SA_ONOFF_BASE     0x7f010453u /* 2: 0x453..0x454 (idx=value: 0=off, 1=on) */
 #define STR_SYN_SA_IVL_COUNT_BASE 0x7f010455u /* 7: 0x455..0x45b */
 #define STR_SYN_SA_IVL_SEC_BASE   0x7f01045cu /* 11: 0x45c..0x466 */
@@ -689,14 +671,6 @@ static const struct cmn_setting_prop_rec g_page5_recs[] = {
 };
 static const struct cmn_setting_props g_page5_props = { g_page5_recs, 3 };
 
-/* Old R3 focus bracket: its own page 6 (single categorized submenu entry). */
-static const struct cmn_setting_prop_rec g_page6_recs[] = {
-    { 0x00, 0, STR_SYN_TAB_TITLE },
-    { 0x06, 0, STR_SYN_TAB_TITLE },
-    { 0x0b, 1, 6u },
-};
-static const struct cmn_setting_props g_page6_props = { g_page6_recs, 3 };
-
 /* A7R3A: sub-menu page. The firmware renders a style-3 item as a native
  * PAS_MenuListCategorizedItem and lists this page's children. */
 static const struct cmn_setting_prop_rec g_subpage_recs[] = {
@@ -777,12 +751,8 @@ DECL_SUBMENU_ITEM(g_sub_lut_detail_root, STR_SYN_LUTDET_T, STR_SYN_LUTDET_G, PRO
 DECL_SUBMENU_ITEM(g_sub_lut_detail_adj_root, STR_SYN_LUTDET_ADJ_T, STR_SYN_LUTDET_ADJ_G, PROC_ID_EXT_LUTDETAIL_ADJ_SUBMENU)
 
 /* Shoot-assist page 4 (Tab7 第 4 页) */
-DECL_SUBMENU_ITEM(g_sa_sub_dof,  STR_SYN_SA_DOF_SUB_T,  STR_SYN_SA_DOF_SUB_G,  PROC_ID_EXT_SA_DOF_SUB)
 DECL_SUBMENU_ITEM(g_sa_sub_fm,   STR_SYN_SA_FMEM_SUB_T, STR_SYN_SA_FMEM_SUB_G, PROC_ID_EXT_SA_FMEM_SUB)
 DECL_SUBMENU_ITEM(g_sa_sub_tb,   STR_SYN_SA_TB_SUB_T,   STR_SYN_SA_TB_LIVE,   PROC_ID_EXT_SA_TB_SUB)
-DECL_TOGGLE_ITEM (g_sa_dof_opt_row,  STR_SYN_SA_DOF_OPT_T,  STR_SYN_SA_DOF_LIVE,   PROC_ID_EXT_SA_DOF_OPT)
-DECL_TOGGLE_ITEM (g_sa_step_row,     STR_SYN_SA_STEP_T,     STR_SYN_SA_STEP_G,     PROC_ID_EXT_SA_STEP_OPT)
-DECL_EXEC_ITEM   (g_sa_dof_stop,     STR_SYN_SA_DOF_STOP_T, STR_SYN_SA_DOF_LIVE,   PROC_ID_EXT_SA_DOF_STOP)
 DECL_EXEC_ITEM   (g_sa_fm_sava,      STR_SYN_SA_FMEM_SAVE_A_T, STR_SYN_SA_FMEM_A_LIVE, PROC_ID_EXT_SA_FMEM_SAVE_A)
 DECL_EXEC_ITEM   (g_sa_fm_goa,       STR_SYN_SA_FMEM_GO_A_T,   STR_SYN_SA_STATUS_MSG,  PROC_ID_EXT_SA_FMEM_GO_A)
 DECL_EXEC_ITEM   (g_sa_fm_savb,      STR_SYN_SA_FMEM_SAVE_B_T, STR_SYN_SA_FMEM_B_LIVE, PROC_ID_EXT_SA_FMEM_SAVE_B)
@@ -793,9 +763,8 @@ DECL_TOGGLE_ITEM (g_sa_tb_mode_row,  STR_SYN_SA_TB_MODE_T,  STR_SYN_SA_TB_MODE_G
 DECL_EXEC_ITEM   (g_sa_tb_stop,  STR_SYN_SA_TB_STOP_T,  STR_SYN_SA_TB_LIVE,    PROC_ID_EXT_SA_TB_STOP)
 DECL_EXEC_ITEM   (g_sa_stop_all, STR_SYN_SA_STOP_ALL_T, STR_SYN_SA_STATUS_MSG, PROC_ID_EXT_SA_STOP_ALL)
 
-/* SA2 page 4 additions: DOF order/progress, interval timer, EV/LUT bracketing */
-DECL_TOGGLE_ITEM (g_sa_dof_order_row, STR_SYN_SA_DOF_ORDER_T, STR_SYN_SA_DOF_ORDER_G, PROC_ID_EXT_SA_DOF_ORDER)
-DECL_TOGGLE_ITEM (g_sa_prog_row,      STR_SYN_SA_PROG_T,      STR_SYN_SA_PROG_G,      PROC_ID_EXT_SA_PROGRESS)
+/* SA2 page 4 additions: interval timer, EV/LUT bracketing.  The progress
+ * window toggle moved to the page-5 "操控与记忆" page. */
 DECL_SUBMENU_ITEM(g_sa_sub_ivl,  STR_SYN_SA_IVL_SUB_T,  STR_SYN_SA_IVL_LIVE, PROC_ID_EXT_SA_IVL_SUB)
 DECL_TOGGLE_ITEM (g_sa_ivl_count_row, STR_SYN_SA_IVL_COUNT_T, STR_SYN_SA_IVL_LIVE,     PROC_ID_EXT_SA_IVL_COUNT)
 DECL_TOGGLE_ITEM (g_sa_ivl_sec_row,   STR_SYN_SA_IVL_SEC_T,   STR_SYN_SA_IVL_SEC_G,    PROC_ID_EXT_SA_IVL_SEC)
@@ -818,6 +787,7 @@ DECL_TOGGLE_ITEM(g_ev_hold_row,  STR_SYN_EV_HOLD_T,    STR_SYN_EV_HOLD_LIVE, PRO
 DECL_TOGGLE_ITEM(g_cfg_auto_row, STR_SYN_CFG_AUTO_T,   STR_SYN_CFG_LIVE,    PROC_ID_EXT_CFG_AUTOSAVE)
 DECL_EXEC_ITEM  (g_cfg_save_row, STR_SYN_CFG_SAVE_T,   STR_SYN_CFG_LIVE,    PROC_ID_EXT_CFG_SAVE_NOW)
 DECL_TOGGLE_ITEM(g_sa_reset_row, STR_SYN_SA_RESET_T,   STR_SYN_SA_RESET_G,  PROC_ID_EXT_SA_RESET_DEFAULT)
+DECL_TOGGLE_ITEM(g_sa_prog_row,  STR_SYN_SA_PROG_T,    STR_SYN_SA_PROG_G,   PROC_ID_EXT_SA_PROGRESS)
 
 /* V1.81: screen calibration rows (menu pages 1/2) */
 DECL_TOGGLE_ITEM(g_dcal_enable, STR_SYN_DCAL_ENABLE_T, STR_SYN_DCAL_ENABLE_G, PROC_ID_EXT_DCAL_ENABLE)
@@ -910,9 +880,10 @@ DECL_OPT_REC(g_opt_pb_m0, STR_SYN_SFX_MODE_OFF, STR_SYN_PB_FOCUS_G, 0u, 0u, 0u)
 DECL_OPT_REC(g_opt_pb_m1, STR_SYN_PB_SMALL,     STR_SYN_PB_FOCUS_G, 0u, 0u, 1u)
 DECL_OPT_REC(g_opt_pb_m2, STR_SYN_PB_LARGE,     STR_SYN_PB_FOCUS_G, 0u, 0u, 2u)
 
-/* Live-view framing mask options (0=Off, 1=4:3, 2=1:1, 3=2.35:1) */
+/* Live-view framing mask options (0=Off, 1=1:1, 2=2.35:1).  The old 4:3
+ * choice was removed: the A7R3A panel is 640x480 (4:3), so it never drew a
+ * mask.  Stored CONFIG.CFG values 2/3 stay compatible with 1:1 / 2.35:1. */
 DECL_OPT_REC(g_opt_mask_m0, STR_SYN_SFX_MODE_OFF, STR_SYN_MASK_G, 0u, 0u, 0u)
-DECL_OPT_REC(g_opt_mask_m1, STR_SYN_MASK_43,      STR_SYN_MASK_G, 0u, 0u, 1u)
 DECL_OPT_REC(g_opt_mask_m2, STR_SYN_MASK_11,      STR_SYN_MASK_G, 0u, 0u, 2u)
 DECL_OPT_REC(g_opt_mask_m3, STR_SYN_MASK_235,     STR_SYN_MASK_G, 0u, 0u, 3u)
 
@@ -1073,10 +1044,9 @@ static void *g_pb_mode_ptrs[3]   = {
     &g_pb_mode_nodes[0], &g_pb_mode_nodes[1], &g_pb_mode_nodes[2]
 };
 
-static struct cmn_setting_node g_mask_mode_nodes[4];
-static void *g_mask_mode_ptrs[4] = {
-    &g_mask_mode_nodes[0], &g_mask_mode_nodes[1],
-    &g_mask_mode_nodes[2], &g_mask_mode_nodes[3]
+static struct cmn_setting_node g_mask_mode_nodes[3];
+static void *g_mask_mode_ptrs[3] = {
+    &g_mask_mode_nodes[0], &g_mask_mode_nodes[1], &g_mask_mode_nodes[2]
 };
 
 /* V1.77: 5GHz Wi-Fi 六档 */
@@ -1265,16 +1235,6 @@ static void *g_lutv_s1_ptrs[2] = { &g_lutv_s1_nodes[0], &g_lutv_s1_nodes[1] };
 #define NODE_LUT_SCAN  (&g_p3_nodes[3])
 
 /* Shoot-assist option arenas and page-4 / sub-menu nodes. */
-static struct cmn_setting_prop_rec g_sa_dof_opt_recs[SA_DOF_OPT_COUNT][8];
-static struct cmn_setting_props g_sa_dof_opt_props[SA_DOF_OPT_COUNT];
-static struct cmn_setting_node g_sa_dof_opt_nodes[SA_DOF_OPT_COUNT];
-static void *g_sa_dof_opt_ptrs[SA_DOF_OPT_COUNT];
-
-static struct cmn_setting_prop_rec g_sa_step_opt_recs[SA_STEP_OPT_COUNT][8];
-static struct cmn_setting_props g_sa_step_opt_props[SA_STEP_OPT_COUNT];
-static struct cmn_setting_node g_sa_step_opt_nodes[SA_STEP_OPT_COUNT];
-static void *g_sa_step_opt_ptrs[SA_STEP_OPT_COUNT];
-
 static struct cmn_setting_prop_rec g_sa_tb_sec_recs[SA_TB_OPT_COUNT][8];
 static struct cmn_setting_props g_sa_tb_sec_props[SA_TB_OPT_COUNT];
 static struct cmn_setting_node g_sa_tb_sec_nodes[SA_TB_OPT_COUNT];
@@ -1296,7 +1256,6 @@ static struct cmn_setting_props TAG##_props[N]; \
 static struct cmn_setting_node TAG##_nodes[N]; \
 static void *TAG##_ptrs[N]
 
-DECL_SA_OPT_ARENA(g_sa_dof_order_opt, SA_DOF_ORDER_COUNT);
 DECL_SA_OPT_ARENA(g_sa_prog_opt, 2);
 DECL_SA_OPT_ARENA(g_sa_ivl_count_opt, SA_IVL_COUNT_OPT_COUNT);
 DECL_SA_OPT_ARENA(g_sa_ivl_sec_opt, SA_IVL_SEC_OPT_COUNT);
@@ -1317,14 +1276,6 @@ DECL_SA_OPT_ARENA(g_sa_reset_opt, 2);
 /* Dedicated physical-EV-dial-shield option nodes for page 5 (reuses on/off props). */
 static struct cmn_setting_node g_p5_evsh_opt_nodes[2];
 static void *g_p5_evsh_opt_ptrs[2] = { &g_p5_evsh_opt_nodes[0], &g_p5_evsh_opt_nodes[1] };
-
-static struct cmn_setting_node g_sub_sa_dof_nodes[5];
-static void *g_sub_sa_dof_ptrs[5] = {
-    &g_sub_sa_dof_nodes[0], &g_sub_sa_dof_nodes[1], &g_sub_sa_dof_nodes[2],
-    &g_sub_sa_dof_nodes[3], &g_sub_sa_dof_nodes[4]
-};
-static struct cmn_setting_node g_sub_sa_dof_page;
-static void *g_sub_sa_dof_page_ptrs[1] = { &g_sub_sa_dof_page };
 
 static struct cmn_setting_node g_sub_sa_ivl_nodes[6];
 static void *g_sub_sa_ivl_ptrs[6] = {
@@ -1358,26 +1309,22 @@ static void *g_sub_sa_tb_ptrs[4] = {
 static struct cmn_setting_node g_sub_sa_tb_page;
 static void *g_sub_sa_tb_page_ptrs[1] = { &g_sub_sa_tb_page };
 
-static struct cmn_setting_node g_p4_nodes[6];
+static struct cmn_setting_node g_p4_nodes[5];
 static void *g_p4_ptrs[6] = {
-    &g_sub_fb_root, &g_p4_nodes[1], &g_p4_nodes[2],
-    &g_p4_nodes[3], &g_p4_nodes[4], &g_p4_nodes[5]
+    &g_sub_fb_root, &g_p4_nodes[0], &g_p4_nodes[1],
+    &g_p4_nodes[2], &g_p4_nodes[3], &g_p4_nodes[4]
 };
 
-static struct cmn_setting_node g_p5_nodes[5];
-static void *g_p5_ptrs[5] = {
-    &g_p5_nodes[0], &g_p5_nodes[1], &g_p5_nodes[2], &g_p5_nodes[3], &g_p5_nodes[4]
+static struct cmn_setting_node g_p5_nodes[6];
+static void *g_p5_ptrs[6] = {
+    &g_p5_nodes[0], &g_p5_nodes[1], &g_p5_nodes[2],
+    &g_p5_nodes[3], &g_p5_nodes[4], &g_p5_nodes[5]
 };
 
-/* Page 6 is opt-in (仅 /tmp_bt/addon_sa_dof 存在时显示): the SA2 direct-drive
- * DOF submenu node (g_p4_nodes[0]) was displaced from page 4 by the classic
- * focus-bracket row, so reuse it here for the experimental entry. */
-static void *g_p6_ptrs[1] = { &g_p4_nodes[0] };
-
-static struct cmn_setting_node g_page_nodes[6];
-static void *g_tab7_page_ptrs[6] = {
+static struct cmn_setting_node g_page_nodes[5];
+static void *g_tab7_page_ptrs[5] = {
     &g_page_nodes[0], &g_page_nodes[1], &g_page_nodes[2],
-    &g_page_nodes[3], &g_page_nodes[4], &g_page_nodes[5]
+    &g_page_nodes[3], &g_page_nodes[4]
 };
 
 static struct cmn_setting_node g_tab7_node;
@@ -1453,9 +1400,8 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_pbe_page, node_vptr, g_sub_pbe_ptrs, 2, &g_subpage_props);
 
     zero_node(&g_mask_mode_nodes[0], node_vptr, NULL, 0, &g_opt_mask_m0_props);
-    zero_node(&g_mask_mode_nodes[1], node_vptr, NULL, 0, &g_opt_mask_m1_props);
-    zero_node(&g_mask_mode_nodes[2], node_vptr, NULL, 0, &g_opt_mask_m2_props);
-    zero_node(&g_mask_mode_nodes[3], node_vptr, NULL, 0, &g_opt_mask_m3_props);
+    zero_node(&g_mask_mode_nodes[1], node_vptr, NULL, 0, &g_opt_mask_m2_props);
+    zero_node(&g_mask_mode_nodes[2], node_vptr, NULL, 0, &g_opt_mask_m3_props);
 
     zero_node(&g_wifi5g_nodes[0], node_vptr, NULL, 0, &g_opt_wifi5g_m0_props);
     zero_node(&g_wifi5g_nodes[1], node_vptr, NULL, 0, &g_opt_wifi5g_m1_props);
@@ -1518,12 +1464,6 @@ static void build_native_tree_nodes(unsigned node_vptr)
                        2u, STR_SYN_LUTVIEW_SIDE_BASE, STR_SYN_LUTVIEW_SIDE_G);
 
     /* Shoot-assist option tables */
-    init_seq_opt_table(node_vptr, g_sa_dof_opt_recs, g_sa_dof_opt_props,
-                       g_sa_dof_opt_nodes, g_sa_dof_opt_ptrs,
-                       SA_DOF_OPT_COUNT, STR_SYN_SA_DOF_OPT_BASE, STR_SYN_SA_DOF_LIVE);
-    init_seq_opt_table(node_vptr, g_sa_step_opt_recs, g_sa_step_opt_props,
-                       g_sa_step_opt_nodes, g_sa_step_opt_ptrs,
-                       SA_STEP_OPT_COUNT, STR_SYN_SA_STEP_OPT_BASE, STR_SYN_SA_STEP_G);
     init_seq_opt_table(node_vptr, g_sa_tb_sec_recs, g_sa_tb_sec_props,
                        g_sa_tb_sec_nodes, g_sa_tb_sec_ptrs,
                        SA_TB_OPT_COUNT, STR_SYN_SA_TB_SEC_BASE, STR_SYN_SA_TB_LIVE);
@@ -1533,9 +1473,6 @@ static void build_native_tree_nodes(unsigned node_vptr)
     init_seq_opt_table(node_vptr, g_sa_tb_mode_recs, g_sa_tb_mode_props,
                        g_sa_tb_mode_nodes, g_sa_tb_mode_ptrs,
                        TB_MODE_COUNT, STR_SYN_SA_TB_MODE_BASE, STR_SYN_SA_TB_MODE_G);
-    init_seq_opt_table(node_vptr, g_sa_dof_order_opt_recs, g_sa_dof_order_opt_props,
-                       g_sa_dof_order_opt_nodes, g_sa_dof_order_opt_ptrs,
-                       SA_DOF_ORDER_COUNT, STR_SYN_SA_DOF_ORDER_BASE, STR_SYN_SA_DOF_ORDER_G);
     init_seq_opt_table(node_vptr, g_sa_prog_opt_recs, g_sa_prog_opt_props,
                        g_sa_prog_opt_nodes, g_sa_prog_opt_ptrs,
                        2u, STR_SYN_SA_ONOFF_BASE, STR_SYN_SA_PROG_G);
@@ -1677,7 +1614,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_p2_nodes[4], node_vptr, NULL, 0, &g_p2_ver_props);
 
     zero_node(&g_p2_nodes[5], node_vptr, g_sub_mask_page_ptrs, 1, &g_sub_mask_root_props);
-    zero_node(&g_sub_mask_nodes[0], node_vptr, g_mask_mode_ptrs, 4, &g_p2_mask_props);
+    zero_node(&g_sub_mask_nodes[0], node_vptr, g_mask_mode_ptrs, 3, &g_p2_mask_props);
     zero_node(&g_sub_mask_nodes[1], node_vptr, g_mstyle_ptrs, 3, &g_p2_mstyle_props);
     zero_node(&g_sub_mask_page, node_vptr, g_sub_mask_ptrs, 2, &g_subpage_props);
 
@@ -1771,13 +1708,6 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_lut_pages[0], node_vptr, g_sub_lut_p1_ptrs, 4, &g_subpage_props);
 
     /* Shoot-assist page 4 (5 style-3 sub-menus + stop-all) and page 5 */
-    zero_node(&g_sub_sa_dof_nodes[0], node_vptr, g_sa_dof_opt_ptrs, SA_DOF_OPT_COUNT, &g_sa_dof_opt_row_props);
-    zero_node(&g_sub_sa_dof_nodes[1], node_vptr, g_sa_step_opt_ptrs, SA_STEP_OPT_COUNT, &g_sa_step_row_props);
-    zero_node(&g_sub_sa_dof_nodes[2], node_vptr, g_sa_dof_order_opt_ptrs, SA_DOF_ORDER_COUNT, &g_sa_dof_order_row_props);
-    zero_node(&g_sub_sa_dof_nodes[3], node_vptr, g_sa_prog_opt_ptrs, 2, &g_sa_prog_row_props);
-    zero_node(&g_sub_sa_dof_nodes[4], node_vptr, NULL, 0, &g_sa_dof_stop_props);
-    zero_node(&g_sub_sa_dof_page, node_vptr, g_sub_sa_dof_ptrs, 5, &g_subpage_props);
-
     zero_node(&g_sub_sa_fm_nodes[0], node_vptr, NULL, 0, &g_sa_fm_sava_props);
     zero_node(&g_sub_sa_fm_nodes[1], node_vptr, NULL, 0, &g_sa_fm_goa_props);
     zero_node(&g_sub_sa_fm_nodes[2], node_vptr, NULL, 0, &g_sa_fm_savb_props);
@@ -1806,31 +1736,29 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_sa_brk_nodes[5], node_vptr, NULL, 0, &g_sa_brk_stop_row_props);
     zero_node(&g_sub_sa_brk_page, node_vptr, g_sub_sa_brk_ptrs, 6, &g_subpage_props);
 
-    zero_node(&g_p4_nodes[0], node_vptr, g_sub_sa_dof_page_ptrs, 1, &g_sa_sub_dof_props);
-    zero_node(&g_p4_nodes[1], node_vptr, g_sub_sa_fm_page_ptrs,  1, &g_sa_sub_fm_props);
-    zero_node(&g_p4_nodes[2], node_vptr, g_sub_sa_tb_page_ptrs,  1, &g_sa_sub_tb_props);
-    zero_node(&g_p4_nodes[3], node_vptr, g_sub_sa_ivl_page_ptrs, 1, &g_sa_sub_ivl_props);
-    zero_node(&g_p4_nodes[4], node_vptr, g_sub_sa_brk_page_ptrs, 1, &g_sa_sub_brk_props);
-    zero_node(&g_p4_nodes[5], node_vptr, NULL, 0, &g_sa_stop_all_props);
+    zero_node(&g_p4_nodes[0], node_vptr, g_sub_sa_fm_page_ptrs,  1, &g_sa_sub_fm_props);
+    zero_node(&g_p4_nodes[1], node_vptr, g_sub_sa_tb_page_ptrs,  1, &g_sa_sub_tb_props);
+    zero_node(&g_p4_nodes[2], node_vptr, g_sub_sa_ivl_page_ptrs, 1, &g_sa_sub_ivl_props);
+    zero_node(&g_p4_nodes[3], node_vptr, g_sub_sa_brk_page_ptrs, 1, &g_sa_sub_brk_props);
+    zero_node(&g_p4_nodes[4], node_vptr, NULL, 0, &g_sa_stop_all_props);
     zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 6, &g_page4_props);
 
     zero_node(&g_p5_nodes[0], node_vptr, g_ev_hold_opt_ptrs, A7R3_EV_HOLD_COUNT, &g_ev_hold_row_props);
     zero_node(&g_p5_nodes[1], node_vptr, g_p5_evsh_opt_ptrs, 2, &g_p5_evsh_row_props);
-    zero_node(&g_p5_nodes[2], node_vptr, g_cfg_auto_opt_ptrs, 2, &g_cfg_auto_row_props);
-    zero_node(&g_p5_nodes[3], node_vptr, NULL, 0, &g_cfg_save_row_props);
-    zero_node(&g_p5_nodes[4], node_vptr, g_sa_reset_opt_ptrs, 2, &g_sa_reset_row_props);
-    zero_node(&g_page_nodes[4], node_vptr, g_p5_ptrs, 5, &g_page5_props);
-    zero_node(&g_page_nodes[5], node_vptr, g_p6_ptrs, 1, &g_page6_props);
+    zero_node(&g_p5_nodes[2], node_vptr, g_sa_prog_opt_ptrs, 2, &g_sa_prog_row_props);
+    zero_node(&g_p5_nodes[3], node_vptr, g_cfg_auto_opt_ptrs, 2, &g_cfg_auto_row_props);
+    zero_node(&g_p5_nodes[4], node_vptr, NULL, 0, &g_cfg_save_row_props);
+    zero_node(&g_p5_nodes[5], node_vptr, g_sa_reset_opt_ptrs, 2, &g_sa_reset_row_props);
+    zero_node(&g_page_nodes[4], node_vptr, g_p5_ptrs, 6, &g_page5_props);
 
     zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 6, &g_page1_props);
     zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 6, &g_page2_props);
     zero_node(&g_page_nodes[2], node_vptr, g_p3_ptrs, 6, &g_page3_props);
 
-    /* Default = 5 pages: page 4 now starts with the device-proven classic
-     * focus bracket, so the unproven SA2 direct-drive DOF entry is tucked
-     * behind an opt-in gate instead of competing with it. */
-    zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs,
-              a7r3_file_exists("/tmp_bt/addon_sa_dof") ? 6 : 5, &g_tab7_props);
+    /* Fixed 5-page layout.  The duplicate SA2 direct-drive focus-bracket
+     * entry (old opt-in page 6) was removed; the classic bracket stays on
+     * page 4 and the progress-window toggle moved to page 5. */
+    zero_node(&g_tab7_node, node_vptr, g_tab7_page_ptrs, 5, &g_tab7_props);
 }
 
 /* =========================================================================
@@ -1943,9 +1871,6 @@ static const char *sa_cust_label(unsigned idx)
 
 static const char *lookup_synthetic_utf8(unsigned res_id)
 {
-    static const char *const dof_order_opt_labels[SA_DOF_ORDER_COUNT] = {
-        "双向（中心帧起 ±k）", "线性：近 → 远（自动预移）", "线性：远 → 近（自动预移）"
-    };
     static const char *const onoff_opt_labels[2] = { "关闭", "开启" };
     static const char *const ivl_count_opt_labels[SA_IVL_COUNT_OPT_COUNT] = {
         "10 张", "30 张", "60 张", "100 张", "200 张", "300 张", "500 张"
@@ -1984,8 +1909,6 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         "取消（保持当前参数）", "确认恢复拍摄辅助默认参数"
     };
 
-    if (res_id >= STR_SYN_SA_DOF_ORDER_BASE && res_id < STR_SYN_SA_DOF_ORDER_BASE + SA_DOF_ORDER_COUNT)
-        return dof_order_opt_labels[res_id - STR_SYN_SA_DOF_ORDER_BASE];
     if (res_id >= STR_SYN_SA_ONOFF_BASE && res_id < STR_SYN_SA_ONOFF_BASE + 2u)
         return onoff_opt_labels[res_id - STR_SYN_SA_ONOFF_BASE];
     if (res_id >= STR_SYN_SA_IVL_COUNT_BASE && res_id < STR_SYN_SA_IVL_COUNT_BASE + SA_IVL_COUNT_OPT_COUNT)
@@ -2010,14 +1933,6 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         return ev_hold_opt_labels[res_id - STR_SYN_EV_HOLD_BASE];
     if (res_id >= STR_SYN_SA_RESET_BASE && res_id < STR_SYN_SA_RESET_BASE + 2u)
         return sa_reset_opt_labels[res_id - STR_SYN_SA_RESET_BASE];
-    static const char *const sa_dof_opt_labels[SA_DOF_OPT_COUNT] = {
-        "关闭 / 停止当前序列",
-        "双向 ±2 步（5 张）", "双向 ±3 步（7 张）", "双向 ±5 步（11 张）", "双向 ±10 步（21 张）",
-        "中心起向远 3 步（4 张）", "中心起向远 5 步（6 张）", "中心起向远 10 步（11 张）"
-    };
-    static const char *const sa_step_opt_labels[SA_STEP_OPT_COUNT] = {
-        "精细（步进档 2）", "标准（步进档 3）", "大幅（步进档 5）"
-    };
     static const char *const sa_tb_sec_labels[SA_TB_OPT_COUNT] = {
         "关闭 / 停止拍摄", "5 秒", "10 秒", "15 秒", "20 秒", "30 秒", "45 秒",
         "60 秒 (1 分钟)", "90 秒", "120 秒 (2 分钟)", "180 秒 (3 分钟)",
@@ -2097,10 +2012,6 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         return g_lutdet_crisp_labels[res_id - STR_SYN_LUTDET_CRISP_BASE];
     if (res_id >= STR_SYN_LUTDET_HI_BASE && res_id < STR_SYN_LUTDET_HI_BASE + 5u)
         return g_lutdet_hi_labels[res_id - STR_SYN_LUTDET_HI_BASE];
-    if (res_id >= STR_SYN_SA_DOF_OPT_BASE && res_id < STR_SYN_SA_DOF_OPT_BASE + SA_DOF_OPT_COUNT)
-        return sa_dof_opt_labels[res_id - STR_SYN_SA_DOF_OPT_BASE];
-    if (res_id >= STR_SYN_SA_STEP_OPT_BASE && res_id < STR_SYN_SA_STEP_OPT_BASE + SA_STEP_OPT_COUNT)
-        return sa_step_opt_labels[res_id - STR_SYN_SA_STEP_OPT_BASE];
     if (res_id >= STR_SYN_SA_TB_SEC_BASE && res_id < STR_SYN_SA_TB_SEC_BASE + SA_TB_OPT_COUNT)
         return sa_tb_sec_labels[res_id - STR_SYN_SA_TB_SEC_BASE];
     if (res_id >= STR_SYN_SA_TB_CUST_BASE && res_id < STR_SYN_SA_TB_CUST_BASE + TB_CUSTOM_COUNT)
@@ -2246,8 +2157,7 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_LUT_SCAN_G:
         return a7r3_lut_is_ready() ? "扫描卡1/卡2 /LUT/ 与 /ZVC/ 目录下的 LUT 滤镜包" : "未加载 a7r3_fl4.ko 内核模块，当前不可用";
     case STR_SYN_MASK_T:            return "实时取景画幅遮罩";
-    case STR_SYN_MASK_G:            return "在实时取景画面叠加 4:3、1:1 或 2.35:1 构图遮罩";
-    case STR_SYN_MASK_43:           return "4:3";
+    case STR_SYN_MASK_G:            return "在实时取景画面叠加 1:1 或 2.35:1 构图遮罩";
     case STR_SYN_MASK_11:           return "1:1";
     case STR_SYN_MASK_235:          return "2.35:1";
     case STR_SYN_MASK_STYLE_T:      return "遮罩显示样式";
@@ -2369,12 +2279,6 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_FB_RET_G:    return "开：拍完自动回到开始时的焦点；关：停在最后一张的焦点";
     case STR_SYN_FB_GRP_T:    return "照片以组显示";
     case STR_SYN_FB_GRP_G:    return "开：这组照片在回放时显示为一个连拍组（需开启连拍组显示）；关：逐张分开";
-    case STR_SYN_SA_DOF_SUB_T:     return "直驱对焦包围";
-    case STR_SYN_SA_DOF_SUB_G:     return "新版：选档位后自动移焦连拍；双向或线性、拍完闭环回中。需镜头距离回读，只拍不叠图";
-    case STR_SYN_SA_DOF_OPT_T:     return "拍摄档位";
-    case STR_SYN_SA_STEP_T:        return "移焦步幅";
-    case STR_SYN_SA_STEP_G:        return "单次直驱步进档（2/3/5），每步默认连驱 2 次";
-    case STR_SYN_SA_DOF_STOP_T:    return "停止直驱包围";
     case STR_SYN_SA_FMEM_SUB_T:    return "焦点记忆 A/B";
     case STR_SYN_SA_FMEM_SUB_G:    return "记录当前镜头对焦刻度并闭环回位（需镜头距离回读）";
     case STR_SYN_SA_FMEM_SAVE_A_T: return "记录焦点 A";
@@ -2391,9 +2295,6 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_SA_TB_STOP_T:     return "停止定时 B 门";
     case STR_SYN_SA_STOP_ALL_T:    return "停止当前拍摄任务";
     case STR_SYN_SA_STOP_ALL_G:    return "中止进行中的景深/定时 B 门/焦点回位并恢复原对焦参数";
-    case STR_SYN_SA_DOF_LIVE:
-        a7r3_shoot_assist_dof_status(g_sa_dyn_buf, (unsigned)sizeof(g_sa_dyn_buf));
-        return g_sa_dyn_buf;
     case STR_SYN_SA_FMEM_A_LIVE:
         a7r3_shoot_assist_fmem_guide(0, g_sa_dyn_buf, (unsigned)sizeof(g_sa_dyn_buf));
         return g_sa_dyn_buf;
@@ -2406,8 +2307,6 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_SA_STATUS_MSG:
         return a7r3_shoot_assist_status_msg();
     case STR_SYN_TAB5_TITLE:       return "操控与记忆";
-    case STR_SYN_SA_DOF_ORDER_T:   return "拍摄顺序";
-    case STR_SYN_SA_DOF_ORDER_G:   return "双向/向远先拍中心帧；线性模式免按中心帧、自动预移端点后严格按张序单调拍摄";
     case STR_SYN_SA_PROG_T:        return "拍摄进度小窗";
     case STR_SYN_SA_PROG_G:        return "拍摄时在屏幕左下角叠加当前张数与总张数（开菜单自动隐藏，不覆盖原生 OSD）";
     case STR_SYN_SA_IVL_SUB_T:     return "延时摄影间隔定时";
@@ -2709,18 +2608,15 @@ static int is_dcal_proc(int proc_id)
 
 static int is_sa_proc(int proc_id)
 {
-    return proc_id >= PROC_ID_EXT_SA_DOF_SUB && proc_id <= PROC_ID_EXT_SA_BRK_STOP;
+    return proc_id >= PROC_ID_EXT_SA_FMEM_SUB && proc_id <= PROC_ID_EXT_SA_BRK_STOP;
 }
 
 static int sa_item_for_proc(int proc_id)
 {
     switch (proc_id) {
-    case PROC_ID_EXT_SA_DOF_OPT:       return SA_ITEM_DOF_OPT;
-    case PROC_ID_EXT_SA_STEP_OPT:      return SA_ITEM_STEP_OPT;
     case PROC_ID_EXT_SA_TB_SEC_OPT:    return SA_ITEM_TB_SEC_OPT;
     case PROC_ID_EXT_SA_TB_CUSTOM_IDX: return SA_ITEM_TB_CUSTOM_IDX;
     case PROC_ID_EXT_SA_TB_MODE:       return SA_ITEM_TB_MODE;
-    case PROC_ID_EXT_SA_DOF_ORDER:     return SA_ITEM_DOF_ORDER;
     case PROC_ID_EXT_SA_PROGRESS:      return SA_ITEM_PROGRESS_OSD;
     case PROC_ID_EXT_SA_IVL_COUNT:     return SA_ITEM_IVL_COUNT_OPT;
     case PROC_ID_EXT_SA_IVL_SEC:       return SA_ITEM_IVL_SEC_OPT;
@@ -3397,9 +3293,6 @@ static int mgr_exec_hook(void *mgr, int proc_id)
             /* "停止当前拍摄任务" also stops the classic focus bracket. */
             if (a7r3_focus_bracket_is_running())
                 a7r3_focus_bracket_start_or_stop();
-            return 1;
-        case PROC_ID_EXT_SA_DOF_STOP:
-            a7r3_shoot_assist_menu_set(SA_ITEM_DOF_OPT, 0);
             return 1;
         case PROC_ID_EXT_SA_TB_STOP:
             a7r3_shoot_assist_menu_set(SA_ITEM_TB_SEC_OPT, 0);

@@ -14,44 +14,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-# Fine-grained gates for the mask drawing, applied as plain identifier rewrites so
-# each Sony call can be switched on independently (gd1/gd2/gd3).
-BULK = [
-    ("modules/a7r3_frame_mask.c", "g_lines_set_num(", "fm_set_num("),
-    ("modules/a7r3_frame_mask.c", "g_lines_draw(", "fm_draw_lines("),
-    ("modules/a7r3_frame_mask.c", "g_sprite_set_color(", "fm_set_color("),
-]
-
-WRAPPERS = '''
-/* Each Sony drawing call sits behind its own gate so a freeze can be narrowed
- * to one call. Nothing here logs (the render thread must never do file I/O). */
-static void fm_set_num(void *lines, unsigned n)
-{
-    /* gd0: write the count byte directly instead of letting Sony rebuild the
-     * line list. lines_draw() only compares idx against this byte, so a plain
-     * store is enough - and it skips the rebuild path that froze the body. */
-    if (a7r3_file_exists("/tmp_bt/addon_gd0")) {
-        ((volatile uint8_t *)lines)[0x1EC] = (uint8_t)(n & 0x3fu);
-        return;
-    }
-    if (a7r3_file_exists("/tmp_bt/addon_gd1"))
-        g_lines_set_num(lines, n);
-}
-
-static void fm_draw_lines(void *lines, unsigned idx,
-                          float x, float y, float w, float h)
-{
-    if (a7r3_file_exists("/tmp_bt/addon_gd2"))
-        g_lines_draw(lines, idx, x, y, w, h);
-}
-
-static void fm_set_color(void *spr, unsigned idx, const void *col)
-{
-    if (a7r3_file_exists("/tmp_bt/addon_gd3"))
-        g_sprite_set_color(spr, idx, col);
-}
-'''
-
 PATCHES = [
     # --- 7th tab: the A7R3A layout now lives in the patched tab7 --------------
     # (page 1 = proven switches, page 2 = two native sub-menus + LUT + reset).
@@ -140,13 +102,6 @@ PATCHES = [
      "            a7r3_log_hex(\"SDK_SFX_PREVIEW_NOADF=\", 1UL);\n"
      "    }\n"
      "    if (!g_adf_ready || !g_adf_set_vol || !g_adf_set_path || !g_adf_request)\n        return;"),
-    # --- 7th tab: LUT and the frame mask stay reachable ----------------------
-    # Both are wired in the A7R3A layout above; the frame mask still fails
-    # closed (SDK_MASK_MISMATCH) until its Pas_Grid member offsets are known.
-    ("modules/a7r3_frame_mask.c",
-     "    g_get_event_id = (get_event_id_fn)(obj_base + OBJ_GET_EVENT_ID);",
-     "    g_fm_obj_base = (unsigned)obj_base;\n"
-     "    g_get_event_id = (get_event_id_fn)(obj_base + OBJ_GET_EVENT_ID);"),
     # --- system layer -------------------------------------------------------
     # im.elf's /proc/self/maps is larger than 128 KiB, so the tail (and with it
     # viewUnified2 / libmpr) was invisible to a7r3_mod_base().
@@ -204,195 +159,10 @@ PATCHES = [
      "        }\n"
      "    }"),
 
-    # --- frame mask: two bisect gates ---------------------------------------
-    # "select a ratio, go back to live view -> UI freezes" (no fault). Split the
-    # suspicion: gridnodraw keeps every hook but skips our line drawing,
-    # gridnohook keeps drawing but leaves Sony's vtable untouched.
-        # Re-applying the mask while Sony also wants to run its own update makes the
-    # frame dirty again -> update -> dirty ... a busy loop that freezes the whole
-    # UI thread. Apply once per (ratio, style) and pass through afterwards.
-    ("modules/a7r3_frame_mask.c",
-     "    if (!sony_will_run && slot && slot->applied_ratio == ratio &&",
-     "    if (slot && slot->applied_ratio == ratio &&"),
-    # Hard safety on top of the apply-once logic: if the grid object cannot be
-    # tracked (slot_find gives NULL) or something keeps asking, stop touching the
-    # lines after a small budget and simply forward. A missing slot is the most
-("modules/a7r3_frame_mask.c",
-     "    slot = slot_find(act_grid, 1);\n    ratio = g_mask_ratio;\n    style = g_mask_style;",
-     "    slot = slot_find(act_grid, 1);\n    ratio = g_mask_ratio;\n    style = g_mask_style;\n"
-     "    if (a7r3_file_exists(\"/tmp_bt/addon_gridnodraw\")) {\n"
-     "        g_real_grid_update(act_grid);\n        return;\n    }"),
-    # Hard safety on top of the apply-once logic: when the grid object cannot be
-    # tracked (slot_find returns NULL) or something keeps asking, stop touching
-    # the lines after a small budget and just forward. A NULL slot is the most
-    # likely reason the previous build still looped.
-        # Runtime proof: is the hook even called, and does it get past geometry?
-    ("modules/a7r3_frame_mask.c",
-     "static volatile int g_mask_ratio;",
-     "/* Render-thread counters: read by the worker at 1 Hz, never logged here. */\n"
-     "static volatile unsigned g_fm_hits;\n"
-     "static unsigned g_fm_obj_base;\n"
-     "static volatile unsigned g_fm_applies;\n"
-     "static volatile unsigned g_fm_lines;\n"
-     "unsigned long a7r3_frame_mask_stat(int idx)\n"
-     "{\n"
-     "    if (idx == 0) return (unsigned long)g_fm_hits;\n"
-     "    if (idx == 1) return (unsigned long)g_fm_applies;\n"
-     "    return (unsigned long)g_fm_lines;\n"
-     "}\n"
-     "static volatile int g_mask_ratio;"),
-    # NEVER log from inside the render hook: the UI thread would do file I/O while
-    # the worker thread owns the log, and the two deadlock (whole body freezes,
-    # even the power switch). Counters only; the worker reports them at 1 Hz.
-    ("modules/a7r3_frame_mask.c",
-     "static int g_mask_style;" if False else "static unsigned g_mask_ratio",
-     "static unsigned g_mask_ratio"),
-    ("modules/a7r3_frame_mask.c",
-     "    unsigned ev = g_get_event_id(act_grid);",
-     "    g_fm_hits++;\n    unsigned ev = g_get_event_id(act_grid);"),
-    # The line-drawing call is the last unknown. Before touching it again, find
-    # the real "lines" object: scan pas_grid for sub-object vtables and log what
-    # currently sits at pas_grid+0x1D4 / its line counter.
-    ("modules/a7r3_frame_mask.c",
-     "    lines = pas_grid + PAS_GRID_OFF_LINES;\n    spr = lines + GEN_LINES_OFF_SPRITE;",
-     "    lines = pas_grid + PAS_GRID_OFF_LINES;\n    spr = lines + GEN_LINES_OFF_SPRITE;\n"
-     "    {\n        static int lv_once;\n"
-     "        if (lv_once < 1) {\n            unsigned k;\n            lv_once++;\n"
-     "            a7r3_log_hex(\"SDK_MASK_LHDR=\",\n"
-     "                (unsigned long)((*(const uint32_t *)lines >> 8) & 0xffffffu));\n"
-     "            a7r3_log_hex(\"SDK_MASK_LNUM=\",\n"
-     "                (unsigned long)*(const uint8_t *)(lines + GEN_LINES_OFF_LINENUM));\n"
-     "            for (k = 0u; k < 0x600u; k += 4u) {\n"
-     "                uint32_t vt = *(const uint32_t *)(pas_grid + k);\n"
-     "                uint32_t slot9;\n"
-     "                if (vt < 0x100000u || !a7r3_pm_readable((const void *)(uintptr_t)vt, 0x28u))\n"
-     "                    continue;\n"
-     "                slot9 = *(const uint32_t *)(uintptr_t)(vt + 0x24u);\n"
-     "                /* lines_draw() goes through vptr[0x24]; that target must be\n"
-     "                 * code inside libObj and Thumb-tagged. */\n"
-     "                if (g_fm_obj_base == 0u) continue;\n"
-     "                if (slot9 < g_fm_obj_base || slot9 > g_fm_obj_base + 0xd00000u)\n"
-     "                    continue;\n"
-     "                if ((slot9 & 1u) == 0u) continue;\n"
-     "                a7r3_log_hex(\"SDK_MASK_HIT2=\",\n"
-     "                    ((unsigned long)(k & 0xffffu) << 16) |\n"
-     "                    ((unsigned long)*(const uint8_t *)(pas_grid + k + 0x1ecu) << 8) |\n"
-     "                    (unsigned long)((slot9 - g_fm_obj_base) & 0xffu));\n"
-     "            }\n        }\n    }"),
-    # 0x005447DC really is Pas_Grid::setSize (it stores r1/r2 at +0x1C8/+0x1CC
-    # then calls vptr[+0x24]), so calling it with a wrong "self" corrupts a
-    # neighbouring object and jumps through a bogus vptr -> total freeze.
-    # Keep it off until the PAS_Grid offset is proven.
-    ("modules/a7r3_frame_mask.c",
-     "    g_pas_grid_set_size(pas_grid, F32_640, F32_480);",
-     "    if (a7r3_file_exists(\"/tmp_bt/addon_gridsize\"))\n"
-     "        g_pas_grid_set_size(pas_grid, F32_640, F32_480);"),
-    # Find the real PAS_Grid inside act_grid: its vptr is a vu2 data address
-    # (0x15008xxx + .data.rel.ro offset). Scan the first 0x400 bytes for words
-    # that look like that, and log "offset<<16 | (vptr>>8)&0xffff".
-    ("modules/a7r3_frame_mask.c",
-     "    pas_grid = base + ACT_GRID_OFF_PAS_GRID;\n    lines = pas_grid + PAS_GRID_OFF_LINES;",
-     "    {\n        static int vp_once;\n"
-     "        if (vp_once < 1) {\n            unsigned k;\n            vp_once++;\n"
-     "            for (k = 0u; k < 0x400u; k += 4u) {\n"
-     "                uint32_t v = *(const uint32_t *)(base + k);\n"
-     "                if (v >= 0x15000000u && v < 0x15a00000u)\n"
-     "                    a7r3_log_hex(\"SDK_MASK_VPTR=\",\n"
-     "                        ((unsigned long)(k & 0xffffu) << 16) |\n"
-     "                        (unsigned long)((v >> 8) & 0xffffu));\n"
-     "            }\n        }\n    }\n"
-     "    pas_grid = base + ACT_GRID_OFF_PAS_GRID;\n    lines = pas_grid + PAS_GRID_OFF_LINES;"),
-    # Two-level gate: "griddraw" alone only resizes the grid (set_size);
-    # "griddraw2" additionally emits the lines. That splits the freeze risk in
-    # two instead of testing all four Sony calls at once.
-    ("modules/a7r3_frame_mask.c",
-     "    g_pas_grid_set_size(pas_grid, F32_640, F32_480);\n\n    if (style == A7R3_FRAME_MASK_STYLE_SOLID) {",
-     "    g_pas_grid_set_size(pas_grid, F32_640, F32_480);\n"
-     "    if (!a7r3_file_exists(\"/tmp_bt/addon_griddraw2\")) {\n"
-     "        if (slot) { slot->applied_ratio = ratio; slot->applied_style = style; }\n"
-     "        return;\n    }\n\n"
-     "    if (style == A7R3_FRAME_MASK_STYLE_SOLID) {"),
-    # Every Sony call in the apply path is behind addon_griddraw: by default the
-    # hook only counts and computes, so selecting a ratio can never freeze the
-    # body. Run with "griddraw" once the counter proves the hook is reached.
-    ("modules/a7r3_frame_mask.c",
-     "    if (!compute_mask_rects(ratio, gx, gy, gw, gh, rects)) {",
-     "    if (!a7r3_file_exists(\"/tmp_bt/addon_griddraw\")) {\n"
-     "        if (slot) slot->applied_ratio = A7R3_FRAME_MASK_OFF;\n"
-     "        return;\n    }\n"
-     "    g_fm_applies++;\n"
-     "    if (!compute_mask_rects(ratio, gx, gy, gw, gh, rects)) {"),
-    ("modules/a7r3_frame_mask.c",
-     "    g_pas_grid_set_size(pas_grid, F32_640, F32_480);",
-     "    g_fm_lines = orig_lines;\n    g_pas_grid_set_size(pas_grid, F32_640, F32_480);"),
-    # The scan proves where the real viewport lives: 640/480 pairs at 0x88/0x8C,
-    # 0x108/0x10C, 0x244/0x248, 0x2C4/0x2C8, 0x418/0x41C, 0x498/0x49C - never at
-    # the R3 offsets 0x1C8/0x1CC. The panel is a fixed 640x480, so derive the
-    # viewport from the panel size instead of guessing an object offset.
-    ("modules/a7r3_frame_mask.c",
-     "    gx = f32_to_i32(*(const uint32_t *)(pas_grid + PAS_GRID_OFF_GX));\n"
-     "    gy = f32_to_i32(*(const uint32_t *)(pas_grid + PAS_GRID_OFF_GY));\n"
-     "    gw = f32_to_i32(*(const uint32_t *)(pas_grid + PAS_GRID_OFF_GW));\n"
-     "    gh = f32_to_i32(*(const uint32_t *)(pas_grid + PAS_GRID_OFF_GH));",
-     "    /* A7R3A: R3's PAS_Grid geometry offsets read as 0 here; use the panel. */\n"
-     "    gx = 0;\n    gy = 0;\n    gw = 640;\n    gh = 480;\n"
-     "    (void)PAS_GRID_OFF_GX; (void)PAS_GRID_OFF_GY;\n"
-     "    (void)PAS_GRID_OFF_GW; (void)PAS_GRID_OFF_GH;"),
-    # The three geometry values decode to 0, so either PAS_GRID_OFF_* moved or
-    # act_grid+0x1BC is not the PAS_Grid. Scan the object once for integral
-    # floats in [16,4096] - the real width/height (640/480) will show up there.
-    ("modules/a7r3_frame_mask.c",
-     "    base = (uint8_t *)act_grid;\n    pas_grid = base + ACT_GRID_OFF_PAS_GRID;",
-     "    base = (uint8_t *)act_grid;\n"
-     "    {\n        static int sc_once;\n"
-     "        if (sc_once < 1) {\n            unsigned k;\n            sc_once++;\n"
-     "            for (k = 0u; k < 0x800u; k += 4u) {\n"
-     "                uint32_t v = *(const uint32_t *)(base + k);\n"
-     "                if (v >= 0x41800000u && v <= 0x45800000u) {\n"
-     "                    int iv = f32_to_i32(v);\n"
-     "                    if (iv >= 16 && iv <= 4096)\n"
-     "                        a7r3_log_hex(\"SDK_MASK_F32=\",\n"
-     "                            ((unsigned long)(k & 0xffffu) << 16) | ((unsigned long)iv & 0xffffu));\n"
-     "                }\n            }\n        }\n    }\n"
-     "    pas_grid = base + ACT_GRID_OFF_PAS_GRID;"),
-    # The geometry gate silently bails out when gw/gh/gx/gy are out of range, so
-    # "no bar, no hang" is indistinguishable from "offsets point at garbage".
-    # Log the decoded values (first few applies) to settle it.
-    ("modules/a7r3_frame_mask.c",
-     "    gh = f32_to_i32(*(const uint32_t *)(pas_grid + PAS_GRID_OFF_GH));",
-     "    gh = f32_to_i32(*(const uint32_t *)(pas_grid + PAS_GRID_OFF_GH));\n"
-     "    {\n        static int gm_once;\n"
-     "        if (gm_once < 4) {\n            gm_once++;\n"
-     "            a7r3_log_hex(\"SDK_MASK_GEOM=\",\n"
-     "                ((unsigned long)(gw & 0xffff) << 16) | (unsigned long)(gh & 0xffff));\n"
-     "            a7r3_log_hex(\"SDK_MASK_POS=\",\n"
-     "                ((unsigned long)(gx & 0xffff) << 16) | (unsigned long)(gy & 0xffff));\n"
-     "            a7r3_log_hex(\"SDK_MASK_RAW=\",\n"
-     "                (unsigned long)*(const uint32_t *)(pas_grid + PAS_GRID_OFF_GW));\n"
-     "        }\n    }"),
-("modules/a7r3_frame_mask.c",
-     "    if (a7r3_file_exists(\"/tmp_bt/addon_gridnodraw\")) {\n        g_real_grid_update(act_grid);\n        return;\n    }",
-     "    {\n        static unsigned fm_applied;\n        static int fm_noslot;\n"
-     "        if (!slot) {\n"
-     "            if (!fm_noslot) { fm_noslot = 1; a7r3_log_str(\"SDK_MASK_NOSLOT\\n\"); }\n"
-     "            g_real_grid_update(act_grid);\n            return;\n        }\n"
-     "        if (fm_applied >= 12u) {\n"
-     "            g_real_grid_update(act_grid);\n            return;\n        }\n"
-     "        fm_applied++;\n    }\n"
-     "    if (a7r3_file_exists(\"/tmp_bt/addon_gridnodraw\")) {\n        g_real_grid_update(act_grid);\n        return;\n    }"),
-    ("modules/a7r3_frame_mask.c",
-     "    *vt_dtor1 = (unsigned long)(uintptr_t)&fm_grid_dtor1_hook;",
-     "    if (a7r3_file_exists(\"/tmp_bt/addon_gridnohook\")) {\n"
-     "        a7r3_log_str(\"SDK_MASK_NOHOOK\\n\");\n"
-     "    } else {\n"
-     "    *vt_dtor1 = (unsigned long)(uintptr_t)&fm_grid_dtor1_hook;"),
-    ("modules/a7r3_frame_mask.c",
-     "    *vt_update = (unsigned long)(uintptr_t)&fm_grid_update_hook;",
-     "    *vt_update = (unsigned long)(uintptr_t)&fm_grid_update_hook;\n    }"),
-    ("modules/a7r3_frame_mask.c",
-     "void a7r3_frame_mask_tick(void)\n{",
-     "void a7r3_frame_mask_tick(void)\n{\n"
-     "    if (a7r3_file_exists(\"/tmp_bt/addon_gridnodraw\"))\n        return;"),
+    # --- frame mask is a full local/modules override -------------------------
+    # The drawing path, the one-shot vtable install and the telemetry helpers
+    # live in local/modules/a7r3_frame_mask.c.  Do not patch the vendor copy
+    # here: a second copy of the old debug gates would only create drift.
     # --- shutter sfx: breadcrumbs so the install crash can be located ------
     # The SD scan goes through the same drive/mutex path that froze the LUT
     # module on this firmware; keep it behind a gate while bring-up continues.
@@ -797,14 +567,6 @@ PATCHES = [
     ("modules/a7r3_pb_focus.c",
      "static int pb_get_disp_type_hook(void)\n{\n    int t = g_real_get_disp_type();",
      "static int pb_get_disp_type_hook(void)\n{\n    if (!g_real_get_disp_type)\n        return 0;\n    int t = g_real_get_disp_type();"),
-    # A7R3A-customized's mask sub-menu gates its rows on whether the mask
-    # module actually installed.  The value was corrected in the P5 table;
-    # this helper only reports the local install state (no address involved).
-    ("modules/a7r3_frame_mask.c",
-     "int a7r3_frame_mask_get_style(void)\n{\n    return g_mask_style;\n}\n\nvoid a7r3_frame_mask_tick(void)",
-     "int a7r3_frame_mask_get_style(void)\n{\n    return g_mask_style;\n}\n\n"
-     "int a7r3_frame_mask_is_ready(void)\n{\n    return g_fm_installed ? 1 : 0;\n}\n\n"
-     "void a7r3_frame_mask_tick(void)"),
 ]
 
 # Patches whose absence must FAIL the rebase. Everything in PATCHES is
@@ -829,7 +591,6 @@ STRICT = [
     ("modules/a7r3_dual_hud.c", "#define WID_HISTOGRAM           0xd9d2f364u"),
     ("modules/a7r3_dual_hud.c", "#define A7R3_DUAL_HUD_HAS_EMBEDDED_PAYLOAD 1"),
     ("modules/a7r3_dual_hud.c", "dual_load_embedded_payload()"),
-    ("modules/a7r3_frame_mask.c", "int a7r3_frame_mask_is_ready(void)"),
     ("modules/a7r3_shutter_sfx.c", "g_dmm_free(dmm, resp, g_dmm_handle, 0u, 0u);"),
     ("modules/a7r3_shutter_sfx.c", "SDK_SFX_THREAD_NOT_STARTED"),
 ]
@@ -861,26 +622,6 @@ def main() -> int:
         p.write_text(text.replace(old, new), encoding="utf-8")
         print(f"  patched {rel}")
         changed += 1
-    # Rewrite the three real call sites first, then insert the wrappers.  Doing
-    # this in the other order also rewrote the calls *inside* the wrappers,
-    # turning them into infinite self-recursion (mask DRAW logged success but
-    # did not actually draw anything).  Keep this order and make it idempotent.
-    fm = root / "modules/a7r3_frame_mask.c"
-    if fm.is_file():
-        text = fm.read_text(encoding="utf-8", errors="replace")
-        if "static void fm_set_num(" not in text:
-            for rel, old_name, new_name in BULK:
-                if old_name in text:
-                    text = text.replace(old_name, new_name)
-                    print(f"  gated {old_name} -> {new_name}")
-                    changed += 1
-            marker = "static void *fm_grid_dtor1_hook"
-            if marker in text:
-                text = text.replace(marker, WRAPPERS + "\n" + marker, 1)
-                print("  patched modules/a7r3_frame_mask.c (call gates)")
-        fm.write_text(text, encoding="utf-8")
-
-
     # Legacy fallback only.  The real A7R3A LUT implementation is the whole
     # file override in local/modules/a7r3_lut.c (unlock on every exit, deferred
     # SD scan), copied by build.ps1 after this script.  Do not rewrite the
@@ -974,9 +715,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-
-
 
 
 
