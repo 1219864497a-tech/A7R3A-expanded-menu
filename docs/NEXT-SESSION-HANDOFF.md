@@ -1,17 +1,17 @@
 # 新会话交接：A7R3A 上游同步支线
 
-更新时间：2026-12-29。`main` 未改动；工作已保存在远端分支，可停止本次开发并在新会话继续。
+更新时间：2026-12-30。`main` 未改动；工作已保存在远端分支，可停止本次开发并在新会话继续。
 
 ## 1. 仓库与分支
 
 - 本地仓库：`C:\Users\12198\Desktop\A7R3A-拓展菜单`
 - 远端：<https://github.com/1219864497a-tech/A7R3A-expanded-menu>
 - 支线：<https://github.com/1219864497a-tech/A7R3A-expanded-menu/tree/feat/upstream-sync>
-- 支线当前提交：`5c73da25a981d06938073c4f2e6fc82633922ff4`
+- 支线最新代码提交：`84a2d8edb46631f5b33e1b7b1085f9e45adb83ed`（其前为 SD 闭环提交 `3a3c1ac`）
 - `main` 基线：`6109234c6aec22a32e2cbfaf226cf72f7e5afa19`，仍为 V1.82
 - `feat/upstream-sync` 已推送到 `origin`，没有合并到 `main`。
 
-详尽的逐步来源、测试与取舍见 [UPSTREAM-SYNC.md](UPSTREAM-SYNC.md)。开始前先读该文件和当前 `git status/log`，不要只依赖聊天记忆。
+逐步来源、测试与取舍见 [UPSTREAM-SYNC.md](UPSTREAM-SYNC.md)。开始前先读该文件和当前 `git status/log`，不要只依赖聊天记忆。
 
 ## 2. 分支目标与来源固定
 
@@ -28,20 +28,22 @@
 
 | 提交 | 内容 |
 |---|---|
-| `ef4a0d6` | 原样导入 V2.10 `a7r3_rt_func/got/plt` 解析器、`rt_map.json`、`carry_map.json`、新版 `offsets_r3a.json`；构建接入字面量解析调用审计，只允许 V2.10 映射内的库/符号组合。 |
+| `ef4a0d6` | 原样导入 V2.10 `a7r3_rt_func/got/plt` 解析器、`rt_map.json`、`carry_map.json`、新版 `offsets_r3a.json`；构建接入字面量解析调用审计。 |
 | `5cf223e` | EV 长按与物理拨盘屏蔽解耦；短按透传、320ms 判据、LUT 快捷键互斥保留。 |
-| `4580bc2` | 机背 LCD 60fps；`rear_lcd60` 配置键；新增运行期符号，安装失败只禁用自己；GOT 仅在自己仍拥有时才恢复。 |
+| `4580bc2` | 机背 LCD 60fps；`rear_lcd60` 配置键；安装失败只禁用自己；GOT 仅在自己仍拥有时才恢复。 |
 | `4b3c6b5` | V2.10 framebuffer 多槽 overlay/scaled/badge/last-ioctl；实时五档与回放五档示波器；UP 键/触摸拦截、播放焦点/影片查询；显示增强子菜单；保留本地 framebuffer close 不解除映射保护。 |
 | `5de1d90` | 实时示波器开启时音频电平条移到 (300,68)，关闭/卸载由 UI 线程恢复原位；新增生命周期位。 |
-| `966a857` | 原样导入 V2.10 纯整数 streaming JPEG 编解码器，主机 64×32 编码→SOF0/4:2:2 检查→解码误差测试通过。尚未接入生产构建/菜单。 |
+| `966a857` | 原样导入 V2.10 纯整数 streaming JPEG 编解码器；主机 64×32 往返测试通过。 |
 | `28474e5` | 记录双重曝光接入审计与缺口。 |
 | `5c73da2` | 记录首轮 A7R3A 实机验证与完整门集合结果。 |
+| `3a3c1ac` | 新增 `local/modules/a7r3_sd_file.c/.h`：从 V2.10 read/write 助手与流式用法抽取 SD 读写闭环，严格 `/dev/mmc`、路径校验、锁配对、双卡/锚点/可写卡回退、PrFILE2+TNTFS 流式读写/seek/mkdir/fsync；本地 34 WAV/别名/63 槽快门音效未替换；新增主机 harness 与 ELF 偏移验证器。 |
+| `84a2d8e` | 接入 V2.10 `a7r3_double_exp.c/.h` 与 `a7r3_sw_jpeg.c`：默认关闭、安装失败只禁用自身；全部 SD 读写走 SD 层（索引/流/扫描/PrFILE2+TNTFS 浏览器）；修正 A7R3A `DmmCh::open` 第 4 个 flags 参数的 ABI；输入 key/touch 回调、焦点包围 MPR 通知、菜单第 4 页子菜单、五页不变、生命周期位 25/弱桩/拆卸顺序；新增存储+编解码主机闭环与静态契约测试。 |
 
-当前显示增强子菜单四项：相册显示焦点、相册示波器五档、机背屏 60fps、实时取景示波器五档。固定五页布局没有增加主页。示波器/机背 60fps 默认关闭，持久化键 `pb_wave`、`lv_wave`、`rear_lcd60`。
+当前显示增强子菜单四项：相册显示焦点、相册示波器五档、机背屏 60fps、实时取景示波器五档。固定五页布局没有增加主页。示波器/机背 60fps 默认关闭，持久化键 `pb_wave`、`lv_wave`、`rear_lcd60`。双重曝光不写 CONFIG，固定默认关闭。
 
 回放示波器已按 V2.10 改成独立 DISP 页；本地旧绿色/白色单色亮度项不再单独保留。遮罩仍只有 1:1 / 2.35:1，用户明确确认不因菜单表面差异恢复无效果的 4:3 遮罩；原生 4:3 拍摄属于后续 FL4 能力。
 
-## 4. 已实机确认的范围
+## 4. 已实机确认的范围（历史记录）
 
 测试候选：`C:\dsh workspace\candidates\upstream-sync-audiopos.so`
 
@@ -50,33 +52,52 @@
 - 用户确认：五项的主菜单正常；EV 屏蔽关时长按 AEL 调 EV、短按透传；机背 60fps 开关/取景/EVF 正常；回放五档、独立页、单击切模式、双击放大退出正常；实时显示/切换/放大/关闭清理/音频条避让正常。
 - 第一次测试默认 `-Gates lut` 导致遮罩、校色、LUT 细节灰显；冷启动后 `-Gates lut,grid,lutdetail,fnswipe,dcal` 重注入，日志确认 `SDK_WANT_GRID/DCAL/LUTDETAIL=1`，用户确认三项正常。该灰显是测试命令漏开可选门，不是分支代码回退。
 - 两次注入日志均有 `VERDICT: PASS`、`SDK_INSTALL_COMPLETE`，新模块 READY/INSTALLED，无 `SDK_FAULT`；Windows USB 驱动已还原。相机当次仍持有 RAM 模块，彻底清除需冷启动（拔电池约 10 秒）。
-- 离线：新功能相关主机测试 81 项通过、生命周期排列测试通过、完整候选构建强未定义符号 0。全量套件受本机 Zig 缓存权限、缺 numpy、被忽略的 persist/build 产物影响，不能称全绿。**未在本轮逐项重新确认的旧功能，不自动算作本轮通过。**
 
-## 5. 关键风险与边界
+**重要：以上历史验收不包含 `3a3c1ac` 与 `84a2d8e` 的 SD 写入与机内双重曝光。后者只完成了构建、静态契约和主机闭环测试，没有任何 A7R3A 实机通过记录。**
+
+## 5. 当前候选与离线验证
+
+- 完整 ARM 候选：`C:\dsh workspace\candidates\upstream-sync-dexp.so`
+  - 2,933,376 B；SHA-256 `92278e709d775fe0595e8739fadc8acce6d60f8e1eb57e37ce5058483ac75bd6`
+  - 强未定义符号 0；`rt_map` 运行期调用审计通过；`tests/test_lifecycle.c` 通过。
+- `-Core` 弱桩路径候选：`C:\dsh workspace\candidates\upstream-sync-dexp-core.so`，763,208 B，强未定义符号 0（验证非完整构建能链接）。
+- `-Release` 本次未产出：本机 `build\addon_release.so` 输出路径 Permission denied（既有 build 目录环境问题，与代码无关）；后续可在可写输出目录重试。
+- 本轮相关离线模块 156 项中，除 `test_dcal_upgrade` 的 C harness 因 `build/agent-dcal` 下 Zig 缓存创建失败（既有环境阻塞）外全部通过：
+  - `test_sd_file_port`（8 项，含 184 项主机断言）
+  - `test_double_exp_port`（9 项，含 `test_dexp_storage_host.c`：编码→SD 流写/fsync→SD 流读→解码 + 索引读写）
+  - `test_scope_suite_port`、`test_ev_hold_independent`、`test_rear_lcd60_port`、`test_sw_jpeg_port`、`test_upstream_sync_foundation`、`test_sfx_v22`、`test_tap_judge`、`test_port_integration`、`test_lut_detail_userland`、`test_dcal_upgrade` 静态部分
+  - `tools/verify_sd_file_offsets.py` 对 A7R3A fw1.00 ELF 的 27 项 SD 偏移逐项通过
+  - `test_offline`、`test_kernel_source_guards`、`test_oneclick_artifacts`、`test_gesture_vertical`、`test_pmca_zlp` 通过
+- 全量套件仍受本机缺 numpy、Zig 缓存权限、忽略的 persist/build 产物影响；`test_convert_cube_luts` 与 `test_nf10_backup_a7r3a` 的主机测试失败属于既有环境缺失，不代表本轮改动回归。不要把这些环境失败或主机测试称为实机通过。
+- `tools/check_release_hashes.py` 通过，稳定发布件哈希未变。
+
+## 6. 关键风险与边界
 
 - 不同来源的 `.so`/`.ko` 不得混用。本地 FL4 ABI3 有 LUT Detail；V2.10 FL4 有 LUT FD_BANK/VIDEO/LEXP/ASPECT 等不同能力。不能只用 V2 `.so` 配本地 FL4 或反过来。
 - 当前新功能都是用户态/只读 RAM 映射与已验证 hook，不改 Flash、启动链或固化 loader。测试只使用纯 RAM 注入；首次覆盖稳定件前先保留旧包和哈希。
 - framebuffer 使用 V2.10 的多槽机制是新栈；本地保留 `g_ioctl_installed_once` close 保护，未把通用 overlay 接到 VDF pre-flip。旧功能回归仍要逐项测。
 - `pb_focus` 的旧 A7R3A 问题仍要谨慎：本地原设计跳过 GetDispType 的污染 GOT；目前只增量加入了 movie/get_point 等查询，分组封面检测仍是已知待改善点。
-- `a7r3_v33_compat.c` 目前对未移植的圆盘菜单/浏览器返回未打开、DISP 左栏保守返回存在，是明确适配，不可当作已经移植这些模块。
+- 双重曝光尚未实机验证的高风险点：DMM 84 MB 单元 `0x1bf` 与 24 MB ENC 缓冲分配、PHYC 映射/cache 模式、MPF 重影、42MP 解码/编码耗时、真实 SD 写入/持久化索引、浏览器触摸/按键、MPR 触发时序。`DmmCh::open` 第 4 个 flags 参数已按 A7R3A `libBizFw.so` 反汇编修正；未调用且无证据的 MPR 槽位死代码已删除。
+- 双重曝光默认关闭、不写 CONFIG；安装失败只禁用自身；首次上机务必按 `UPSTREAM-SYNC.md` 的实机清单逐项确认，异常即停手/冷启动。未获用户确认前不得标记实机通过。
 - 版本文字未整理：README/VERSION 仍是 V1.82 稳定基线，源码 `A7R3A_BUILD_VERSION` 仍为旧的 `V1.80+SA2`。最终合并前要统一版本并更新发布哈希/pins；支线新候选不能用旧哈希冒充。
 
-## 6. 未完成的主要功能
+## 7. 未完成的主要功能
 
-1. **双重曝光**：仅有独立 JPEG codec；状态机未接入。审计显示缺 `a7r3_shutter_sfx_read_sd_file/write_sd_file` 等 SD 文件闭环、输入 dexp 回调/显示切换查询、共享 84 MB DmmCh 单元、对焦包围 MPR 通知；V2.10 的 DEXP 也只启动验证，没有 A7R3A 实际拍摄合成实证。下一步应先把文件闭环与 codec 端到端做好，再接入触发/合成/索引/浏览器，保持默认关闭并逐项上机。
+1. **双重曝光实机验证**：代码与离线闭环已接入；下一步是按 `UPSTREAM-SYNC.md` 的「双重曝光实机验证清单」由用户确认屏幕/按键/文件写入/合成图/浏览器，并观察日志 `SDK_DEXP_INSTALLED`、`SDK_SD_READY`、`SDK_FAULT`、`DEXP_*`。失败只应禁用双重曝光本身。
 2. **新版对焦包围 + 侧栏**：V2 有更多状态/侧栏、新版张数 5–21；本地有 3–99、线程启动修复和经典模式实测。只能合并而非替换，需保留本地计数/约束，四周方向可能依赖新 LEXP 内核命令，未解决前不能启用。
 3. **圆盘快捷菜单**：依赖 DEXP、对焦包围侧栏、实时示波器以及输入回调/快捷键配置冲突，建议最后接；没有的槽位不能假装可用。
 4. **新 FL4 能力**：原生 4:3、扩展长曝光、视频增强、新版 LUT 影调/PP。需要合并新 ABI、在真实机冷启动验证；必须保留本地 LUT Detail、ABI3 已有 BULB14/STAPLE/校色、本地快门音效/SA2 等。失败就不合并这部分。
 5. **收尾**：本地独有功能和全部旧门控回归、干净未加载/卸载/异常拔线检查、版本号与 README/VERSION/SHA、一键注入默认包和固化 pin 的一致性。全部通过后才合并 `main`；V2 WIP 不得搭车。
 
-## 7. 构建与测试环境
+## 8. 构建与测试环境
 
 本次工作机可用：
 
-- Python：`py -3` 或 `C:\Espressif\tools\python\python.exe`（本地有 numpy 的版本视环境而定）。
-- Zig 0.17.1：解压在 `C:\dsh workspace\tool-deps\zig0171\ziglang\zig.exe`；项目目录没有内置 zig。
-- 设 `A7R3A_PYTHON=py`、`ZIG_EXE=<zig.exe>`，Zig 缓存和 TMP/TEMP 指向可写工作区目录。Zig 会因用户 Temp 权限失败。
-- 示例：`& .\build.ps1 -Out 'C:\dsh workspace\candidates\<name>.so'`；输出写到仓库 `build` 曾被本机权限拦，写工作区候选路径可成功。
-- 相关离线测试：`tests/test_upstream_sync_foundation.py`、`test_ev_hold_independent.py`、`test_scope_suite_port.py`、`test_sw_jpeg_port.py`，另跑 `test_port_integration.py`、`test_kernel_source_guards.py` 等。`tests/test_lifecycle.c` 需要用 Zig C 编译。新会话要再读实际状态，不把历史数字当当前结果。
+- Python：`py -3`。本机缺 numpy 时 `test_convert_cube_luts` 会失败。
+- Zig 0.17.1：`C:\dsh workspace\tool-deps\zig0171\ziglang\zig.exe`；项目目录没有内置 zig。
+- 设 `A7R3A_PYTHON=py`、`ZIG_EXE=<zig.exe>`，`TMP/TEMP`、`ZIG_GLOBAL_CACHE_DIR`、`ZIG_LOCAL_CACHE_DIR`、`A7R3_HOST_TMP` 指向可写工作区（如 `C:\dsh workspace\temp\...`）。Zig 会因用户 Temp / 仓库 build 权限失败。
+- 示例：`& .\build.ps1 -Out 'C:\dsh workspace\candidates\<name>.so'`；输出写到仓库 `build` 在本机可能 Permission denied，写工作区候选路径可成功。`-Release` 目前硬编码输出到 `build\addon_release.so`，需先解决环境或改到可写路径。
+- A7R3A 固件库证据：`C:\dsh workspace\a7r3-fw\rootfs_n15\lib`；`A7R3A_LIB_DIR` 指向它可跑 `tools/verify_sd_file_offsets.py`。
+- 相关离线测试：`tests/test_sd_file_port.py`、`tests/test_double_exp_port.py`、`test_upstream_sync_foundation.py`、`test_ev_hold_independent.py`、`test_scope_suite_port.py`、`test_sw_jpeg_port.py`、`test_rear_lcd60_port.py`、`test_port_integration.py`、`test_sfx_v22.py`、`test_kernel_source_guards.py` 等；`tests/test_lifecycle.c` 用 Zig C 编译。新会话要再读实际状态，不把历史数字当当前结果。
 
 实机重测时用完整门 `lut,grid,lutdetail,fnswipe,dcal` 和纯 RAM 候选，日志只能证明加载，不代替用户屏幕确认；不正常先停手、必要时拔电池 10 秒冷启动，驱动残留用仓库工具恢复。
