@@ -76,6 +76,28 @@
   使用 64×32 平面 YCbCr 4:2:2 样本完成编码→SOI/SOF0/EOI 检查→解码往返，
   主机误差检查通过。当前尚未被菜单或生产构建链接；下一阶段接入双重曝光时还必须
   补齐输入回调、SD 读写助手及拍摄状态机，不能把“编解码往返通过”当作相机合成成功。
+- **SD 文件读写闭环（双重曝光前置件）**：从 V2.10 的 `a7r3_shutter_sfx.c`
+  read/write 文件助手与 `a7r3_double_exp.c` 流式读写用法抽取为独立模块
+  `local/modules/a7r3_sd_file.c/.h`，本地 `a7r3_shutter_sfx.c` 的 34 个 WAV、
+  9 个中文别名和 63 槽扫描逻辑保持原样，未用 V2 整套替换。
+  - 生产路径走 `libInfraFsys.so` 的 PrFILE2 与 `libInfraMediaCommon.so` 的
+    TNTFS，支持整文件读/写（双卡已有文件优先、`A7R3EXT` 锚点卡优先、首个可写
+    SD 回退）、流式 open/read/write/seek/close、建目录与 fsync。
+  - 安全边界：只接受设备名以 `/dev/mmc` 开头的 SD 卡，拒绝内部 nflash；拒绝绝对
+    路径、盘符、`..` 与非法字符；每次驱动打开都配对解锁。
+  - 偏移来源为 A7R3A fw1.00 的 `/lib/libInfraFsys.so` 与
+    `/lib/libInfraMediaCommon.so`（SHA-256 `0cc7cd1f…3e77c9` /
+    `b0268758…79f1`），`tools/verify_sd_file_offsets.py` 对 dynsym/GOT 的 27 项
+    常量逐项核对通过。
+  - 离线验证：`tests/test_sd_file_host.c` 通过可注入假文件系统驱动真实模块代码，
+    覆盖读卡选择、nflash 跳过、截断、双卡已有文件更新、锚点卡、只读卡回退、短写
+    失败、建目录失败、路径拒绝、流式 seek/读写、PrFILE2/TNTFS 路径与打开模式、
+    锁配对；`tests/test_sd_file_port.py` 8 项通过（主机 harness 184 项检查）。
+  - 完整 ARM 候选 `upstream-sync-sdfile.so`：2,557,476 B，SHA-256
+    `785c4da253ed8d656b38f66a076dcb68199bb5a73cc89bb9953cb76caf4e7f7c`，
+    强未定义符号 0；`tests/test_lifecycle.c` 通过。该提交只提供并编译 SD 闭环，
+    尚未接入双重曝光菜单/状态机，未在相机上写入验证；相机 SD 实测需等下一阶段
+    暴露可选开关后进行。
 
 ### 双重曝光接入审计（未启用）
 
