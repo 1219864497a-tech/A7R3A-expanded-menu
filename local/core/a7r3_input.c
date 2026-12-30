@@ -112,7 +112,9 @@ static volatile a7r3_key_intercept_cb g_panel_cb;
 static volatile a7r3_key_intercept_cb g_shortcut_cb;
 static volatile a7r3_key_intercept_cb g_pbwave_key_cb;
 static volatile a7r3_key_raw_cb g_ev_hold_cb;
+static volatile a7r3_key_intercept_cb g_dexp_key_cb;
 static volatile a7r3_touch_intercept_cb g_touch_intercept_cb;
+static volatile a7r3_touch_intercept_cb g_dexp_touch_cb;
 static unsigned g_ti_last_w1;
 static volatile unsigned g_ext_code;
 static volatile unsigned g_ext_status;
@@ -172,12 +174,17 @@ static int is_nav_key(unsigned code)
            code == A7R3_KEY_ENTER || code == A7R3_KEY_MENU;
 }
 
-static int is_display_switch_event(unsigned code)
+int a7r3_input_is_display_switch(unsigned code)
 {
     return code == A7R3_KEY_EYE_CONTACT || code == A7R3_KEY_FINDER_LCD ||
            code == A7R3_KEY_EVF_OPEN    || code == A7R3_KEY_EVF_CLOSE ||
            code == A7R3_KEY_PANEL_TILT  ||
            code == 0x70a6u || code == 0x70a7u || code == 0x70a8u || code == 0x70d1u;
+}
+
+static int is_display_switch_event(unsigned code)
+{
+    return a7r3_input_is_display_switch(code);
 }
 
 static int nm_osal_rcv_hook(unsigned qid, void **msg_out, int timeout)
@@ -282,6 +289,16 @@ static int nm_osal_rcv_hook(unsigned qid, void **msg_out, int timeout)
                         return rc;
                     }
                 }
+                if (!is_pass && g_dexp_key_cb) {
+                    a7r3_key_intercept_cb dcb = g_dexp_key_cb;
+                    if (dcb(w[0], w[2])) {
+                        if (g_osal_free_msg) {
+                            g_osal_free_msg(qid, msg);
+                            continue;
+                        }
+                        return rc;
+                    }
+                }
             }
             if (!is_nav_key(w[0])) {
                 if (is_display_switch_event(w[0])) {
@@ -333,6 +350,30 @@ static int nm_osal_rcv_hook(unsigned qid, void **msg_out, int timeout)
             g_native_act_seq++;
             return rc;
         } else {
+            int tp_ok = (w[0] == 0x01000000u || w[0] == 0x06000001u);
+            /* Double exposure sees its full touch stream before swallow_touch
+             * captures the browser's own touches. */
+            if (g_dexp_touch_cb && tp_ok) {
+                a7r3_touch_intercept_cb dcb = g_dexp_touch_cb;
+                int phase, tx = 0, ty = 0;
+                unsigned raw;
+                if ((w[2] == 1u || w[2] == 2u) && w[1] != 0xffffffffu) {
+                    g_ti_last_w1 = w[1];
+                    raw = w[1];
+                    phase = (w[2] == 1u) ? 1 : 2;
+                } else {
+                    raw = (w[2] == 0u && w[1] != 0xffffffffu && w[1] != 0u)
+                              ? w[1] : g_ti_last_w1;
+                    phase = 0;
+                }
+                calibrate_touch(raw, &tx, &ty);
+                if (dcb && dcb(tx, ty, phase, a7r3_now_ms())) {
+                    if (g_osal_free_msg) {
+                        g_osal_free_msg(qid, msg);
+                        continue;
+                    }
+                }
+            }
             if (g_swallow_touch) {
                 unsigned h = g_tp_head;
                 if ((h - g_tp_tail) < EVQ_SZ) {
@@ -349,8 +390,7 @@ static int nm_osal_rcv_hook(unsigned qid, void **msg_out, int timeout)
                     continue;
                 }
             }
-            if (g_touch_intercept_cb &&
-                (w[0] == 0x01000000u || w[0] == 0x06000001u)) {
+            if (g_touch_intercept_cb && tp_ok) {
                 a7r3_touch_intercept_cb cb = g_touch_intercept_cb;
                 int phase, tx = 0, ty = 0;
                 unsigned raw;
@@ -709,7 +749,9 @@ void a7r3_input_remove(void)
     g_shortcut_cb = NULL;
     g_pbwave_key_cb = NULL;
     g_ev_hold_cb = NULL;
+    g_dexp_key_cb = NULL;
     g_touch_intercept_cb = NULL;
+    g_dexp_touch_cb = NULL;
     g_ti_last_w1 = 0u;
     a7r3_dsb();
     if (g_get_phy_got) {
@@ -883,6 +925,18 @@ void a7r3_input_set_touch_intercept_cb(a7r3_touch_intercept_cb cb)
 void a7r3_input_set_panel_cb(a7r3_key_intercept_cb cb)
 {
     g_panel_cb = cb;
+    a7r3_dsb();
+}
+
+void a7r3_input_set_dexp_key_cb(a7r3_key_intercept_cb cb)
+{
+    g_dexp_key_cb = cb;
+    a7r3_dsb();
+}
+
+void a7r3_input_set_dexp_touch_cb(a7r3_touch_intercept_cb cb)
+{
+    g_dexp_touch_cb = cb;
     a7r3_dsb();
 }
 

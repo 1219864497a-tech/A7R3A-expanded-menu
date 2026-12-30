@@ -221,6 +221,9 @@ if ((-not $Core) -and (-not $Release)) {
         (Join-Path $src "modules\a7r3_config.c"),
         (Join-Path $src "modules\a7r3_config_parse.c"),
         # V2.10 SD read/write closure (double-exposure prerequisite; SD-only)
+        # V2.10 double exposure (JPEG-only, default off) + integer codec
+        (Join-Path $src "modules\a7r3_sw_jpeg.c"),
+        (Join-Path $src "modules\a7r3_double_exp.c"),
         (Join-Path $src "modules\a7r3_sd_file.c"),
         (Join-Path $src "modules\a7r3_ev_dial.c"),
         # SA2: shoot assist (景深合成 / 焦点记忆 / 定时B门 / 延时 / 包围 / EV hold / SD config)

@@ -1,4 +1,5 @@
 #include "a7r3_focus_bracket.h"
+#include "a7r3_double_exp.h"
 #include "a7r3_sys.h"
 #include "a7r3_fb.h"
 #include "a7r3_input.h"
@@ -159,6 +160,10 @@ static unsigned long fb_prereg_dcf_hook(
     unsigned long rc;
     int active = g_fb_grouping_active;
 
+    a7r3_dexp_note_prereg(mpr_if, mmgr_id,
+                          ltm_w0, ltm_w1, ltm_w2,
+                          dcf_obj_info, dir_no, file_no);
+
     if (active) {
         unsigned i;
         int found = 0;
@@ -265,6 +270,7 @@ static unsigned long fb_write_still_hook(
     }
 
     rc = g_real_write_still(mpr_if, params, still_info, count);
+    a7r3_dexp_on_write_still(mpr_if);
     if (active && rc != 0UL)
         a7r3_log_hex("SDK_FB_WS_RC=", rc);
     return rc;

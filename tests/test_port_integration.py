@@ -232,7 +232,7 @@ class DisplayCalibrationPort(unittest.TestCase):
         self.assertIn('#include "a7r3_display_cal.h"', tab)
         self.assertIn("#define PROC_ID_EXT_DCAL_SUBMENU     0x7f2f", tab)
         self.assertIn("#define PROC_ID_EXT_DCAL_RESET       0x7f37", tab)
-        self.assertRegex(tab, r"#define\s+PROC_ID_EXT_MAX\s+0x7f73\b")
+        self.assertRegex(tab, r"#define\s+PROC_ID_EXT_MAX\s+0x7f7b\b")
         self.assertIn("is_dcal_proc(proc_id) && !a7r3_display_cal_is_ready()", tab)
         self.assertIn("a7r3_display_cal_set_param(A7R3_DCAL_PARAM_TEMP", tab)
         self.assertIn("case PROC_ID_EXT_DCAL_RESET:", tab)
@@ -250,7 +250,7 @@ class DisplayCalibrationPort(unittest.TestCase):
     def test_lifecycle_tears_down_menu_before_dcal(self) -> None:
         life = read("local/a7r3a_lifecycle.h")
         self.assertIn("A7R3A_LIFE_DCAL", life)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x1ffffffu", life)
+        self.assertIn("#define A7R3A_LIFE_ALL 0x3ffffffu", life)
         order = life.split("static const unsigned A7R3A_TEARDOWN_ORDER[] = {", 1)[1]
         self.assertLess(order.index("A7R3A_LIFE_TAB7"), order.index("A7R3A_LIFE_DCAL"))
 
@@ -385,7 +385,7 @@ class RemovedExperimentalFeatures(unittest.TestCase):
         self.assertFalse((ROOT / "local/modules/a7r3_lcd60_probe.h").exists())
         lifecycle = read("local/a7r3a_lifecycle.h")
         self.assertIn("A7R3A_LIFE_REAR_LCD60", lifecycle)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x1ffffffu", lifecycle)
+        self.assertIn("#define A7R3A_LIFE_ALL 0x3ffffffu", lifecycle)
         self.assertIn("a7r3_rear_lcd60_remove();", read("local/a7r3a_entry.c"))
         self.assertIn("WEAK int  a7r3_rear_lcd60_install(void) { return -1; }",
                       read("local/a7r3a_stubs.c"))
@@ -421,11 +421,11 @@ class RemovedExperimentalFeatures(unittest.TestCase):
         self.assertIn("static struct cmn_setting_node g_p1_nodes[6];", tab)
         self.assertIn("static struct cmn_setting_node g_p2_nodes[5];", tab)
         self.assertIn("static struct cmn_setting_node g_p4_nodes[3];", tab)
-        self.assertIn("static void *g_p4_ptrs[5] = {", tab)
+        self.assertIn("static void *g_p4_ptrs[6] = {", tab)
         self.assertIn("    &g_sub_fb_root, &g_sub_bulb_root, &g_p4_nodes[0],", tab)
         self.assertIn("static struct cmn_setting_node g_p5_nodes[3];", tab)
         self.assertIn("zero_node(&g_page_nodes[4], node_vptr, g_p5_ptrs, 3, &g_page5_props);", tab)
-        self.assertIn("zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 5, &g_page4_props);", tab)
+        self.assertIn("zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 6, &g_page4_props);", tab)
         self.assertIn("zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 5, &g_page2_props);", tab)
         # Version row moved from page 2 to page 5.
         self.assertIn("zero_node(&g_p5_nodes[2], node_vptr, NULL, 0, &g_p2_ver_props);", tab)

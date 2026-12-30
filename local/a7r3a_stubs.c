@@ -268,3 +268,36 @@ WEAK int  a7r3_audio_pos_install(void) { return -1; }
 WEAK void a7r3_audio_pos_remove(void) {}
 WEAK void a7r3_audio_pos_set_moved(int moved) { (void)moved; }
 WEAK int  a7r3_audio_pos_is_moved(void) { return 0; }
+
+/* ---- V2.10 in-camera double exposure (full build only, default off) ---- */
+WEAK int  a7r3_dexp_install(void) { return -1; }
+WEAK void a7r3_dexp_remove(void) {}
+WEAK int  a7r3_dexp_is_ready(void) { return 0; }
+WEAK int  a7r3_dexp_can_enable(int *out_reason)
+{ if (out_reason) *out_reason = 1; return 0; }
+WEAK int  a7r3_dexp_get_enabled(void) { return 0; }
+WEAK void a7r3_dexp_set_enabled(int on) { (void)on; }
+WEAK int  a7r3_dexp_get_state(void) { return 0; }
+WEAK void a7r3_dexp_cancel_shot1(void) {}
+WEAK int  a7r3_dexp_get_blend_mode(void) { return 0; }
+WEAK void a7r3_dexp_set_blend_mode(int mode) { (void)mode; }
+WEAK int  a7r3_dexp_get_quality_idx(void) { return 1; }
+WEAK void a7r3_dexp_set_quality_idx(int idx) { (void)idx; }
+WEAK int  a7r3_dexp_get_ghost_idx(void) { return 2; }
+WEAK void a7r3_dexp_set_ghost_idx(int idx) { (void)idx; }
+WEAK int  a7r3_dexp_get_hide_key(void) { return 4; }
+WEAK void a7r3_dexp_set_hide_key(int mode) { (void)mode; }
+WEAK void a7r3_dexp_request_open_browser(void) {}
+WEAK int  a7r3_dexp_browser_is_open(void) { return 0; }
+WEAK int  a7r3_dexp_ghost_active(void) { return 0; }
+WEAK void a7r3_dexp_on_write_still(void *mpr_if) { (void)mpr_if; }
+WEAK void a7r3_dexp_note_mpr(void *mpr_if, unsigned long media_id)
+{ (void)mpr_if; (void)media_id; }
+WEAK void a7r3_dexp_note_prereg(void *mpr_if, unsigned long media_id,
+                                uint32_t ltm_w0, uint32_t ltm_w1, uint32_t ltm_w2,
+                                uint32_t dcf_obj_info, uint32_t dir_no, uint32_t file_no)
+{ (void)mpr_if; (void)media_id; (void)ltm_w0; (void)ltm_w1; (void)ltm_w2;
+  (void)dcf_obj_info; (void)dir_no; (void)file_no; }
+WEAK void a7r3_dexp_tick(void) {}
+WEAK void a7r3_dexp_get_diag(int *out_drv_mode, int *out_img_qual)
+{ if (out_drv_mode) *out_drv_mode = -1; if (out_img_qual) *out_img_qual = -1; }

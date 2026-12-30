@@ -21,6 +21,7 @@
 extern int a7r3_frame_mask_is_ready(void);
 #include "a7r3_ev_dial.h"
 #include "a7r3_config.h"
+#include "a7r3_double_exp.h"
 #include "a7r3_sys.h"
 
 /* crash breadcrumb: the last hook entered is logged by the SIGSEGV handler */
@@ -177,7 +178,16 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_FB_GROUP         0x7f72
 #define PROC_ID_EXT_BULB_OPT_SUBMENU 0x7f73
 #define PROC_ID_EXT_REAR_LCD60        0x7f20  /* free slot between version and WiFi */
-#define PROC_ID_EXT_MAX               0x7f73
+/* V2.10 in-camera double exposure (experimental, default off). */
+#define PROC_ID_EXT_DEXP_SUBMENU     0x7f74
+#define PROC_ID_EXT_DEXP_ENABLE      0x7f75
+#define PROC_ID_EXT_DEXP_BLEND       0x7f76
+#define PROC_ID_EXT_DEXP_GHOST       0x7f77
+#define PROC_ID_EXT_DEXP_QUALITY     0x7f78
+#define PROC_ID_EXT_DEXP_CLEAR       0x7f79
+#define PROC_ID_EXT_DEXP_BROWSE      0x7f7a
+#define PROC_ID_EXT_DEXP_HIDEKEY     0x7f7b
+#define PROC_ID_EXT_MAX               0x7f7b
 
 /* Custom synthetic string resource IDs */
 #define STR_SYN_BASE              0x7f010000u
@@ -318,6 +328,29 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_LVWAVE_FALSECOLOR 0x7f0104d5u
 #define STR_SYN_PBWAVE_WAVEVEC    0x7f01048du
 #define STR_SYN_PBWAVE_FALSECOLOR 0x7f01048eu
+
+/* V2.10 double exposure submenu (0x500..0x53f; free in this tree). */
+#define STR_SYN_DEXP_SUB_T        0x7f010500u
+#define STR_SYN_DEXP_SUB_G        0x7f010501u
+#define STR_SYN_DEXP_EN_T         0x7f010502u
+#define STR_SYN_DEXP_EN_G         0x7f010503u
+#define STR_SYN_DEXP_BLEND_T      0x7f010504u
+#define STR_SYN_DEXP_BLEND_G      0x7f010505u
+#define STR_SYN_DEXP_GHOST_T      0x7f010506u
+#define STR_SYN_DEXP_GHOST_G      0x7f010507u
+#define STR_SYN_DEXP_QUAL_T       0x7f010508u
+#define STR_SYN_DEXP_QUAL_G       0x7f010509u
+#define STR_SYN_DEXP_CLR_T        0x7f01050au
+#define STR_SYN_DEXP_CLR_G        0x7f01050bu
+#define STR_SYN_DEXP_BR_T         0x7f01050cu
+#define STR_SYN_DEXP_BR_G         0x7f01050du
+#define STR_SYN_DEXP_HK_T         0x7f01050eu
+#define STR_SYN_DEXP_HK_G         0x7f01050fu
+#define STR_SYN_DEXP_EN_BASE      0x7f010510u /* 2 items: 关闭/开启 */
+#define STR_SYN_DEXP_BLEND_BASE   0x7f010514u /* 5 items */
+#define STR_SYN_DEXP_GHOST_BASE   0x7f010520u /* 4 items */
+#define STR_SYN_DEXP_QUAL_BASE    0x7f010528u /* 3 items */
+#define STR_SYN_DEXP_HK_BASE      0x7f010530u /* 6 items */
 
 /* Shown by that row; keep in sync with VERSION.txt. */
 #define A7R3A_BUILD_VERSION       "V1.80+SA2"
@@ -514,6 +547,21 @@ static const char *const g_dcal_key_labels[7] = {
     "关闭", "长按 Fn", "长按 MENU", "长按 C1", "长按 C2", "长按 C3", "长按 C4"
 };
 static const char *const g_dcal_side_labels[2] = { "左侧", "右侧" };
+
+/* V2.10 double exposure option labels. */
+static const char *const g_dexp_en_labels[2] = { "关闭", "开启" };
+static const char *const g_dexp_blend_labels[A7R3_DEXP_BLEND_COUNT] = {
+    "平均 (Average)", "叠加 (Add)", "滤色 (Screen)", "变亮 (Lighten)", "变暗 (Darken)"
+};
+static const char *const g_dexp_ghost_labels[A7R3_DEXP_GHOST_COUNT] = {
+    "关闭", "25%", "40%", "55%"
+};
+static const char *const g_dexp_qual_labels[A7R3_DEXP_QUAL_COUNT] = {
+    "标准 (85)", "精细 (92)", "超精细 (96)"
+};
+static const char *const g_dexp_hk_labels[A7R3_DEXP_HKEY_COUNT] = {
+    "关闭", "C1", "C2", "C3", "C4(删除)", "AEL"
+};
 
 /* LUT Detail option labels (all ranges are contiguous under their BASE id). */
 static const char *const g_lutdet_level_labels[15] = {
@@ -767,6 +815,16 @@ DECL_SUBMENU_ITEM(g_sub_dcal_root, STR_SYN_DCAL_SUB_T, STR_SYN_DCAL_SUB_G, PROC_
 /* V1.82: LUT 细节 submenu and its nested 详细调节 submenu (both one page). */
 DECL_SUBMENU_ITEM(g_sub_lut_detail_root, STR_SYN_LUTDET_T, STR_SYN_LUTDET_G, PROC_ID_EXT_LUTDETAIL_SUBMENU)
 DECL_SUBMENU_ITEM(g_sub_lut_detail_adj_root, STR_SYN_LUTDET_ADJ_T, STR_SYN_LUTDET_ADJ_G, PROC_ID_EXT_LUTDETAIL_ADJ_SUBMENU)
+
+/* V2.10 in-camera double exposure (page 4 submenu, default off). */
+DECL_SUBMENU_ITEM(g_sub_dexp_root, STR_SYN_DEXP_SUB_T, STR_SYN_DEXP_SUB_G, PROC_ID_EXT_DEXP_SUBMENU)
+DECL_TOGGLE_ITEM(g_dexp_en,    STR_SYN_DEXP_EN_T,    STR_SYN_DEXP_EN_G,    PROC_ID_EXT_DEXP_ENABLE)
+DECL_TOGGLE_ITEM(g_dexp_blend, STR_SYN_DEXP_BLEND_T, STR_SYN_DEXP_BLEND_G, PROC_ID_EXT_DEXP_BLEND)
+DECL_TOGGLE_ITEM(g_dexp_ghost, STR_SYN_DEXP_GHOST_T, STR_SYN_DEXP_GHOST_G, PROC_ID_EXT_DEXP_GHOST)
+DECL_TOGGLE_ITEM(g_dexp_qual,  STR_SYN_DEXP_QUAL_T,  STR_SYN_DEXP_QUAL_G,  PROC_ID_EXT_DEXP_QUALITY)
+DECL_TOGGLE_ITEM(g_dexp_hk,    STR_SYN_DEXP_HK_T,    STR_SYN_DEXP_HK_G,    PROC_ID_EXT_DEXP_HIDEKEY)
+DECL_EXEC_ITEM  (g_dexp_clr,   STR_SYN_DEXP_CLR_T,   STR_SYN_DEXP_CLR_G,   PROC_ID_EXT_DEXP_CLEAR)
+DECL_EXEC_ITEM  (g_dexp_br,    STR_SYN_DEXP_BR_T,    STR_SYN_DEXP_BR_G,    PROC_ID_EXT_DEXP_BROWSE)
 
 /* Shoot-assist page 4 (Tab7 第 4 页) */
 DECL_SUBMENU_ITEM(g_sa_sub_tb,   STR_SYN_SA_TB_SUB_T,   STR_SYN_SA_TB_LIVE,   PROC_ID_EXT_SA_TB_SUB)
@@ -1317,10 +1375,41 @@ static struct cmn_setting_node g_sub_bulb_page;
 static void *g_sub_bulb_page_ptrs[1] = { &g_sub_bulb_page };
 static struct cmn_setting_node g_sub_bulb_root;
 
+/* V2.10 double exposure submenu option tables (2/5/4/3/6 entries) + 7 rows. */
+static struct cmn_setting_prop_rec g_dexp_en_opt_recs[2][8];
+static struct cmn_setting_props g_dexp_en_opt_props[2];
+static struct cmn_setting_node g_dexp_en_opt_nodes[2];
+static void *g_dexp_en_opt_ptrs[2];
+static struct cmn_setting_prop_rec g_dexp_blend_opt_recs[A7R3_DEXP_BLEND_COUNT][8];
+static struct cmn_setting_props g_dexp_blend_opt_props[A7R3_DEXP_BLEND_COUNT];
+static struct cmn_setting_node g_dexp_blend_opt_nodes[A7R3_DEXP_BLEND_COUNT];
+static void *g_dexp_blend_opt_ptrs[A7R3_DEXP_BLEND_COUNT];
+static struct cmn_setting_prop_rec g_dexp_ghost_opt_recs[A7R3_DEXP_GHOST_COUNT][8];
+static struct cmn_setting_props g_dexp_ghost_opt_props[A7R3_DEXP_GHOST_COUNT];
+static struct cmn_setting_node g_dexp_ghost_opt_nodes[A7R3_DEXP_GHOST_COUNT];
+static void *g_dexp_ghost_opt_ptrs[A7R3_DEXP_GHOST_COUNT];
+static struct cmn_setting_prop_rec g_dexp_qual_opt_recs[A7R3_DEXP_QUAL_COUNT][8];
+static struct cmn_setting_props g_dexp_qual_opt_props[A7R3_DEXP_QUAL_COUNT];
+static struct cmn_setting_node g_dexp_qual_opt_nodes[A7R3_DEXP_QUAL_COUNT];
+static void *g_dexp_qual_opt_ptrs[A7R3_DEXP_QUAL_COUNT];
+static struct cmn_setting_prop_rec g_dexp_hk_opt_recs[A7R3_DEXP_HKEY_COUNT][8];
+static struct cmn_setting_props g_dexp_hk_opt_props[A7R3_DEXP_HKEY_COUNT];
+static struct cmn_setting_node g_dexp_hk_opt_nodes[A7R3_DEXP_HKEY_COUNT];
+static void *g_dexp_hk_opt_ptrs[A7R3_DEXP_HKEY_COUNT];
+static struct cmn_setting_node g_sub_dexp_nodes[7];
+static void *g_sub_dexp_ptrs[7] = {
+    &g_sub_dexp_nodes[0], &g_sub_dexp_nodes[1], &g_sub_dexp_nodes[2],
+    &g_sub_dexp_nodes[3], &g_sub_dexp_nodes[4], &g_sub_dexp_nodes[5],
+    &g_sub_dexp_nodes[6]
+};
+static struct cmn_setting_node g_sub_dexp_page;
+static void *g_sub_dexp_page_ptrs[1] = { &g_sub_dexp_page };
+static struct cmn_setting_node g_sub_dexp_root;
+
 static struct cmn_setting_node g_p4_nodes[3];
-static void *g_p4_ptrs[5] = {
+static void *g_p4_ptrs[6] = {
     &g_sub_fb_root, &g_sub_bulb_root, &g_p4_nodes[0],
-    &g_p4_nodes[1], &g_p4_nodes[2]
+    &g_p4_nodes[1], &g_p4_nodes[2], &g_sub_dexp_root
 };
 
 static struct cmn_setting_node g_p5_nodes[3];
@@ -1588,6 +1677,22 @@ static void build_native_tree_nodes(unsigned node_vptr)
     init_seq_opt_table(node_vptr, g_fb_step_opt_recs, g_fb_step_opt_props,
                        g_fb_step_opt_nodes, g_fb_step_ptrs,
                        A7R3_FB_STEP_COUNT, STR_SYN_FB_STEP_BASE, STR_SYN_FB_STEP_G);
+    /* V2.10 double exposure option tables. */
+    init_seq_opt_table(node_vptr, g_dexp_en_opt_recs, g_dexp_en_opt_props,
+                       g_dexp_en_opt_nodes, g_dexp_en_opt_ptrs,
+                       2, STR_SYN_DEXP_EN_BASE, STR_SYN_DEXP_EN_G);
+    init_seq_opt_table(node_vptr, g_dexp_blend_opt_recs, g_dexp_blend_opt_props,
+                       g_dexp_blend_opt_nodes, g_dexp_blend_opt_ptrs,
+                       A7R3_DEXP_BLEND_COUNT, STR_SYN_DEXP_BLEND_BASE, STR_SYN_DEXP_BLEND_G);
+    init_seq_opt_table(node_vptr, g_dexp_ghost_opt_recs, g_dexp_ghost_opt_props,
+                       g_dexp_ghost_opt_nodes, g_dexp_ghost_opt_ptrs,
+                       A7R3_DEXP_GHOST_COUNT, STR_SYN_DEXP_GHOST_BASE, STR_SYN_DEXP_GHOST_G);
+    init_seq_opt_table(node_vptr, g_dexp_qual_opt_recs, g_dexp_qual_opt_props,
+                       g_dexp_qual_opt_nodes, g_dexp_qual_opt_ptrs,
+                       A7R3_DEXP_QUAL_COUNT, STR_SYN_DEXP_QUAL_BASE, STR_SYN_DEXP_QUAL_G);
+    init_seq_opt_table(node_vptr, g_dexp_hk_opt_recs, g_dexp_hk_opt_props,
+                       g_dexp_hk_opt_nodes, g_dexp_hk_opt_ptrs,
+                       A7R3_DEXP_HKEY_COUNT, STR_SYN_DEXP_HK_BASE, STR_SYN_DEXP_HK_G);
 
     /* page 1 */
     zero_node(&g_p1_nodes[0], node_vptr, g_ev_opt_ptrs,     2, &g_p1_ev_props);
@@ -1725,7 +1830,17 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_bulb_nodes[1], node_vptr, g_sub_sa_tb_page_ptrs, 1, &g_sa_sub_tb_props);
     zero_node(&g_sub_bulb_page, node_vptr, g_sub_bulb_ptrs, 2, &g_subpage_props);
     zero_node(&g_sub_bulb_root, node_vptr, g_sub_bulb_page_ptrs, 1, &g_sub_bulb_root_props);
-    zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 5, &g_page4_props);
+    /* V2.10 double exposure submenu (page 4 row 6). */
+    zero_node(&g_sub_dexp_nodes[0], node_vptr, g_dexp_en_opt_ptrs,    2, &g_dexp_en_props);
+    zero_node(&g_sub_dexp_nodes[1], node_vptr, g_dexp_blend_opt_ptrs, A7R3_DEXP_BLEND_COUNT, &g_dexp_blend_props);
+    zero_node(&g_sub_dexp_nodes[2], node_vptr, g_dexp_ghost_opt_ptrs, A7R3_DEXP_GHOST_COUNT, &g_dexp_ghost_props);
+    zero_node(&g_sub_dexp_nodes[3], node_vptr, g_dexp_qual_opt_ptrs,  A7R3_DEXP_QUAL_COUNT,  &g_dexp_qual_props);
+    zero_node(&g_sub_dexp_nodes[4], node_vptr, g_dexp_hk_opt_ptrs,    A7R3_DEXP_HKEY_COUNT,  &g_dexp_hk_props);
+    zero_node(&g_sub_dexp_nodes[5], node_vptr, NULL,                  0, &g_dexp_br_props);
+    zero_node(&g_sub_dexp_nodes[6], node_vptr, NULL,                  0, &g_dexp_clr_props);
+    zero_node(&g_sub_dexp_page, node_vptr, g_sub_dexp_ptrs, 7, &g_subpage_props);
+    zero_node(&g_sub_dexp_root, node_vptr, g_sub_dexp_page_ptrs, 1, &g_sub_dexp_root_props);
+    zero_node(&g_page_nodes[3], node_vptr, g_p4_ptrs, 6, &g_page4_props);
 
     /* Page 5: SD config auto-save / save-now / version. */
     zero_node(&g_p5_nodes[0], node_vptr, g_cfg_auto_opt_ptrs, 2, &g_cfg_auto_row_props);
@@ -1981,6 +2096,20 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         return g_dcal_key_labels[res_id - STR_SYN_DCAL_KEY_BASE];
     if (res_id >= STR_SYN_DCAL_SIDE_BASE && res_id < STR_SYN_DCAL_SIDE_BASE + 2u)
         return g_dcal_side_labels[res_id - STR_SYN_DCAL_SIDE_BASE];
+    if (res_id >= STR_SYN_DEXP_EN_BASE && res_id < STR_SYN_DEXP_EN_BASE + 2u)
+        return g_dexp_en_labels[res_id - STR_SYN_DEXP_EN_BASE];
+    if (res_id >= STR_SYN_DEXP_BLEND_BASE &&
+        res_id < STR_SYN_DEXP_BLEND_BASE + (unsigned)A7R3_DEXP_BLEND_COUNT)
+        return g_dexp_blend_labels[res_id - STR_SYN_DEXP_BLEND_BASE];
+    if (res_id >= STR_SYN_DEXP_GHOST_BASE &&
+        res_id < STR_SYN_DEXP_GHOST_BASE + (unsigned)A7R3_DEXP_GHOST_COUNT)
+        return g_dexp_ghost_labels[res_id - STR_SYN_DEXP_GHOST_BASE];
+    if (res_id >= STR_SYN_DEXP_QUAL_BASE &&
+        res_id < STR_SYN_DEXP_QUAL_BASE + (unsigned)A7R3_DEXP_QUAL_COUNT)
+        return g_dexp_qual_labels[res_id - STR_SYN_DEXP_QUAL_BASE];
+    if (res_id >= STR_SYN_DEXP_HK_BASE &&
+        res_id < STR_SYN_DEXP_HK_BASE + (unsigned)A7R3_DEXP_HKEY_COUNT)
+        return g_dexp_hk_labels[res_id - STR_SYN_DEXP_HK_BASE];
     if (res_id >= STR_SYN_LUTDET_LEVEL_BASE && res_id < STR_SYN_LUTDET_LEVEL_BASE + 15u)
         return g_lutdet_level_labels[res_id - STR_SYN_LUTDET_LEVEL_BASE];
     if (res_id >= STR_SYN_LUTDET_VH_BASE && res_id < STR_SYN_LUTDET_VH_BASE + 5u)
@@ -2183,6 +2312,46 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_LVWAVE_PARADE:  return "实时 RGB 分量图";
     case STR_SYN_LVWAVE_WAVEVEC: return "实时波形 + 矢量图";
     case STR_SYN_LVWAVE_FALSECOLOR: return "实时伪色曝光图";
+    /* V2.10 机内双重曝光（实验功能，默认关闭） */
+    case STR_SYN_DEXP_SUB_T: return "机内双重曝光";
+    case STR_SYN_DEXP_SUB_G:
+        return "V2.10 移植，默认关闭；仅合成 JPEG（保留 RAW）；需单拍且开启 JPEG；纯 C 软解软编";
+    case STR_SYN_DEXP_EN_T: return "双重曝光开关";
+    case STR_SYN_DEXP_EN_G: {
+        int reason = 0;
+        if (!a7r3_dexp_is_ready())
+            return "双重曝光模块未就绪（运行期依赖或 SD 层不可用），当前不可用";
+        if (a7r3_dexp_get_state() == A7R3_DEXP_ST_WAIT_SHOT2)
+            return "已拍第1张，正在显示重影，请拍第2张合成";
+        if (a7r3_dexp_get_state() == A7R3_DEXP_ST_BUSY)
+            return "正在软解/合成 JPEG，请稍候...";
+        if (!a7r3_dexp_can_enable(&reason)) {
+            if (reason == A7R3_DEXP_GATE_DRIVE)
+                return "不可用：请先切换到单拍模式";
+            if (reason == A7R3_DEXP_GATE_NO_JPEG)
+                return "不可用：当前为纯 RAW，请开启 JPEG";
+            return "不可用：拍摄状态未就绪";
+        }
+        return "开启后连续拍两张 JPEG 自动合成 DXP_XXXX.JPG（不覆盖原图与 RAW）";
+    }
+    case STR_SYN_DEXP_BLEND_T: return "混合模式";
+    case STR_SYN_DEXP_BLEND_G:
+        return "选择两张 JPEG 的 32 位整数 SWAR 混合方式（Add/Screen 自动保持色度中性）";
+    case STR_SYN_DEXP_GHOST_T: return "重影透明度";
+    case STR_SYN_DEXP_GHOST_G:
+        return "拍摄第2张时在取景画面叠加的第1张半透明参考图透明度";
+    case STR_SYN_DEXP_QUAL_T: return "合成 JPEG 画质";
+    case STR_SYN_DEXP_QUAL_G:
+        return "输出 DXP_XXXX.JPG 的压缩质量（保留第1张 EXIF，不覆盖原图与 RAW）";
+    case STR_SYN_DEXP_CLR_T: return "清除第1张";
+    case STR_SYN_DEXP_CLR_G:
+        return "放弃当前缓存的第1张并释放 84 MB 内存，重新开始";
+    case STR_SYN_DEXP_BR_T: return "查看合成图";
+    case STR_SYN_DEXP_BR_G:
+        return "打开微型浏览器查看双重曝光合成的 JPEG（也可点击取景浮窗直接进入）";
+    case STR_SYN_DEXP_HK_T: return "长按隐藏叠影";
+    case STR_SYN_DEXP_HK_G:
+        return "按住此键暂时隐藏第1张重影便于构图，松开恢复显示";
     case STR_SYN_RESET_T:     return "恢复全部默认设置";
     case STR_SYN_RESET_G:     return "弹窗确认后，把增强开关、LUT 参数与细节、UI 加速恢复默认";
     case STR_SYN_RESET_NO:    return "取消";
@@ -2611,6 +2780,11 @@ static int is_sa_proc(int proc_id)
     return proc_id >= PROC_ID_EXT_SA_FMEM_SUB && proc_id <= PROC_ID_EXT_SA_BRK_STOP;
 }
 
+static int is_dexp_proc(int proc_id)
+{
+    return proc_id >= PROC_ID_EXT_DEXP_SUBMENU && proc_id <= PROC_ID_EXT_DEXP_HIDEKEY;
+}
+
 static int sa_item_for_proc(int proc_id)
 {
     switch (proc_id) {
@@ -2729,6 +2903,21 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
             return 1;
         case PROC_ID_EXT_LV_WAVE:
             *out_val = a7r3_lv_wave_get_mode();
+            return 1;
+        case PROC_ID_EXT_DEXP_ENABLE:
+            *out_val = a7r3_dexp_get_enabled() ? 1 : 0;
+            return 1;
+        case PROC_ID_EXT_DEXP_BLEND:
+            *out_val = a7r3_dexp_get_blend_mode();
+            return 1;
+        case PROC_ID_EXT_DEXP_GHOST:
+            *out_val = a7r3_dexp_get_ghost_idx();
+            return 1;
+        case PROC_ID_EXT_DEXP_QUALITY:
+            *out_val = a7r3_dexp_get_quality_idx();
+            return 1;
+        case PROC_ID_EXT_DEXP_HIDEKEY:
+            *out_val = a7r3_dexp_get_hide_key();
             return 1;
         case PROC_ID_EXT_LUT_PACK:
             *out_val = a7r3_lut_get_pack();
@@ -2946,6 +3135,21 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
         case PROC_ID_EXT_LV_WAVE:
             a7r3_lv_wave_set_mode(val);
             return 1;
+        case PROC_ID_EXT_DEXP_ENABLE:
+            a7r3_dexp_set_enabled(val == 1 ? 1 : 0);
+            return 1;
+        case PROC_ID_EXT_DEXP_BLEND:
+            a7r3_dexp_set_blend_mode(val);
+            return 1;
+        case PROC_ID_EXT_DEXP_GHOST:
+            a7r3_dexp_set_ghost_idx(val);
+            return 1;
+        case PROC_ID_EXT_DEXP_QUALITY:
+            a7r3_dexp_set_quality_idx(val);
+            return 1;
+        case PROC_ID_EXT_DEXP_HIDEKEY:
+            a7r3_dexp_set_hide_key(val);
+            return 1;
         case PROC_ID_EXT_LUT_PACK:
             a7r3_lut_set_pack(val);
             return 1;
@@ -3146,6 +3350,8 @@ static int mgr_is_grayout_hook(void *mgr, int proc_id)
         return !a7r3_lv_wave_is_ready();
     if (proc_id == PROC_ID_EXT_PB_WAVE)
         return !a7r3_pb_wave_is_ready();
+    if (is_dexp_proc(proc_id))
+        return !a7r3_dexp_is_ready();
     if (is_sa_proc(proc_id))
         return sa_grayout_for_proc(proc_id);
     if ((proc_id == PROC_ID_EXT_MASK_SUBMENU ||
@@ -3191,6 +3397,8 @@ static int mgr_is_grayout_val_hook(void *mgr, int proc_id, int val)
         return !a7r3_lv_wave_is_ready();
     if (proc_id == PROC_ID_EXT_PB_WAVE)
         return !a7r3_pb_wave_is_ready();
+    if (is_dexp_proc(proc_id))
+        return !a7r3_dexp_is_ready();
     if (is_sa_proc(proc_id))
         return sa_grayout_for_proc(proc_id);
     if ((proc_id == PROC_ID_EXT_MASK_SUBMENU ||
@@ -3260,6 +3468,7 @@ static void do_reset_all(void)
     a7r3_display_cal_set_s1_exit(1);
     a7r3_shoot_assist_abort_all();
     a7r3_ev_dial_reset();
+    a7r3_dexp_set_enabled(0);
     a7r3_shoot_assist_reset_defaults();
     /* V1.50: UI 60 fps is the default state, so "restore all defaults" turns it
      * back on (perf_fix_reset() itself restores the module's stock state). */
@@ -3301,6 +3510,12 @@ static int mgr_exec_hook(void *mgr, int proc_id)
         case PROC_ID_EXT_DCAL_OPEN:
             a7r3_display_cal_request_open_from_menu();
             a7r3_log_hex("SDK_TAB7_DCOPEN=", 1UL);
+            return 1;
+        case PROC_ID_EXT_DEXP_CLEAR:
+            a7r3_dexp_cancel_shot1();
+            return 1;
+        case PROC_ID_EXT_DEXP_BROWSE:
+            a7r3_dexp_request_open_browser();
             return 1;
         case PROC_ID_EXT_SA_FMEM_SAVE_A:
             a7r3_shoot_assist_menu_exec(SA_EXEC_FMEM_SAVE_A);

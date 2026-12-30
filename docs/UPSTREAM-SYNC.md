@@ -1,6 +1,7 @@
 # 上游同步支线（feat/upstream-sync）
 
-> 状态：基础层接入中。`main` 保持不变，支线验证完成前不合并、不替换稳定发布件。
+> 状态：上游功能逐项接入中；双重曝光状态机已接入但默认关闭、尚未实机验证。
+> `main` 保持不变，支线验证完成前不合并、不替换稳定发布件。
 
 ## 固定来源
 
@@ -99,22 +100,77 @@
     尚未接入双重曝光菜单/状态机，未在相机上写入验证；相机 SD 实测需等下一阶段
     暴露可选开关后进行。
 
-### 双重曝光接入审计（未启用）
+### 双重曝光状态机接入（默认关闭，待实机验证）
 
-已用分支编译器试接 V2.10 的 `a7r3_double_exp.c`，首轮缺口是本地没有
-`a7r3_shutter_sfx_read_sd_file/write_sd_file`，另有显示切换查询、双重曝光按键/触摸
-回调、共享 84 MB DmmCh 单元与升级后的对焦包围 MPR 耦合。没有把这些能力伪装成空实现
-后留下菜单：试接文件和构建项已撤回，分支仍只保留已通过主机往返测试的独立编解码器。
-下一提交须先引入可验证的 SD 文件读写闭环，再接入触发/合成/索引与按组回放。
+- 来源：V2.10 tag 48ea637 的 `a7r3_double_exp.c/.h` 与 `a7r3_sw_jpeg.c/.h`，
+  保留上游署名；本分支把 `a7r3_sw_jpeg.c` 与 `a7r3_double_exp.c` 正式接入完整构建。
+- **SD 访问全部走 `a7r3_sd_file.c`**：`DEXP_IDX.TXT` 整文件读写、MPF/预览/合成长流读写
+  均不再直接调用 PrFILE2/TNTFS 文件函数；DCIM 扫描同样只接受 `/dev/mmc` 并跳过
+  A: 内部 flash；浏览器扫描同时覆盖 PrFILE2 与 TNTFS（TNTFS 分支取自 V2.10
+  `find_latest_jpg`）。
+- **A7R3A ABI 修正**：反汇编 `libBizFw.so` 确认
+  `DmmCh::open(dmm_comp_open_unit*, uint16, uint16, uint32)` 需要第 4 个 `flags`
+  参数（r4）；V2.10 头文件漏掉了它。本地改为与已实机使用的快门音效一致的
+  `open(handle, 0, 0)` 五参数调用（含 this）。删除了未调用且无 A7R3A 符号证据的
+  `MPR_SLOT_MEDIA_ID` 与 MPR load/unload 死指针。
+- **默认关闭与失败隔离**：`g_enabled` 初始为 0，不写 CONFIG；缺少模块、运行期符号
+  或 SD 层时 `a7r3_dexp_install()` 返回失败，入口只记录并调用 `a7r3_dexp_remove()`，
+  不会 `abort_init` 其它模块；菜单在未就绪时灰显；开启仍要求单拍且非纯 RAW。
+- **输入/触发**：新增 `a7r3_input_is_display_switch` 与双重曝光 key/touch 回调；
+  key 回调位于 EV hold 之后、导航判定之前，touch 回调位于 `swallow_touch` 之前。
+  焦点包围 MPR `PreregisterDcf` / `WriteStill` 钩子通知双重曝光；
+  `captureStatus` 下降沿作为回退触发。
+- **菜单**：固定五页不变；第 4 页新增「机内双重曝光」子菜单（开关、混合模式、重影
+  透明度、画质、长按隐藏键、清除第 1 张、查看合成图），proc id `0x7f74..0x7f7b`，
+  字符串 `0x7f010500..0x7f01053f`；全局重置会关闭双重曝光。
+- **生命周期**：新增 `A7R3A_LIFE_DEXP = 1u << 25`，拆除顺序在 TAB7 之后、
+  INPUT/FB_HOOK 之前；Core/Release 增加弱桩；`a7r3_v33_compat.c` 不再伪造
+  `a7r3_dexp_browser_is_open()`，由真实模块提供。
+- **离线验证**：`tests/test_double_exp_port.py` 9 项通过（含
+  `tests/test_dexp_storage_host.c`：64×32 编码→SD 流写入/fsync→SD 流读回→解码，
+  以及 `DEXP_IDX.TXT` 读写闭环）；`tests/test_sd_file_port.py` 8 项通过；
+  `tests/test_lifecycle.c` 通过；完整 ARM 候选 `upstream-sync-dexp.so`：
+  2,933,376 B，SHA-256
+  `92278e709d775fe0595e8739fadc8acce6d60f8e1eb57e37ce5058483ac75bd6`，
+  强未定义符号 0；`-Core` 候选 763,208 B、强未定义符号 0，验证弱桩路径。
+  既有相关回归模块（端口集成、显示增强、EV hold、SFX、LUT 细节、DCAL 静态等）通过；
+  `test_dcal_upgrade` 的 C harness 因本机 `build/agent-dcal` Zig 缓存 ACL 报错，
+  属于既有环境阻塞，不是本轮断言失败。
+- **尚未实机验证**：84 MB `DmmCh` 单元 `0x1bf` 分配/映射、MPF 重影、42MP 解码/
+  SWAR 混合/软编码耗时与结果、真实 SD 写文件/索引、浏览器与触摸/按键拦截、
+  MPR 触发时点、默认关闭/失败隔离均未在 A7R3A 上确认；不能把主机闭环与构建通过
+  当作相机合成成功。
+
+### 双重曝光实机验证清单（待用户确认，当前均未标记通过）
+
+前置：冷启动，确认相机连接、当前 RAM 模块与 Windows USB 驱动状态；候选
+`upstream-sync-dexp.so` 纯 RAM 注入，使用完整门 `lut,grid,lutdetail,fnswipe,dcal`
+并搭配现有 A7R3A FL4 ABI3（`A54701B4…`）；不刷写、不固化；异常立即停止并冷启动，
+结束用仓库工具还原 USBSTOR。
+
+1. 安装：日志 `VERDICT: PASS`、`SDK_INSTALL_COMPLETE`、`SDK_DEXP_INSTALLED=1`、
+   `SDK_SD_READY`，无 `SDK_FAULT`；五页菜单及旧功能项仍正常显示。
+2. 默认关闭：未开启时无双重曝光浮窗/重影，菜单开关为「关闭」，不产生 SD 写入。
+3. 门控：连拍或纯 RAW 下开启被拒绝并提示；切到单拍 + JPEG 后可开启。
+4. 第 1 张：拍摄后出现浮窗/重影（至少一张 SD 卡）；长按 C4 可隐藏、松开恢复；
+   「清除第 1 张」可释放缓存并重新开始。
+5. 第 2 张：合成提示完成；SD 的 DCIM 出现 `DXP_XXXX.JPG`，原 `_DSC` 文件未被
+   覆盖；`A7R3EXT\DEXP_IDX.TXT` 记录路径；单独浏览器/相册可读取。
+6. 浏览器：浮窗或菜单进入，左右切换、关闭按钮、触摸滑动、S1/S2 退出回取景正常；
+   五档混合、四档重影、三档画质、隐藏键切换生效且无花屏/死机。
+7. 回归：EV 长按与短按透传、显示增强四项、示波器、快门音 34 个 WAV/9 个中文别名、
+   1:1/2.35:1 遮罩、LUT、对焦包围、菜单触摸逐项确认。
+8. 清理：退出/卸载只清理自身；冷启动后无残留；USB 驱动恢复原生状态。
 
 ### 当前支线检查结果
 
-- 完整候选 `upstream-sync-audiopos.so`：2,535,216 B，SHA-256
-  `a753fa97c390fe35a8def5a3d97de25f43691ce5abf44f6e5de4ab2729fbbdde`，强未定义符号 0，
+- 完整候选 `upstream-sync-dexp.so`：2,933,376 B，SHA-256
+  `92278e709d775fe0595e8739fadc8acce6d60f8e1eb57e37ce5058483ac75bd6`，强未定义符号 0，
   固定 `rt_map` 的调用审计通过，`tests/test_lifecycle.c` 通过。
-- 针对本轮改动的主机契约/回归 79 项通过。全量 Python 套件共 593 项，其中大量既有测试
-  因本机 Zig 缓存路径权限、缺失 numpy、缺少被忽略的 persist/build 产物而失败；这些
-  环境失败不作为本轮通过依据，也没有被用来声称实机成功。
+- 本轮相关离线测试 156 项中，除 `test_dcal_upgrade` 的 C harness 因本机 Zig 缓存
+  ACL 无法编译外全部通过（含新增 SD/双重曝光主机闭环）；全量套件仍受本机缺失
+  numpy、Zig 缓存权限与忽略的 persist/build 产物影响，环境失败不作为通过依据，
+  也不用来声称实机成功。
 
 ### A7R3A 实机验收（2026-12-29，用户操作确认）
 
@@ -138,7 +194,8 @@
 ## 后续检查点（尚未完成）
 
 1. 检查显示实机反馈中的小问题，并继续只读/显示相关的上游适配。
-2. 机内双重曝光（编解码器已导入，触发/存储/合成状态机未接入）、新版对焦包围、圆盘菜单。
+2. 按上节清单实机验证机内双重曝光（默认关闭，失败只禁用自身），再继续新版对焦包围、
+   圆盘菜单；未获用户确认前不标记实机通过。
 3. 合并新 FL4 能力（原生 4:3、扩展长曝、视频、新版 LUT）并回归本地独有能力。
 4. 全部实机验收后再提升发布与合并 `main`。
 

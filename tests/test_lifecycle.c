@@ -50,6 +50,10 @@ int main(void)
     /* dual_hud's layout hook calls pb_focus_on_disp_mode(); remove it first. */
     assert(order_index(A7R3A_LIFE_DUAL) < order_index(A7R3A_LIFE_PB_FOCUS));
     assert(order_index(A7R3A_LIFE_SFX) < order_index(A7R3A_LIFE_INPUT));
+    /* Double exposure is menu-owned and uses input/fb/pb_focus hooks. */
+    assert(order_index(A7R3A_LIFE_TAB7) < order_index(A7R3A_LIFE_DEXP));
+    assert(order_index(A7R3A_LIFE_DEXP) < order_index(A7R3A_LIFE_INPUT));
+    assert(order_index(A7R3A_LIFE_DEXP) < order_index(A7R3A_LIFE_FB_HOOK));
     assert(order_index(A7R3A_LIFE_PB_WAVE) < order_index(A7R3A_LIFE_FB_HOOK));
     assert(order_index(A7R3A_LIFE_PB_FOCUS) < order_index(A7R3A_LIFE_FB_HOOK));
     assert(order_index(A7R3A_LIFE_DUAL) < order_index(A7R3A_LIFE_FB_HOOK));

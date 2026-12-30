@@ -109,10 +109,17 @@ void a7r3_input_set_key_intercept_cb(a7r3_key_intercept_cb cb);
 void a7r3_input_set_shortcut_cb(a7r3_key_intercept_cb cb);
 void a7r3_input_set_pbwave_key_cb(a7r3_key_intercept_cb cb);
 void a7r3_input_set_panel_cb(a7r3_key_intercept_cb cb);
+/* V2.10 double exposure: passive display-switch tracking + key/touch
+ * interception (browser entry/exit and hold-to-hide ghost).  Registered by
+ * a7r3_dexp_install(); runs after the local EV-hold raw callback and before
+ * touch swallowing so the mini browser can consume its own gestures. */
+void a7r3_input_set_dexp_key_cb(a7r3_key_intercept_cb cb);
+int  a7r3_input_is_display_switch(unsigned code);
 /* Synchronous full touch stream (phase 1=down, 2=move, 0=up/cancel), called
  * before the local tap/gesture watchers.  Return 1 to consume the event. */
 typedef int (*a7r3_touch_intercept_cb)(int x, int y, int phase, unsigned ms);
 void a7r3_input_set_touch_intercept_cb(a7r3_touch_intercept_cb cb);
+void a7r3_input_set_dexp_touch_cb(a7r3_touch_intercept_cb cb);
 /* Optional synchronous 3-word OSAL key/dial interceptor for EV hold-key control.
  * Not called for keys this plugin injected itself. */
 typedef int (*a7r3_key_raw_cb)(unsigned code, unsigned w1, unsigned w2);

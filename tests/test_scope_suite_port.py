@@ -53,7 +53,9 @@ class ScopeBackendContract(unittest.TestCase):
     def test_missing_newer_ui_is_explicitly_adapted_without_fake_hooks(self) -> None:
         compat = read("local/modules/a7r3_v33_compat.c")
         self.assertIn("int a7r3_radial_menu_is_open(void) { return 0; }", compat)
-        self.assertIn("int a7r3_dexp_browser_is_open(void) { return 0; }", compat)
+        self.assertNotIn("a7r3_dexp_browser_is_open", compat)
+        self.assertIn("int a7r3_dexp_browser_is_open(void)",
+                      read("local/modules/a7r3_double_exp.c"))
         self.assertIn("int a7r3_disp_has_left_bar(void) { return 1; }", compat)
         hud = read("vendor/upstream-src/modules/a7r3_dual_hud.c")
         self.assertIn("g_real_mode = mode;", hud)
@@ -109,7 +111,7 @@ class ScopeMenuAndConfig(unittest.TestCase):
         life = read("local/a7r3a_lifecycle.h")
         entry = read("local/a7r3a_entry.c")
         self.assertIn("A7R3A_LIFE_LV_WAVE  = 1u << 23", life)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x1ffffffu", life)
+        self.assertIn("#define A7R3A_LIFE_ALL 0x3ffffffu", life)
         order = life.split("static const unsigned A7R3A_TEARDOWN_ORDER[] = {", 1)[1]
         self.assertLess(order.index("A7R3A_LIFE_LV_WAVE"),
                         order.index("A7R3A_LIFE_FB_HOOK"))
