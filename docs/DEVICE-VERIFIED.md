@@ -79,6 +79,13 @@ SDK_MT_EN=0x1
 `SDK_STAPLE_READY=0x10000`、`SDK_WIFI5G_READY=0x10000`，无 `SDK_FAULT`。用户在相机屏幕上确认
 **LUT 列表正常显示、不是整页置灰**。本轮未单独测试“完全无卡”和“双卡”场景。
 
+## 机内双重曝光实机初测（2026-12-30，未通过并已放弃）
+
+- 原候选 `upstream-sync-dexp.so`（2,933,376 B，SHA-256 `92278E70…`）纯 RAM 注入日志通过；用户确认固定 5 页菜单、第 4 页子菜单、默认关闭与普通拍摄正常，连拍时开启被拒绝。
+- **门控失败**：单拍 + 纯 RAW 未被拒绝，用户确认相机接入前置为纯 RAW；日志 `DEXP_DRV=0x0`、`DEXP_QUAL=0x3`、`DEXP_ARMED`。随后试验性白名单修复候选 `upstream-sync-dexp-gatefix.so`（2,933,360 B，`006BFD8D…`）仍复现纯 RAW 可开启，说明当时的 `0x376` 判据不能区分 RAW 与 JPEG。
+- 原候选在单拍 + JPEG/RAW+JPEG 下完成一次合成：生成有效 `DXP_0001.JPG`（7952×5304）和 `DEXP_IDX.TXT`（`F:\DCIM\100MSDCF\DXP_0001.JPG`），900 个基线原文件未被修改；长按隐藏、清除第 1 张、浏览器、多档位切换与完整旧功能回归均未确认。
+- 用户决定**放弃该功能，仅保留研究内容**；详情与证据见 [DEXP-RESEARCH.md](DEXP-RESEARCH.md)。不得将其记为实机通过或带入发布；开发分支 `feat/upstream-sync` 已回退到 `5de1d90`。
+
 ## 已知限制 / 未验证项
 
 - 未从 PC 读取 SD 卡：照片数量、`A7R3EXT\CONFIG.CFG`、`SHUTTER_SFX` 文件未做文件级复核。
