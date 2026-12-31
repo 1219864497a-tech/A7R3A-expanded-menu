@@ -1,12 +1,10 @@
-# A7R3A 机内双重曝光实机验收研究记录（2026-12-30，功能已放弃）
+# A7R3A 机内双重曝光实机验收研究记录（2026-12-30 初测；2026-12-31 恢复、门控暂缓）
 
 ## 结论
 
-用户决定**放弃机内双重曝光，只保留研究内容**。
-- 不进入发布，不合并 `main`，不再继续实机验收，不再修复该功能。
-- 本文件所在分支 `research/double-exposure` 保存默认关闭的 DEXP 实现与研究归档；开发分支 `feat/upstream-sync` 已回退到 `5de1d90`（DEXP 研究开始前），`main` 保持 `6109234`。
-- 失败的门控修复尝试只以补丁和独立候选形式保留；研究分支不恢复该修复。
-- 原测试候选和 FL4 未覆盖；`prebuilt/`、`dist/`、发布哈希未改动（`tools/check_release_hashes.py` 通过）。
+> **2026-12-31 更新**：用户决定**恢复机内双重曝光**，门控失败问题**暂缓/忽略**，先继续实验性使用与验收。DEXP 代码已恢复到 `feat/upstream-sync`（默认关闭、实验性）；门控代码保持原样未修复，后续修复提示见 [DEXP-GATE-PROMPT.md](DEXP-GATE-PROMPT.md)。`main` 仍为 `6109234`，未合并、未替换稳定发布件；仍未实机通过，不进入发布。
+>
+> 2026-12-30 的历史过程（当时曾决定放弃并仅保留研究归档）保留在本记录下文，供追溯；以本更新为准。
 
 ## 测试对象与固定条件
 
@@ -75,7 +73,7 @@
 
 ## 清理状态
 
-- 工作树研究改动已还原并归档；DEXP 默认关闭代码与研究文档保留在 `research/double-exposure`，`feat/upstream-sync` 回退到 `5de1d90`。
+- 2026-12-31：DEXP 已恢复到 `feat/upstream-sync`，门控问题暂缓（见 [DEXP-GATE-PROMPT.md](DEXP-GATE-PROMPT.md)）；`research/double-exposure` 保留研究归档。
 - `main` = `6109234`，`prebuilt/`、`dist/`、固化 pin 未动；`check_release_hashes.py` 通过。
 - Windows USB 驱动已恢复原生 `USBSTOR`，无残留 libusb 包或驱动所有权基线。
 - 相机 RAM 中的试验模块需要通过拔电池约 10 秒冷启动清除；最终检查时相机未连接、Windows 为原生 `USBSTOR` 且无 libusb 残留。
