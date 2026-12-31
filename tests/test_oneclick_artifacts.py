@@ -44,6 +44,51 @@ class OneClickArtifactPathTests(unittest.TestCase):
         )
         self.assertIn("prebuilt\\oneclick-a7r3a-20261226\\", readme)
 
+    def test_oneclick_manual_zadig_bind_then_restore(self) -> None:
+        ps = (ROOT / "test.ps1").read_text(encoding="utf-8-sig")
+        driver = ps.split("3a. driver bind", 1)[1].split("One injection per boot", 1)[0]
+        self.assertIn("pin-baseline", driver)
+        self.assertIn("Start-Process -FilePath $zadig -Wait", driver)
+        self.assertIn("check-binding", driver)
+        self.assertLess(driver.index("pin-baseline"), driver.index("Start-Process"))
+        self.assertLess(driver.index("Start-Process"), driver.index("check-binding"))
+        self.assertLess(driver.index("$script:driverBoundHere = $true"),
+                        driver.index("Start-Process"))
+        self.assertNotIn('"auto-bind"', driver)
+        self.assertNotIn('win_usb_driver.py", "auto-bind"', ps)
+        # Non-admin must not continue: both Zadig binding and final restore need admin.
+        self.assertIn("if (-not $isAdmin)", driver)
+        self.assertIn("exit 4", driver)
+        # The finally block restores the native driver; keep-driver no longer
+        # applies to the manual-Zadig one-click flow.
+        self.assertIn("Restore-DriverIfBound", ps)
+        self.assertIn("-and (-not $OneClick)", ps)
+        self.assertIn("手动绑定已就绪", driver)
+        self.assertIn("USBSTOR", driver)
+
+        wud = (ROOT / "host" / "win_usb_driver.py").read_text(encoding="utf-8")
+        self.assertIn("def pin_clean_baseline", wud)
+        self.assertIn("def check_manual_binding", wud)
+        self.assertIn('"pin-baseline"', wud)
+        self.assertIn('"check-binding"', wud)
+        self.assertIn("probe_libusb_device_fresh", wud)
+        self.assertIn("_ensure_driver_backup", wud)
+
+    def test_manual_zadig_flow_is_documented(self) -> None:
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("自动打开随包 Zadig 2.8", readme)
+        self.assertIn("不再走自动绑定", readme)
+        self.assertIn("不需要为驱动提示重启 Windows", readme)
+        self.assertNotIn("之后永久全自动", readme)
+        self.assertNotIn("不用每次手动绑了", readme)
+        cmd = (ROOT / "一键注入.cmd").read_text(encoding="utf-8-sig")
+        self.assertIn("manual Zadig 2.8 bind", cmd)
+        self.assertIn("echo   note   : when Zadig opens", cmd)
+        faq = (ROOT / "docs" / "FAQ.md").read_text(encoding="utf-8")
+        self.assertIn("向导式手动", faq)
+        self.assertIn("无法固定驱动基线", faq)
+        self.assertIn("未检测到可用的 libusb-win32 绑定", faq)
+
 
 if __name__ == "__main__":
     unittest.main()

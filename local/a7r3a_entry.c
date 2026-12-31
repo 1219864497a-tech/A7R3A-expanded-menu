@@ -43,6 +43,7 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #include "a7r3_native_tab7.h"
 #include "a7r3_shoot_assist.h"
 #include "a7r3_focus_bracket.h"
+#include "a7r3_focus_bracket_view.h"
 #include "a7r3_double_exp.h"
 #include "a7r3_radial_menu.h"
 #include "a7r3a_offsets.h"
@@ -314,6 +315,7 @@ static void retire_modules(unsigned *live)
             continue;
         switch (bit) {
         case A7R3A_LIFE_SHOOT:    a7r3_shoot_assist_remove();    break;
+        case A7R3A_LIFE_FB_VIEW:  a7r3_focus_bracket_view_remove(); break;
         case A7R3A_LIFE_FOCUS_BRACKET: a7r3_focus_bracket_remove(); break;
         case A7R3A_LIFE_CONFIG:   a7r3_config_remove();          break;
         case A7R3A_LIFE_TAB7:     a7r3_native_tab7_remove();     break;
@@ -825,8 +827,8 @@ static void *port_worker(void *arg)
             }
         }
     }
-    /* Old R3 v3.1 focus bracket (包围对焦设置): the shutter-count source is the
-     * SFX parse hook installed above for this default config. */
+    /* V2 focus bracket (包围对焦设置): the shutter-count source is the SFX
+     * parse hook installed above for this default config. */
     if (want_focus) {
         rc = a7r3_focus_bracket_install();
         live |= A7R3A_LIFE_FOCUS_BRACKET;
@@ -837,6 +839,20 @@ static void *port_worker(void *arg)
             a7r3_log_str("SDK_FOCUS_DISABLED\n");
         } else {
             a7r3_log_hex("SDK_FOCUS_INSTALLED=", 1UL);
+        }
+    }
+    /* V2 focus-bracket sidebar: install only when the engine is ready.  It
+     * drives the radial slot 4, the menu "open sidebar" row and the HUD. */
+    if (live & A7R3A_LIFE_FOCUS_BRACKET) {
+        rc = a7r3_focus_bracket_view_install();
+        live |= A7R3A_LIFE_FB_VIEW;
+        if (rc != 0 || !a7r3_focus_bracket_view_is_ready()) {
+            a7r3_log_hex("SDK_FBVIEW_INSTALL_ERR=", (unsigned long)(-rc));
+            a7r3_focus_bracket_view_remove();
+            live &= ~A7R3A_LIFE_FB_VIEW;
+            a7r3_log_hex("SDK_FBVIEW_INSTALLED=", 0UL);
+        } else {
+            a7r3_log_hex("SDK_FBVIEW_INSTALLED=", 1UL);
         }
     }
     /* V2.10 in-camera double exposure: optional, default off.  A failed
@@ -853,7 +869,7 @@ static void *port_worker(void *arg)
         }
     }
     /* V2.10 circular quick menu.  Only the verified V2.10 core is wired;
-     * DEXP sector omitted and the unported focus-bracket sidebar stays dim. */
+     * DEXP sector omitted, focus-bracket slot 4 now backed by the real view. */
     if (full_features) {
         rc = a7r3_radial_menu_install();
         live |= A7R3A_LIFE_RADIAL;
@@ -979,6 +995,8 @@ static void *port_worker(void *arg)
             a7r3_dexp_tick();
         if (live & A7R3A_LIFE_RADIAL)
             a7r3_radial_menu_tick();
+        if (live & A7R3A_LIFE_FB_VIEW)
+            a7r3_focus_bracket_view_tick();
 
         if (want_grid) {
             a7r3_log_hex("SDK_MASK_HITS=", a7r3_frame_mask_stat(0));

@@ -22,7 +22,7 @@
  *         4 bottom, 5 bottom-left, 6 left, 7 top-left
  *  0 top       = live LUT sidebar
  *  2 right     = display calibration sidebar
- *  4 bottom    = focus bracket sidebar (gray/disabled until that view is ported)
+ *  4 bottom    = focus bracket sidebar (live when engine + view are ready)
  *  6 left      = live-view waveform toggle
  *
  * A2 scope: the V3.4 slot editor and the DEXP sector are intentionally not
@@ -132,7 +132,9 @@ static int radial_sector_ready(int sec)
     switch (sec) {
     case 0: return A7R3_FEAT_LUT ? a7r3_lut_view_is_ready() : 0;
     case 2: return A7R3_FEAT_DISPLAY_CAL ? a7r3_display_cal_is_ready() : 0;
-    case 4: return A7R3_FEAT_FOCUS_BRACKET ? a7r3_focus_bracket_view_is_ready() : 0;
+    case 4: return (A7R3_FEAT_FOCUS_BRACKET &&
+                    a7r3_focus_bracket_is_ready() &&
+                    a7r3_focus_bracket_view_is_ready()) ? 1 : 0;
     case 6: return A7R3_FEAT_LV_WAVE ? 1 : 0;
     default: return 0;
     }

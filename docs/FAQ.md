@@ -10,7 +10,7 @@
 | PowerShell | 5.1（系统自带）或 7+ | `一键注入.cmd` 跑不起来 |
 | **Python** | **3.8+ 64 位**（解释器要自己装） | 报 `缺少运行环境：Python 3.8+`，退出码 5 |
 | Python 依赖 | 已随包在 `.toolchain\`（pyusb / pycryptodome / cryptography / cffi / keystone / libusb） | — |
-| **USB 驱动** | **自动**：一键注入绑 `libusb-win32` 1.2.7.3，注入后还原原生驱动；只有首次（证书未登记）需要用随包 Zadig 2.8 手动绑一次 | 提示「自动绑定驱动失败」，按 README 第 2 步跑一次 Zadig 即可 |
+| **USB 驱动** | **向导式手动**：一键注入先固定干净基线并自动打开随包 Zadig 2.8，手动绑 `libusb-win32` 1.2.7.3；校验通过后注入，结束还原原生驱动（无需重启） | 按提示在 Zadig 里选 054C:0D99 → libusb-win32 (v1.2.7.3) → Replace Driver，关闭 Zadig 后脚本自动继续 |
 | 相机设置 | USB连接 = **大容量存储** | 提示「相机不在『大容量存储』模式」 |
 | 数据线 | 直连电脑，**不要经过 Hub** | 连接不稳定 / 检测不到 |
 
@@ -29,7 +29,8 @@ winget install Python.Python.3.11
 |---|---|
 | 窗口红色，`型号校验失败` | 不是 A7R3A。本工具只支持 ILCE-7RM3A |
 | 窗口红色，`相机不在「大容量存储」模式` | 相机 MENU → 设置 → USB连接 改成「大容量存储」 |
-| 提示 `自动绑定驱动失败` | 首次使用（或系统重装过）：按 README 第 2 步用 `host\win_driver\zadig-2.8.exe` 绑一次（选 `libusb-win32 (v1.2.7.3)` → Replace Driver）；之后一键注入自动做 |
+| 提示 `无法固定驱动基线` | 相机不在原生 USBSTOR 或残留了 Sony libusb 驱动包；先跑 `.\test.ps1 -Restore` 恢复原生驱动，确认相机在大容量存储模式后再运行一键注入 |
+| 提示 `未检测到可用的 libusb-win32 绑定` | 在自动打开的 Zadig 中选 Sony 相机（054C:0D99）→ `libusb-win32 (v1.2.7.3)` → Replace Driver，绑定后关闭 Zadig；仍失败可跑 `.\test.ps1 -Arm` 重新手动绑定 |
 | Zadig 里**看不到相机** | 相机不在大容量存储模式 / 没插好 / 被"此电脑"占着；先拔插一次 |
 | Zadig 绑定后仍"检测不到" | 重跑一次 Zadig 选 **Replace Driver**；确认驱动栏是 `libusb-win32` 而不是 WinUSB |
 | 提示 `没有检测到相机` | 换数据线 / 换 USB 口 / 关掉"此电脑"里打开的相机盘符 |

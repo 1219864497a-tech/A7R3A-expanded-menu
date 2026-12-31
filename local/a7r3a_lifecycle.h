@@ -39,12 +39,13 @@ enum a7r3a_life_bit {
     A7R3A_LIFE_LV_WAVE  = 1u << 23, /* V2.10 live-view scope (read-only /dev/mem mapping) */
     A7R3A_LIFE_AUDIO_POS = 1u << 24, /* V2.10 audio-meter relocation while scope is on */
     A7R3A_LIFE_SHOOT    = 1u << 21,  /* SA2 shoot-assist umbrella (owns evdial/config) */
-    A7R3A_LIFE_FOCUS_BRACKET = 1u << 22, /* old R3 focus-bracket menu (worktree port) */
+    A7R3A_LIFE_FOCUS_BRACKET = 1u << 22, /* V2 focus-bracket engine (replaced classic port) */
     A7R3A_LIFE_DEXP     = 1u << 25, /* V2.10 in-camera double exposure (default off) */
-    A7R3A_LIFE_RADIAL   = 1u << 26  /* V2.10 circular quick menu (full build only) */
+    A7R3A_LIFE_RADIAL   = 1u << 26, /* V2.10 circular quick menu (full build only) */
+    A7R3A_LIFE_FB_VIEW  = 1u << 27  /* V2 focus-bracket sidebar (full build only) */
 };
 
-#define A7R3A_LIFE_ALL 0x7ffffffu
+#define A7R3A_LIFE_ALL 0xfffffffu
 
 /*
  * Dependants first, infrastructure last.  The plugin worker dispatches this
@@ -53,6 +54,7 @@ enum a7r3a_life_bit {
  */
 static const unsigned A7R3A_TEARDOWN_ORDER[] = {
     A7R3A_LIFE_SHOOT,
+    A7R3A_LIFE_FB_VIEW,
     A7R3A_LIFE_FOCUS_BRACKET,
     A7R3A_LIFE_CONFIG,
     A7R3A_LIFE_TAB7,

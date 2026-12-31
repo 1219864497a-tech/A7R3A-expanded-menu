@@ -111,6 +111,8 @@ void a7r3_input_set_shortcut_cb(a7r3_key_intercept_cb cb);
 void a7r3_input_set_pbwave_key_cb(a7r3_key_intercept_cb cb);
 void a7r3_input_set_panel_cb(a7r3_key_intercept_cb cb);
 void a7r3_input_set_radial_key_cb(a7r3_key_intercept_cb cb);
+/* V2 focus-bracket sidebar shortcut (runs after DEXP, before radial). */
+void a7r3_input_set_fbview_cb(a7r3_key_intercept_cb cb);
 /* V2.10 double exposure: passive display-switch tracking + key/touch
  * interception (browser entry/exit and hold-to-hide ghost).  Registered by
  * a7r3_dexp_install(); runs after the local EV-hold raw callback and before
@@ -127,6 +129,15 @@ void a7r3_input_set_dexp_touch_cb(a7r3_touch_intercept_cb cb);
 typedef int (*a7r3_key_raw_cb)(unsigned code, unsigned w1, unsigned w2);
 void a7r3_input_set_ev_hold_cb(a7r3_key_raw_cb cb);
 void a7r3_input_set_radial_raw_cb(a7r3_key_raw_cb cb);
+
+/* Passive sensor events (digital level, illuminance, touch-panel internals)
+ * must not be treated as user shortcut presses by V2 UI callbacks. */
+static inline int a7r3_input_is_passive_sensor(unsigned code)
+{
+    return code == 0x18000001u || /* KEY_DIGITALLEVEL_ANGLE */
+           code == 0x17000001u || code == 0x17000002u || code == 0x17000003u || /* KEY_ILLUMI_LEVEL_* */
+           code == 0x06000001u || code == 0x06000002u || code == 0x06000081u;   /* KEY_TP_* */
+}
 
 /* Match physical key code against shared shortcut modes:
  *   0 = off, 1 = Fn, 2 = MENU, 3 = C1, 4 = C2, 5 = C3, 6 = C4,

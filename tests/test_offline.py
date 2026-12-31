@@ -313,6 +313,61 @@ class DriverOwnershipTests(unittest.TestCase):
         self.assertNotIn("probe_libusb_device(pid)", source)
         self.assertIn("probe_deadline = time.time() + 30.0", source)
 
+    def test_pin_clean_baseline_requires_native_usbstor_without_libusb(self):
+        native = [{"present": True, "pid": 0x0D99, "service_lower": "usbstor",
+                   "service": "USBSTOR", "status": "OK", "status_upper": "OK"}]
+        with mock.patch.object(wud, "find_sony_libusb_infs",
+                               return_value=[{"published_name": "oem95.inf"}]), \
+             mock.patch.object(wud, "_ensure_driver_backup",
+                               lambda: self.fail("must not pin over existing libusb")):
+            with self.assertRaises(RuntimeError) as ctx:
+                wud.pin_clean_baseline()
+        self.assertIn("-Restore", str(ctx.exception))
+
+        bound = [{"present": True, "pid": 0x0D99, "service_lower": "libusb0",
+                  "service": "libusb0", "status": "OK", "status_upper": "OK"}]
+        with mock.patch.object(wud, "find_sony_libusb_infs", return_value=[]), \
+             mock.patch.object(wud, "list_sony_pnp_devices", return_value=bound), \
+             mock.patch.object(wud, "_ensure_driver_backup",
+                               lambda: self.fail("must not pin while libusb is bound")):
+            with self.assertRaises(RuntimeError):
+                wud.pin_clean_baseline()
+
+        with mock.patch.object(wud, "find_sony_libusb_infs", return_value=[]), \
+             mock.patch.object(wud, "list_sony_pnp_devices", return_value=native), \
+             mock.patch.object(wud, "_ensure_driver_backup",
+                               return_value={"libusb_infs": []}) as ensure:
+            self.assertEqual(wud.pin_clean_baseline(), {"libusb_infs": []})
+        ensure.assert_called_once_with()
+
+    def test_check_manual_binding_is_read_only_and_requires_usable_libusb(self):
+        libusb = {"present": True, "pid": 0x0D99, "service_lower": "libusb0",
+                  "service": "libusb0", "status": "OK", "status_upper": "OK"}
+        usbstor = dict(libusb, service_lower="usbstor", service="USBSTOR")
+        with mock.patch.object(wud, "list_sony_pnp_devices", return_value=[libusb]), \
+             mock.patch.object(wud, "probe_libusb_device_fresh",
+                               return_value=(True, "bus 1 / addr 7")) as probe, \
+             mock.patch.object(wud, "install_libusb_1273",
+                               side_effect=AssertionError("check-binding must be read-only")), \
+             mock.patch.object(wud, "restore_all_sony_drivers",
+                               side_effect=AssertionError("check-binding must be read-only")):
+            ok, why = wud.check_manual_binding(timeout=1.0)
+        self.assertTrue(ok)
+        self.assertIn("bus 1 / addr 7", why)
+        probe.assert_called_once()
+
+        with mock.patch.object(wud, "list_sony_pnp_devices", return_value=[usbstor]):
+            ok, why = wud.check_manual_binding(timeout=0.0)
+        self.assertFalse(ok)
+        self.assertIn("libusb0", why)
+
+        with mock.patch.object(wud, "list_sony_pnp_devices", return_value=[libusb]), \
+             mock.patch.object(wud, "probe_libusb_device_fresh",
+                               return_value=(False, "Access denied")):
+            ok, why = wud.check_manual_binding(timeout=0.0)
+        self.assertFalse(ok)
+        self.assertIn("Access denied", why)
+
 
 class HardenedBinaryGateTests(unittest.TestCase):
     def test_marker_gate_rejects_old_artifacts(self):

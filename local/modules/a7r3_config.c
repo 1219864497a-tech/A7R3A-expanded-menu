@@ -19,6 +19,8 @@
 #include "a7r3_pb_wave.h"
 #include "a7r3_lv_wave.h"
 #include "a7r3_radial_menu.h"
+#include "a7r3_focus_bracket.h"
+#include "a7r3_focus_bracket_view.h"
 extern int a7r3_frame_mask_is_ready(void);
 
 #include <stdint.h>
@@ -106,6 +108,10 @@ static int r_sa(void) { return a7r3_shoot_assist_is_installed(); }
 static int r_dual(void) { return a7r3_dual_hud_has_payload(); }
 static int r_fm(void) { return a7r3_frame_mask_is_ready(); }
 static int r_radial(void) { return a7r3_radial_menu_is_ready(); }
+static int cfg_fbview_ready(void)
+{
+    return a7r3_focus_bracket_is_ready() && a7r3_focus_bracket_view_is_ready();
+}
 
 /* P1-1 (this tree): the 9-axis dcal upgrade and its live-sidebar settings. */
 static int dcal_on(void) { return a7r3_display_cal_get_enabled(); }
@@ -131,6 +137,9 @@ static void dcal_p8_set(int v) { a7r3_display_cal_set_param(A7R3_DCAL_PARAM_BGAI
 static int dcal_shortcut(void) { return a7r3_display_cal_get_shortcut(); }
 static void cfg_dcal_shortcut_set(int v)
 {
+    if (v >= 1 && v <= 6 && cfg_fbview_ready() &&
+        a7r3_focus_bracket_view_get_shortcut() == v)
+        a7r3_focus_bracket_view_set_shortcut(A7R3_FBVIEW_SHORTCUT_OFF);
     if (v >= 1 && v <= 6 && a7r3_radial_menu_is_ready() &&
         a7r3_radial_menu_get_shortcut() == v)
         a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF);
@@ -154,6 +163,9 @@ static void cfg_lut_strength_set(int v)
 
 static void cfg_ev_hold_set(int v)
 {
+    if (v >= 1 && v <= 6 && cfg_fbview_ready() &&
+        a7r3_focus_bracket_view_get_shortcut() == v)
+        a7r3_focus_bracket_view_set_shortcut(A7R3_FBVIEW_SHORTCUT_OFF);
     if (v >= 1 && v <= 6 && a7r3_radial_menu_is_ready() &&
         a7r3_radial_menu_get_shortcut() == v)
         a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF);
@@ -169,6 +181,9 @@ static void cfg_rear_lcd60_set(int v)
 
 static void cfg_lut_shortcut_set(int v)
 {
+    if (v >= 1 && v <= 6 && cfg_fbview_ready() &&
+        a7r3_focus_bracket_view_get_shortcut() == v)
+        a7r3_focus_bracket_view_set_shortcut(A7R3_FBVIEW_SHORTCUT_OFF);
     if (v >= 1 && v <= 6 && a7r3_radial_menu_is_ready() &&
         a7r3_radial_menu_get_shortcut() == v)
         a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF);
@@ -177,6 +192,9 @@ static void cfg_lut_shortcut_set(int v)
 
 static void cfg_radial_shortcut_set(int v)
 {
+    if (v != 0 && v <= 6 && cfg_fbview_ready() &&
+        a7r3_focus_bracket_view_get_shortcut() == v)
+        a7r3_focus_bracket_view_set_shortcut(A7R3_FBVIEW_SHORTCUT_OFF);
     if (v != 0 && a7r3_lut_view_is_ready() &&
         a7r3_lut_view_get_shortcut() == v)
         a7r3_lut_view_set_shortcut(A7R3_LUTVIEW_SHORTCUT_OFF);
@@ -187,6 +205,23 @@ static void cfg_radial_shortcut_set(int v)
         a7r3_ev_dial_is_ready() && a7r3_ev_dial_get_hold_key() == v)
         a7r3_ev_dial_set_hold_key(A7R3_EV_HOLD_OFF);
     a7r3_radial_menu_set_shortcut(v);
+}
+
+static void cfg_fb_shortcut_set(int v)
+{
+    if (v >= 1 && v <= 6 && a7r3_lut_view_is_ready() &&
+        a7r3_lut_view_get_shortcut() == v)
+        a7r3_lut_view_set_shortcut(A7R3_LUTVIEW_SHORTCUT_OFF);
+    if (v >= 1 && v <= 6 && a7r3_display_cal_is_ready() &&
+        a7r3_display_cal_get_shortcut() == v)
+        a7r3_display_cal_set_shortcut(A7R3_DCAL_SHORTCUT_OFF);
+    if (v >= A7R3_EV_HOLD_FN && v <= A7R3_EV_HOLD_C4 &&
+        a7r3_ev_dial_is_ready() && a7r3_ev_dial_get_hold_key() == v)
+        a7r3_ev_dial_set_hold_key(A7R3_EV_HOLD_OFF);
+    if (v >= 1 && v <= 6 && a7r3_radial_menu_is_ready() &&
+        a7r3_radial_menu_get_shortcut() == v)
+        a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF);
+    a7r3_focus_bracket_view_set_shortcut(v);
 }
 
 #define DECL_SA_CFG_RW(SUFFIX, ITEM_ID) \
@@ -251,6 +286,14 @@ static const struct cfg_entry g_tbl[] = {
     { "dcal.ggain", -30, 30, r_dcal, dcal_p7, dcal_p7_set },
     { "dcal.bgain", -30, 30, r_dcal, dcal_p8, dcal_p8_set },
     { "dcal.shortcut", 0, A7R3_DCAL_SHORTCUT_COUNT - 1, r_dcal, dcal_shortcut, cfg_dcal_shortcut_set },
+    /* Focus bracketing (V2.22 structure; around direction excluded on ABI3). */
+    { "fb.shots", 0, A7R3_FB_SHOTS_COUNT - 1, a7r3_focus_bracket_is_ready, a7r3_focus_bracket_get_shots_idx, a7r3_focus_bracket_set_shots_idx },
+    { "fb.step", 0, A7R3_FB_STEP_COUNT - 1, a7r3_focus_bracket_is_ready, a7r3_focus_bracket_get_step_idx, a7r3_focus_bracket_set_step_idx },
+    { "fb.dir", 0, A7R3_FB_DIR_COUNT - 1, a7r3_focus_bracket_is_ready, a7r3_focus_bracket_get_dir, a7r3_focus_bracket_set_dir },
+    { "fb.return", 0, 1, a7r3_focus_bracket_is_ready, a7r3_focus_bracket_get_auto_return, a7r3_focus_bracket_set_auto_return },
+    { "fb.group", 0, 1, a7r3_focus_bracket_is_ready, a7r3_focus_bracket_get_group_photos, a7r3_focus_bracket_set_group_photos },
+    { "fb.hud", 0, 1, a7r3_focus_bracket_is_ready, a7r3_focus_bracket_get_hud_sticky, a7r3_focus_bracket_set_hud_sticky },
+    { "fb.shortcut", 0, A7R3_FBVIEW_SHORTCUT_COUNT - 1, cfg_fbview_ready, a7r3_focus_bracket_view_get_shortcut, cfg_fb_shortcut_set },
     { "radial.shortcut", 0, A7R3_RADIAL_SHORTCUT_COUNT - 1, r_radial, a7r3_radial_menu_get_shortcut, cfg_radial_shortcut_set },
     { "dcal.side", 0, A7R3_DCAL_SIDE_COUNT - 1, r_dcal, dcal_side, dcal_side_set },
     { "dcal.s1_exit", 0, 1, r_dcal, dcal_s1_exit, dcal_s1_exit_set },
@@ -581,6 +624,11 @@ int a7r3_config_install(void)
                     a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF);
                     a7r3_log_hex("SDK_CFG_RADIAL_CONFLICT_FIX=", (unsigned long)eh);
                 }
+                if (eh >= 1 && eh <= 6 && cfg_fbview_ready() &&
+                    a7r3_focus_bracket_view_get_shortcut() == eh) {
+                    a7r3_focus_bracket_view_set_shortcut(A7R3_FBVIEW_SHORTCUT_OFF);
+                    a7r3_log_hex("SDK_CFG_FBVIEW_CONFLICT_FIX=", (unsigned long)eh);
+                }
             }
             a7r3_log_hex("SDK_CFG_LOAD=", (unsigned long)applied);
         } else {
@@ -606,7 +654,8 @@ void a7r3_config_tick(void)
         return;
 
     /* Never compete with active shooting / card writes or open sidebars. */
-    if (a7r3_shoot_assist_is_busy() || a7r3_lut_view_is_open())
+    if (a7r3_shoot_assist_is_busy() || a7r3_lut_view_is_open() ||
+        a7r3_focus_bracket_is_running() || a7r3_focus_bracket_view_is_open())
         return;
 
     if (g_req_save_now) {
@@ -681,6 +730,14 @@ void a7r3_config_request_save_now(void)
     if (!g_ready)
         return;
     g_req_save_now = 1;
+    a7r3_dsb();
+}
+
+void a7r3_config_mark_dirty(void)
+{
+    /* Autosave is poll-based; bring the next live scan forward. */
+    g_last_scan_ms = 0u;
+    g_pending = 0;
     a7r3_dsb();
 }
 

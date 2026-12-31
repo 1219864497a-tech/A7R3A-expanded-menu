@@ -15,6 +15,7 @@
 #include "a7r3_display_cal.h"
 #include "a7r3_dual_hud.h"
 #include "a7r3_radial_menu.h"
+#include "a7r3_focus_bracket_view.h"
 #include "a7r3_v33_compat.h"
 
 #define MAP_PHYS        0x240c5000UL
@@ -1136,7 +1137,8 @@ void a7r3_lv_wave_tick(void)
     if (a7r3_radial_menu_is_open() ||
         a7r3_menu_touch_menu_open() || a7r3_menu_touch_fn_open() ||
         a7r3_menu_touch_wb_open() || a7r3_lut_view_is_open() ||
-        a7r3_display_cal_is_view_open() || a7r3_dexp_browser_is_open()) {
+        a7r3_display_cal_is_view_open() || a7r3_dexp_browser_is_open() ||
+        a7r3_focus_bracket_view_is_open()) {
         g_ui_settle_until_ms = now + LV_UI_SETTLE_MS;
         lv_hide();
         return;

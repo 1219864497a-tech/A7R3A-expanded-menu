@@ -286,8 +286,9 @@ class DcalUpgradeStatic(unittest.TestCase):
         procs = {}
         for m in re.finditer(r"#define\s+(PROC_ID_EXT_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+)", self.tab):
             procs[m.group(1)] = int(m.group(2), 16)
-        # A2 appends the radial-menu shortcut proc at 0x7f7c.
-        self.assertEqual(procs["PROC_ID_EXT_MAX"], 0x7F7C)
+        # A2 added the radial-menu shortcut at 0x7f7c; A3 appends the V2
+        # focus-bracket sidebar procs 0x7f7d..0x7f7f.
+        self.assertEqual(procs["PROC_ID_EXT_MAX"], 0x7F7F)
         for name, val in NEW_PROCS.items():
             self.assertEqual(procs[name], val)
             others = [v for k, v in procs.items() if k not in (name, "PROC_ID_EXT_MAX")]

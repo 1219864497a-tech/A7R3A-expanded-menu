@@ -3,7 +3,7 @@
 > 状态（2026-12-31 更新）：双重曝光已恢复到 `feat/upstream-sync`（默认关闭、实验性）。2026-12-30 实机初测发现单拍 + 纯 RAW 门控失败；用户决定**暂缓/忽略门控问题**先继续功能验证，门控修复提示见 [DEXP-GATE-PROMPT.md](DEXP-GATE-PROMPT.md)。
 > 研究详情与证据见 [DEXP-RESEARCH.md](DEXP-RESEARCH.md)。`main` 仍为 `6109234`，未合并、未替换稳定发布件；`prebuilt`/`dist` 未改，仍未实机通过门控。
 >
-> **阶段 A 进度（2026-12-31）**：A1.1 回放删除确认框保护、A1.2 双显 EVF 路径保护、A2 圆盘快捷菜单（含长按多选择器中央）均已按 V2 固定参考移植，并经用户实机确认通过；详见下文与 [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md)。A2 起按用户指示对结构冲突优先采用 V2.22 结构（A2 固定范围裁剪不变）。阶段 A 尚未整体签收，未进入 Kevin B0，未合并 `main`。
+> **阶段 A 进度（2026-12-31）**：A1.1 回放删除确认框保护、A1.2 双显 EVF 路径保护、A2 圆盘快捷菜单（含长按多选择器中央）、A3 V2 对焦包围 + 侧栏（启用圆盘槽位 4）均已按 V2 固定参考移植，并经用户实机确认通过；详见下文与 [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md)。A3 同时把一键注入驱动流程改为“固定干净基线 → 随包 Zadig 手动绑定 → 只读校验 → 注入 → 自动还原原生 USBSTOR”（无需重启 Windows）。A2 起按用户指示对结构冲突优先采用 V2.22 结构。阶段 A 是否整体签收及是否进入 Kevin B0 由用户明确决定；未进入 B0，未合并 `main`。
 
 ## 固定来源
 
@@ -125,7 +125,8 @@
 
 - 来源：V2.10 `48ea637` 的 `a7r3_radial_menu.c/.h` 与圆盘字模（该版已含长按多选择器
   中央 `0x70F8`）。圆盘核心按 A2 批准范围裁剪：不导入 V3.4 槽位编辑/动作表，不提供
-  DEXP 槽位，焦点包围侧栏未接入故保持灰显禁用。用户新增优先级：自 A2 起，遇到与
+  DEXP 槽位，焦点包围侧栏未接入故保持灰显禁用（A3 已接入真实侧栏并启用槽位 4，见下文
+  A3 节）。用户新增优先级：自 A2 起，遇到与
   V2.22 的结构冲突优先采用 V2.22 结构；输入回调顺序（`shortcut -> radial_raw ->
   ev_hold -> dexp -> radial`）、多选择器键码/共享标签与配置顺序已与其对齐，A2 固定
   范围不变。固定五页、新入口仅在**第 2 页第 6 行**、8 个快捷键选项（含“长按多选择器
@@ -177,13 +178,14 @@
   driver update`：注入器给 Service Mode 安装临时 libusb-win32 包时试图覆盖正被 MSC
   (`0D99`) 占用的 `libusb0.sys`，Windows 无法卸载而标记待重启。相同记录在 A1.2 成功
   注入（12:45:31）及更早多次尝试中已存在，并非 A2 新增；可能与反复绑定后的 PnP 不稳定
-  有关，建议每次注入/验收后重启 Windows 清理待处理驱动文件，并始终从管理员上下文运行
-  helper。事故记录：`C:\dsh workspace\candidates\a2-driver-bind-incident-20261231.txt`。
+  有关，A2 当时建议每次注入/验收后重启 Windows 清理待处理驱动文件，并始终从管理员上下文
+  运行 helper（A3 起改为无需重启的新流程，见下文 A3 节）。事故记录：
+  `C:\dsh workspace\candidates\a2-driver-bind-incident-20261231.txt`。
 - 实机确认：用户明确确认 A2 验收清单全部正常（固定五页/第 2 页第 6 行/8 选项含长按
   多选择器中央、Fn 普通长按、中央长按松开保持→摇杆选择/松开执行、控制轮仅切可用槽位、
   无 DEXP 槽位、底部焦点包围灰显禁用、顶部 LUT/右侧校色/左侧示波器可用、无槽位编辑、
-  旧功能回归正常）。结论：A2 实机确认通过；阶段 A 未整体签收，未合并 `main`，未进入
-  Kevin B0。报告：`C:\dsh workspace\candidates\upstream-sync-a2-radial-report.md`。
+  旧功能回归正常）。结论：A2 实机确认通过（当时阶段 A 未整体签收；A3 见下文）；未合并
+  `main`，未进入 Kevin B0。报告：`C:\dsh workspace\candidates\upstream-sync-a2-radial-report.md`。
 
 - **纯整数 JPEG 编解码器（双重曝光前置件）**：原文导入 V2.10 的
   `a7r3_sw_jpeg.c/.h`（SHA-256 `3b4d1d65…b4afb3` / `8af23ab9…3da64`），
@@ -212,6 +214,56 @@
     强未定义符号 0；`tests/test_lifecycle.c` 通过。该提交只提供并编译 SD 闭环，
     尚未接入双重曝光菜单/状态机，未在相机上写入验证；相机 SD 实测需等下一阶段
     暴露可选开关后进行。
+
+### 阶段 A：A3 V2 对焦包围 + 侧栏（含圆盘槽位 4，实机确认）
+
+- 来源：V2.22 `782a947` 的 `a7r3_focus_bracket.c/.h`、`a7r3_focus_bracket_view.c/.h`、
+  `a7r3_focus_bracket_font.h`；菜单/侧栏按 V2 结构替换经典 R3 v3.1 单页，A7R3A 适配如下。
+- 范围与取舍：
+  - 张数采用 V2 表 **5–21（9 档，默认 9 张）**、步幅 1–10 步；经典 3–99 档位退场。
+  - **“围绕焦点”不开放**：V2 around 依赖 `a7r3_long_exp_set_s2_on_block` → FL4 LEXP
+    内核 S2 阻断（FD 0x7E64），A7R3A ABI3 无此命令；`A7R3_FB_DIR_COUNT=2`、`set_dir`
+    对值 clamp、菜单不出现 around；around 源码保留但分支不可达，
+    `a7r3_long_exp_set_s2_on_block` 由 `a7r3a_stubs.c` weak no-op 提供。
+  - 照片分组默认关闭（V2 默认 1），直到 MPR 分组结构在 A7R3A 实机验证；HUD/回原点默认开。
+  - 保留经典实机修复：install 500 ms 线程就绪等待；首张单行提示 + 400 ms 防误触；
+    DEXP `note_prereg`/`on_write_still` 通知保留；新增 SA busy 拒绝启动（覆盖侧栏 START）。
+  - A7R3A 偏移：VU2 9 项、libObj GOT 5 项（含 `ENC_STILL`/`MAKE_WSI`）与 PLT0 0xFC450、
+    libmpr 5 项；均按历史逆向证据与 ELF 核对值固定。
+- 实现：
+  - 菜单：proc `0x7f7d..0x7f7f`、`PROC_ID_EXT_MAX=0x7f7f`；新字符串 `0x4e2..0x4e7`，
+    shots/step 基点移至 `0x540/0x550`；两页（6+3 行）；getter/setter/exec/grayout/reset；
+    快捷键双向互斥；第 4 页入口位置与固定五页不变。
+  - 引擎/侧栏：V2 view 接入 `a7r3_input_set_fbview_cb`（DEXP→FB→radial）、auto-review
+    临时关闭/恢复走本地 manager 桥接；配置 `fb.*` 与 `mark_dirty`；自动保存避让运行/侧栏。
+  - 生命周期：`A7R3A_LIFE_FB_VIEW = 1u << 27`、`A7R3A_LIFE_ALL = 0xfffffffu`；view 仅在
+    engine ready 后安装，失败只撤销自身；tick 在 radial 后；teardown
+    `SHOOT → FB_VIEW → FOCUS_BRACKET → … → INPUT → FB_HOOK → FB_OPEN`。
+  - 圆盘槽位 4：ready = `A7R3_FEAT_FOCUS_BRACKET && engine ready && view ready`；
+    `lv_wave` 在侧栏打开时隐藏；Core/Release 弱桩补齐 view 全套与 long_exp no-op。
+  - 一键注入驱动流程（用户 2026-12-31 追加指示）：`test.ps1 -OneClick` 不再 auto-bind；
+    固定干净基线（`pin-baseline`）→ 启动随包 Zadig 2.8 手动绑定 → `check-binding`
+    只读校验 → 注入 → `finally` 还原原生 USBSTOR；非管理员 exit 4；`keep-driver.txt`
+    对该流程不生效；README/FAQ/一键注入.cmd 同步更新。
+- 离线验证：新增 `tests/test_focus_bracket_port.py` 23 项；`test_radial_menu_port.py`
+  更新槽位 4 场景；相关回归 **21 模块 330 项**全部通过（A7R3A_LIB_DIR 下无 skip）；
+  `tests/test_lifecycle.c` 通过；`tools/check_release_hashes.py` 通过；候选
+  `C:\dsh workspace\candidates\upstream-sync-a3-focusbracket.so`，3,038,016 B，SHA-256
+  `06A15569875CBF6859C151B10714DA4D03CDAF54141C365455866D50A90718CB`；强未定义符号 0、
+  `runtime-offset gate: PASS`、`-Core` 强未定义符号 0；新增 4 项驱动流程测试。
+- 实机注入与确认：
+  - 管理员 PowerShell 运行 A3 helper；OneClick 新流程日志：`pin-baseline` OK →
+    `check-binding`: `0x054C:0x0D99 libusb0 (bus 1 / addr 20)` → `FL4_READY_5_OF_5` →
+    候选 sha256 `06A15569875CBF68...` → `SDK_FOCUS_INSTALLED=1`、`SDK_FB_READY=1`、
+    `SDK_FB_THREAD_RUNNING=1`、`SDK_FBVIEW_READY=1`、`SDK_FBVIEW_INSTALLED=1`、
+    `SDK_FB_GRP_HOOK=15 (0xF)`、`SDK_RADIAL_READY=1`、`SDK_RADIAL_INSTALLED=1`、
+    `SDK_INSTALL_COMPLETE`、`VERDICT: PASS`，无 `SDK_FAULT`（`inject-log.txt`，13:47）。
+  - 注入结束驱动还原原生 USBSTOR；`test.ps1 -Status` 为干净原生状态、无 Sony libusb 包，
+    `build/driver_backup.json` 已清理。
+  - 用户明确确认 A3 实机通过（2026-12-31）；未另行逐项记录屏幕现象，以用户确认为准。
+    报告：`C:\dsh workspace\candidates\upstream-sync-a3-focusbracket-report.md`。
+- 结论：A3 实机确认通过；阶段 A 的 A1.1/A1.2/A2/A3 均已完成并实机确认；是否整体签收及
+  是否进入 Kevin B0 由用户明确决定；未合并 `main`。
 
 ### 双重曝光状态机接入（默认关闭，实验性；门控暂缓）
 
@@ -281,6 +333,11 @@
 
 ### 当前支线检查结果
 
+- A3 最新候选 `upstream-sync-a3-focusbracket.so`：3,038,016 B，SHA-256
+  `06A15569875CBF6859C151B10714DA4D03CDAF54141C365455866D50A90718CB`，强未定义符号 0，
+  `runtime-offset gate: PASS`，Core 构建强未定义符号 0；新增 23 项焦点包围测试、
+  相关回归 330 项通过；实机注入日志 `VERDICT: PASS`，焦点包围/侧栏/圆盘槽位 4 就绪，
+  驱动按新流程还原原生 USBSTOR；用户确认实机通过。
 - A2 最新候选 `upstream-sync-a2-radial.so`：2,974,148 B，SHA-256
   `9D4AEB738DDC351B90A5504D738F334D863C3859A2C9F26E7091D623108B7CF7`，强未定义符号 0，
   `runtime-offset gate: PASS`，Core 构建强未定义符号 0；新增 7 项圆盘测试、相关回归
@@ -318,7 +375,7 @@
 2. 机内双重曝光已恢复到 `feat/upstream-sync`（默认关闭、实验性）；单拍 + 纯 RAW 门控失败暂缓/忽略，后续按 [DEXP-GATE-PROMPT.md](DEXP-GATE-PROMPT.md) 调研修复；未通过门控前不得合并 `main`。
 3. 合并新 FL4 能力（原生 4:3、扩展长曝、视频、新版 LUT）并回归本地独有能力。
 4. 全部实机验收后再提升发布与合并 `main`。
-5. 阶段 A 的 A1.1/A1.2/A2 均已实机确认；阶段 A 是否还有后续项及整体签收由用户明确决定。
-   未获明确签收前不得进入 Kevin B0，不得合并 `main`。
+5. 阶段 A 的 A1.1/A1.2/A2/A3 均已实机确认；阶段 A 是否整体签收及是否进入 Kevin B0
+   由用户明确决定。未获明确签收前不得进入 Kevin B0，不得合并 `main`。
 
 本文件只记录支线新增验证范围；其余未列出的功能不默认算作本轮通过，整体仍未完成合并。

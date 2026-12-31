@@ -6,7 +6,8 @@ long-press multi-selector-centre trigger, but follows the approved A2 scope:
 * fixed five-page menu, new entry only on page 2 row 6;
 * eight shortcut options, including "长按多选择器中央";
 * no V3.4 slot editor, no DEXP sector, no slot assignment state;
-* the unported focus-bracket sidebar slot stays dim and cannot execute.
+* A3 backfills the V2 focus-bracket sidebar, so slot 4 is live when both the
+  engine and the view are ready (the fixed slot layout itself is unchanged).
 
 The host harness includes the real local radial module and drives the actual
 key/raw callbacks and tick against small stubs.  No camera access is involved.
@@ -206,6 +207,7 @@ void a7r3_focus_bracket_view_request_open_from_menu(void);
 FAKE_FOCUS_BRACKET_H = r"""
 #ifndef A7R3_FOCUS_BRACKET_H
 #define A7R3_FOCUS_BRACKET_H
+int a7r3_focus_bracket_is_ready(void);
 int a7r3_focus_bracket_is_running(void);
 #endif
 """
@@ -251,7 +253,7 @@ static int menu_open, fn_open, wb_open;
 static int lut_ready = 1, lut_open, lut_req;
 static int dcal_ready = 1, dcal_open, dcal_req;
 static int fbv_ready, fbv_open, fbv_req;
-static int fb_running, dexp_browser, fb_panel_active;
+static int fb_ready = 1, fb_running, dexp_browser, fb_panel_active;
 static int lv_mode, lv_sets;
 static unsigned fake_now = 1000u;
 static int panel_sets, panel_hides, reinject_calls, reinject_code;
@@ -275,6 +277,7 @@ void a7r3_display_cal_request_open_from_menu(void) { dcal_req++; }
 int a7r3_focus_bracket_view_is_ready(void) { return fbv_ready; }
 int a7r3_focus_bracket_view_is_open(void) { return fbv_open; }
 void a7r3_focus_bracket_view_request_open_from_menu(void) { fbv_req++; }
+int a7r3_focus_bracket_is_ready(void) { return fb_ready; }
 int a7r3_focus_bracket_is_running(void) { return fb_running; }
 int a7r3_lv_wave_get_mode(void) { return lv_mode; }
 void a7r3_lv_wave_set_mode(int mode) { lv_sets++; lv_mode = mode; }
@@ -335,6 +338,7 @@ static void reset_state(void)
     lut_ready = 1;
     dcal_ready = 1;
     fbv_ready = 0;
+    fb_ready = 1;
     lut_open = dcal_open = fbv_open = 0;
     fb_running = dexp_browser = fb_panel_active = 0;
     lv_mode = 0;
@@ -370,8 +374,10 @@ int main(void)
     check(!a7r3_radial_menu_is_open(), "closed_after_release");
     check(lut_req == 1 && !fb_panel_active, "lut_executed_panel_hidden");
 
-    /* 2) Wheel steps only over selectable slots: no DEXP(1), no disabled(4). */
+    /* 2) Wheel steps over the four selectable slots (0/2/4/6): no DEXP(1).
+     * A3 restores slot 4, so it is now visited between 2 and 6. */
     reset_state();
+    fbv_ready = 1; fb_ready = 1;
     lv_sets = 0; lut_req = 0; dcal_req = 0; fbv_req = 0;
     check(open_fn(2000u) == 1, "fn_open_for_wheel");
     check(raw(A7R3_KEY_KURU_RIGHT, 0u, 1u) == 1, "wheel_captured");
@@ -379,8 +385,10 @@ int main(void)
     check(raw(A7R3_KEY_KURU_RIGHT, 0u, 1u) == 1, "wheel_tick2");
     check(g_sel == 2, "wheel_skips_dexp_slot1");
     check(raw(A7R3_KEY_KURU_RIGHT, 0u, 1u) == 1, "wheel_tick3");
-    check(g_sel == 6, "wheel_skips_disabled_slot4");
+    check(g_sel == 4, "wheel_selects_focus_bracket_slot4");
     check(raw(A7R3_KEY_KURU_RIGHT, 0u, 1u) == 1, "wheel_tick4");
+    check(g_sel == 6, "wheel_reaches_wave_slot6");
+    check(raw(A7R3_KEY_KURU_RIGHT, 0u, 1u) == 1, "wheel_tick5");
     check(g_sel == 0, "wheel_wraps_to_lut");
     check(raw(A7R3_KEY_KURU_LEFT, 0u, 1u) == 1, "wheel_left_captured");
     check(g_sel == 6, "wheel_left_wraps_to_wave");
@@ -390,23 +398,35 @@ int main(void)
     check(lv_sets == 1 && lv_mode == A7R3_LV_WAVE_LUMA, "wave_toggled_on");
     check(dcal_req == 0 && fbv_req == 0 && lut_req == 0, "only_wave_executed");
 
-    /* 3) The unported focus-bracket slot cannot be selected or executed. */
+    /* 3) A3: focus-bracket slot 4 is live when engine and view are ready. */
     reset_state();
+    fbv_ready = 1; fb_ready = 1;
     lv_sets = 0; lut_req = 0; dcal_req = 0; fbv_req = 0;
-    check(open_fn(3000u) == 1, "fn_open_for_disabled");
+    check(open_fn(3000u) == 1, "fn_open_for_slot4");
     check(press(A7R3_KEY_DOWN, 1u) == 1, "down_captured");
-    check(g_sel == -1, "disabled_slot4_not_selected");
-    check(press(A7R3_KEY_DOWN, 0u) == 1, "down_release");
-    check(press(A7R3_KEY_RIGHT, 1u) == 1, "right_captured");
-    check(g_sel == 2, "right_selects_dcal");
-    check(press(A7R3_KEY_FN, 0u) == 1, "fn_release_dcal");
+    check(g_sel == 4, "ready_slot4_selected");
+    check(press(A7R3_KEY_FN, 0u) == 1, "fn_release_slot4");
     tick(3500u);
-    check(dcal_req == 1 && fbv_req == 0, "dcal_executed_not_focus_bracket");
+    check(!a7r3_radial_menu_is_open(), "slot4_closed");
+    check(fbv_req == 1 && dcal_req == 0 && lut_req == 0 && lv_sets == 0,
+          "focus_bracket_executed");
+
+    /* 3b) Slot 4 requires BOTH the engine and the view. */
+    reset_state();
+    fbv_ready = 1; fb_ready = 0;
+    check(radial_sector_ready(4) == 0, "engine_not_ready_slot4_unavailable");
+    radial_execute(4);
+    check(fbv_req == 1, "engine_not_ready_execute_noop");
+    fbv_ready = 0; fb_ready = 1;
+    check(radial_sector_ready(4) == 0, "view_not_ready_slot4_unavailable");
+    radial_execute(4);
+    check(fbv_req == 1, "view_not_ready_execute_noop");
+    fbv_ready = 1; fb_ready = 1;
     radial_execute(4);
     radial_execute(1);
     radial_execute(3);
-    check(fbv_req == 0 && dcal_req == 1 && lut_req == 0 && lv_sets == 0,
-          "unavailable_slots_are_noop");
+    check(fbv_req == 2 && dcal_req == 0 && lut_req == 0 && lv_sets == 0,
+          "available_slot4_executes_unavailable_slots_noop");
 
     /* 4) Long-press multi-selector centre: release keeps the wheel open; a
      * joystick release then executes the highlighted sector. */
@@ -491,6 +511,10 @@ int main(void)
     dexp_browser = 0;
     fb_running = 1;
     check(press(A7R3_KEY_FN, 1u) == 0, "fb_running_passthrough");
+    fb_running = 0;
+    fbv_open = 1;
+    check(press(A7R3_KEY_FN, 1u) == 0, "fb_view_open_passthrough");
+    fbv_open = 0;
     check(g_hold_down == 0, "blocked_not_captured");
 
     /* 7) Shortcut value validation and reset. */
@@ -553,8 +577,9 @@ class RadialMenuContract(unittest.TestCase):
         ready = block(src, "static int radial_sector_ready(int sec)",
                       "static int radial_sector_selectable(int sec)")
         self.assertNotIn("case 1:", ready)
-        self.assertIn("case 4: return A7R3_FEAT_FOCUS_BRACKET ? "
-                      "a7r3_focus_bracket_view_is_ready() : 0;", ready)
+        self.assertIn("case 4: return (A7R3_FEAT_FOCUS_BRACKET &&\n"
+                      "                    a7r3_focus_bracket_is_ready() &&\n"
+                      "                    a7r3_focus_bracket_view_is_ready()) ? 1 : 0;", ready)
         selectable = block(src, "static int radial_sector_selectable(int sec)",
                            "static int radial_sector_on_state(int sec)")
         self.assertIn("sec >= 0 && radial_sector_is_active_slot(sec) && "
@@ -565,13 +590,37 @@ class RadialMenuContract(unittest.TestCase):
         self.assertNotIn("a7r3_dexp", execute)
         for case in ("case 0:", "case 2:", "case 4:", "case 6:"):
             self.assertIn(case, execute)
-        # The ported focus-bracket sidebar is a header + weak disabled stubs only.
+        # A3: the V2 focus-bracket sidebar is a real module with weak fallbacks
+        # for Core/Release, installed after the engine and ticked by the worker.
         self.assertTrue((ROOT / "local/modules/a7r3_focus_bracket_view.h").is_file())
-        self.assertFalse((ROOT / "local/modules/a7r3_focus_bracket_view.c").exists())
+        view_c = ROOT / "local/modules/a7r3_focus_bracket_view.c"
+        self.assertTrue(view_c.is_file())
+        view_src = view_c.read_text(encoding="utf-8")
+        self.assertIn("int a7r3_focus_bracket_view_install(void)", view_src)
+        self.assertIn("a7r3_input_set_fbview_cb(fbview_shortcut_cb);", view_src)
+        self.assertIn("int a7r3_focus_bracket_view_is_ready(void)", view_src)
         stubs = read("local/a7r3a_stubs.c")
-        self.assertIn("WEAK int  a7r3_focus_bracket_view_is_ready(void) { return 0; }", stubs)
-        self.assertIn("WEAK int  a7r3_focus_bracket_view_is_open(void) { return 0; }", stubs)
-        self.assertIn("WEAK void a7r3_focus_bracket_view_request_open_from_menu(void) {}", stubs)
+        for fn in ("install", "remove", "is_ready", "is_open",
+                   "request_open_from_menu", "force_close", "get_shortcut",
+                   "set_shortcut", "reset", "tick"):
+            with self.subTest(view_stub=fn):
+                self.assertRegex(stubs, rf"WEAK\s+[a-z ]+\s+a7r3_focus_bracket_view_{fn}\s*\(")
+        self.assertIn("WEAK int  a7r3_focus_bracket_view_install(void) { return -1; }", stubs)
+        entry = read("local/a7r3a_entry.c")
+        self.assertIn("rc = a7r3_focus_bracket_view_install();", entry)
+        self.assertIn("if (live & A7R3A_LIFE_FB_VIEW)", entry)
+        self.assertIn("a7r3_focus_bracket_view_tick();", entry)
+        self.assertIn("case A7R3A_LIFE_FB_VIEW:  a7r3_focus_bracket_view_remove(); break;", entry)
+        life = read("local/a7r3a_lifecycle.h")
+        self.assertRegex(life, r"A7R3A_LIFE_FB_VIEW\s*=\s*1u << 27")
+        order = life.split("static const unsigned A7R3A_TEARDOWN_ORDER[] = {", 1)[1]
+        self.assertLess(order.index("A7R3A_LIFE_FB_VIEW"),
+                        order.index("A7R3A_LIFE_FOCUS_BRACKET"))
+        self.assertLess(order.index("A7R3A_LIFE_FB_VIEW"),
+                        order.index("A7R3A_LIFE_INPUT"))
+        self.assertLess(order.index("A7R3A_LIFE_FB_VIEW"),
+                        order.index("A7R3A_LIFE_FB_HOOK"))
+        self.assertIn('"modules\\a7r3_focus_bracket_view.c"', read("build.ps1"))
 
     def test_input_mode7_and_callback_order(self) -> None:
         hdr = read("local/core/a7r3_input.h")
@@ -609,7 +658,7 @@ class RadialMenuContract(unittest.TestCase):
         for needle in (
             '#include "a7r3_radial_menu.h"',
             "#define PROC_ID_EXT_RADIAL_SHORTCUT  0x7f7c",
-            "#define PROC_ID_EXT_MAX               0x7f7c",
+            "#define PROC_ID_EXT_MAX               0x7f7f",
             "DECL_TOGGLE_ITEM(g_p2_radial_key, STR_SYN_RADIAL_SHORTCUT_T, STR_SYN_RADIAL_SHORTCUT_G,",
             "PROC_ID_EXT_RADIAL_SHORTCUT)",
             "static struct cmn_setting_node g_p2_nodes[6];",
@@ -717,15 +766,26 @@ class RadialMenuContract(unittest.TestCase):
                        "a7r3_ev_dial_set_hold_key(A7R3_EV_HOLD_OFF)",
                        "a7r3_radial_menu_set_shortcut(val)"):
             self.assertIn(callee, radial_set_case)
+        # LUT, EV hold, DCAL and A3's focus-bracket shortcut setters all clear
+        # a colliding radial mode.
         self.assertEqual(
-            tab.count("a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF)"), 3)
+            tab.count("a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF)"), 4)
+        fb_parts = tab.split("case PROC_ID_EXT_FB_SHORTCUT:")
+        self.assertEqual(len(fb_parts), 3)
+        fb_set = fb_parts[2].split("case PROC_ID_EXT_LUTVIEW_KEY:", 1)[0]
+        for callee in ("a7r3_lut_view_set_shortcut(A7R3_LUTVIEW_SHORTCUT_OFF)",
+                       "a7r3_display_cal_set_shortcut(A7R3_DCAL_SHORTCUT_OFF)",
+                       "a7r3_ev_dial_set_hold_key(A7R3_EV_HOLD_OFF)",
+                       "a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF)",
+                       "a7r3_focus_bracket_view_set_shortcut(val)"):
+            self.assertIn(callee, fb_set)
 
     def test_lifecycle_entry_stubs_and_build_wiring(self) -> None:
         life = read("local/a7r3a_lifecycle.h")
         entry = read("local/a7r3a_entry.c")
         stubs = read("local/a7r3a_stubs.c")
         self.assertRegex(life, r"A7R3A_LIFE_RADIAL\s*=\s*1u << 26")
-        self.assertIn("#define A7R3A_LIFE_ALL 0x7ffffffu", life)
+        self.assertIn("#define A7R3A_LIFE_ALL 0xfffffffu", life)
         order = life.split("static const unsigned A7R3A_TEARDOWN_ORDER[] = {", 1)[1]
         self.assertIn("A7R3A_LIFE_RADIAL", order)
         self.assertLess(order.index("A7R3A_LIFE_TAB7"), order.index("A7R3A_LIFE_RADIAL"))

@@ -625,9 +625,10 @@ class NativeDetailMenu(unittest.TestCase):
         # shifted above them to 0x7f64..0x7f6b; the old focus-bracket block is
         # 0x7f6c..0x7f72.  The trimmed "B门选项" submenu takes 0x7f73;
         # V2.10 double exposure takes 0x7f74..0x7f7b; A2 appends the radial-menu
-        # shortcut at 0x7f7c (MAX = 0x7f7c).  The LUT Detail block itself is
+        # shortcut at 0x7f7c and A3's focus-bracket sidebar at 0x7f7d..0x7f7f
+        # (MAX = 0x7f7f).  The LUT Detail block itself is
         # unchanged at 0x7f38..0x7f40.
-        self.assertEqual(define_int(TAB7, "PROC_ID_EXT_MAX"), 0x7F7C)
+        self.assertEqual(define_int(TAB7, "PROC_ID_EXT_MAX"), 0x7F7F)
         existing = {}
         for m in re.finditer(
             r"#define\s+(PROC_ID_EXT_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+)", TAB7

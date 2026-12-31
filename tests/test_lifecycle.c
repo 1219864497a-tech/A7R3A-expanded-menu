@@ -58,6 +58,12 @@ int main(void)
     assert(order_index(A7R3A_LIFE_TAB7) < order_index(A7R3A_LIFE_RADIAL));
     assert(order_index(A7R3A_LIFE_RADIAL) < order_index(A7R3A_LIFE_INPUT));
     assert(order_index(A7R3A_LIFE_RADIAL) < order_index(A7R3A_LIFE_FB_HOOK));
+    /* A3: the V2 focus-bracket sidebar runs on the engine, input and fb panel;
+     * it must be torn down before all three. */
+    assert(order_index(A7R3A_LIFE_FB_VIEW) < order_index(A7R3A_LIFE_FOCUS_BRACKET));
+    assert(order_index(A7R3A_LIFE_FB_VIEW) < order_index(A7R3A_LIFE_INPUT));
+    assert(order_index(A7R3A_LIFE_FB_VIEW) < order_index(A7R3A_LIFE_FB_HOOK));
+    assert(order_index(A7R3A_LIFE_FB_VIEW) < order_index(A7R3A_LIFE_FB_OPEN));
     assert(order_index(A7R3A_LIFE_PB_WAVE) < order_index(A7R3A_LIFE_FB_HOOK));
     assert(order_index(A7R3A_LIFE_PB_FOCUS) < order_index(A7R3A_LIFE_FB_HOOK));
     assert(order_index(A7R3A_LIFE_DUAL) < order_index(A7R3A_LIFE_FB_HOOK));

@@ -6,7 +6,7 @@
 #   .\test.ps1 -Gates dry  inject in dry-run mode (preflight only, no hooks)
 #   .\test.ps1 -So build\addon_all.so -Gates new
 #   .\test.ps1 -Quit       unload the module (driver stays bound)
-#   .\test.ps1 -Arm        (once) bind libusb-win32 to MSC + service PIDs
+#   .\test.ps1 -Arm        manual fallback: open bundled Zadig 2.8 to bind libusb-win32
 #   .\test.ps1 -Restore    hand the driver back to Windows
 #
 #   -Build picks the module by name instead of hunting for a file:
@@ -211,7 +211,7 @@ function Save-StatusLog([string]$Text) {
 
 function Restore-DriverIfBound {
     if (-not $script:driverBoundHere) { return }
-    if (Test-Path (Join-Path $root 'keep-driver.txt')) {
+    if ((Test-Path (Join-Path $root 'keep-driver.txt')) -and (-not $OneClick)) {
         Write-Host "`n[*] keep-driver.txt 存在：保留 libusb 驱动（下次注入更快）。" -ForegroundColor DarkGray
         Write-Host "     要读卡：删除该文件后跑一次 .\test.ps1 -Restore" -ForegroundColor DarkGray
         $script:driverBoundHere = $false
@@ -316,7 +316,8 @@ if ($OneClick) {
     Write-Host "  ------------------------------------------------------------" -ForegroundColor Yellow
     Write-Host "  风险说明（读完再继续）" -ForegroundColor Yellow
     Write-Host "    * 相机侧纯 RAM 注入：只写入 /tmp_bt 与运行中内存，不写相机 Flash。" -ForegroundColor Yellow
-    Write-Host "      Windows 会临时切换 USB 驱动，结束时只还原本工具安装的驱动包；中途强杀可能残留驱动。" -ForegroundColor Yellow
+    Write-Host "      Windows 会先打开 Zadig 手动绑定 libusb-win32，注入结束时还原原生 USBSTOR 驱动；" -ForegroundColor Yellow
+    Write-Host "      中途强杀可能残留驱动（脚本会按注入前固定的干净基线清理）。" -ForegroundColor Yellow
     Write-Host "      驱动没还原时运行 .\test.ps1 -Restore；拔电池只清相机侧 RAM，不会还原 Windows 驱动。" -ForegroundColor Yellow
     Write-Host "    * 注入过程中画面可能卡顿、按键短暂无响应，属正常现象。" -ForegroundColor Yellow
     Write-Host "    * 相机出现异常：拔掉电池，等 10 秒再装回，相机侧即恢复；Windows 驱动未还原则运行 -Restore。" -ForegroundColor Yellow
@@ -377,7 +378,7 @@ if ($Restore) {
 
 if ($Arm) {
     $zadig = Join-Path $root "host\win_driver\zadig-2.8.exe"
-    Write-Host "`n[*] 手动兜底：用随包的 Zadig 2.8 绑定相机（只需一次；一键注入会自动做）..." -ForegroundColor Yellow
+    Write-Host "`n[*] 手动兜底：用随包的 Zadig 2.8 绑定相机（一键注入也会先打开 Zadig 引导绑定）..." -ForegroundColor Yellow
     if (-not (Test-Path $zadig)) {
         Write-Host "[X] 找不到 $zadig" -ForegroundColor Red
         Write-Host "    可从 https://github.com/pbatard/libwdi/releases/download/v1.5.0/zadig-2.8.exe 取" -ForegroundColor Yellow
@@ -417,9 +418,11 @@ if ($Kmod -ne "" -and -not (Test-Path -LiteralPath $Kmod)) {
     throw "kernel module not found: $Kmod（尚未改动驱动）"
 }
 
-# ---------------------------------------------------------------- 3a. driver bind
-# 一键注入自己管驱动：绑 libusb-win32 1.2.7.3 → 注入 → 结束自动还原。
-# 一键注入.cmd 已自提权，所以绑/还都在管理员上下文里原地做，不再多弹 UAC。
+# ---------------------------------------------------------------- 3a. driver bind (manual Zadig)
+# 一键注入顺序（2026-12-31 起）：固定干净驱动基线 → 调用随包 Zadig 2.8 手动绑定
+# libusb-win32 1.2.7.3 → 校验绑定可用 → 注入 → 结束自动还原原生 USBSTOR。
+# 本机 pnputil 自动安装会因驱动签名证书不受信任失败（0x800B0109），
+# 所以不再尝试 auto-bind；Zadig 的绑定包会因“基线之后新增”而被还原流程清理。
 if ($OneClick) {
     $isAdmin = $false
     try {
@@ -427,25 +430,48 @@ if ($OneClick) {
         $isAdmin = (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole(
             [Security.Principal.WindowsBuiltInRole]::Administrator)
     } catch { }
-    if ($isAdmin) {
-        Write-Host "`n[*] 相机驱动：需要时自动绑定 libusb-win32 1.2.7.3（Zadig 2.8 同款）..." -ForegroundColor Yellow
-        # Mark as touched BEFORE the call: a failed add-driver can leave a
-        # driver-store package or a partially bound device behind.
-        $script:driverBoundHere = $true
-        $bindRc = Invoke-Py @("$root\host\win_usb_driver.py", "auto-bind")
-        if ($bindRc -ne 0) {
-            Write-Host ""
-            Write-Host "[X] 自动绑定驱动失败，注入中止。脚本会尝试还原本次改动过的驱动。" -ForegroundColor Red
-            Write-Host "    若下面提示还原未完成，请重跑 .\test.ps1 -Restore。" -ForegroundColor Yellow
-            Write-Host "    首次使用请用随包 Zadig 2.8 手动绑一次，之后就能全自动：" -ForegroundColor Yellow
-            Write-Host "    host\win_driver\zadig-2.8.exe → Options → List All Devices → 选 Sony 相机（054C:0D99）" -ForegroundColor Gray
-            Write-Host "    → 驱动栏选 libusb-win32 (v1.2.7.3) → Replace Driver" -ForegroundColor Gray
-            exit 1
-        }
-    } else {
-        Write-Host "`n[!] 当前窗口不是管理员：无法自动绑定驱动。" -ForegroundColor Yellow
-        Write-Host "    请用 一键注入.cmd（它会自己提权）。" -ForegroundColor Yellow
+    if (-not $isAdmin) {
+        Write-Host "`n[X] 当前窗口不是管理员：无法启动 Zadig 绑定驱动，也无法在结束时还原驱动。" -ForegroundColor Red
+        Write-Host "    请用 一键注入.cmd（会自提权），或以管理员身份运行 PowerShell 后再试。" -ForegroundColor Yellow
+        exit 4
     }
+
+    $zadig = Join-Path $root "host\win_driver\zadig-2.8.exe"
+    if (-not (Test-Path -LiteralPath $zadig)) {
+        Write-Host "`n[X] 找不到随包的 Zadig 2.8：$zadig" -ForegroundColor Red
+        Write-Host "    可从 https://github.com/pbatard/libwdi/releases/download/v1.5.0/zadig-2.8.exe 取" -ForegroundColor Yellow
+        exit 1
+    }
+    if (Test-Path -LiteralPath (Join-Path $root 'keep-driver.txt')) {
+        Write-Host "`n[!] 检测到 keep-driver.txt：新的手动 Zadig 一键流程每次都会还原原生驱动，该文件本次不生效。" -ForegroundColor Yellow
+    }
+
+    Write-Host "`n[*] 驱动步骤 1/3：固定当前干净驱动基线..." -ForegroundColor Yellow
+    $pinRc = Invoke-Py @("$root\host\win_usb_driver.py", "pin-baseline")
+    if ($pinRc -ne 0) {
+        Write-Host "[X] 无法固定驱动基线（需要相机处于原生 USBSTOR 大容量存储状态且无 Sony libusb 驱动包）。" -ForegroundColor Red
+        Write-Host "    请先运行 .\test.ps1 -Restore 恢复原生驱动，再重新运行一键注入。" -ForegroundColor Yellow
+        exit 1
+    }
+    # Pin succeeded.  Any driver package installed from now on is ours; the
+    # finally block restores native USBSTOR even if injection fails.
+    $script:driverBoundHere = $true
+
+    Write-Host "`n[*] 驱动步骤 2/3：打开随包 Zadig 2.8，请手动绑定 libusb-win32 1.2.7.3 ..." -ForegroundColor Yellow
+    Write-Host "    1) Options -> 勾选 List All Devices" -ForegroundColor Gray
+    Write-Host "    2) 下拉选 Sony 相机（VID 054C / PID 0D99，显示 ILCE-7RM3A）" -ForegroundColor Gray
+    Write-Host "    3) 驱动栏选 libusb-win32 (v1.2.7.3) -> Replace Driver" -ForegroundColor Gray
+    Write-Host "    4) 绑定完成后关闭 Zadig，脚本会自动继续注入" -ForegroundColor Gray
+    Start-Process -FilePath $zadig -Wait
+
+    Write-Host "`n[*] 驱动步骤 3/3：校验手动绑定是否可用（只读）..." -ForegroundColor Yellow
+    $checkRc = Invoke-Py @("$root\host\win_usb_driver.py", "check-binding")
+    if ($checkRc -ne 0) {
+        Write-Host "[X] 未检测到可用的 libusb-win32 绑定，注入中止；脚本会尝试还原驱动改动。" -ForegroundColor Red
+        Write-Host "    请确认 Zadig 里选的是 Sony 相机 054C:0D99 与 libusb-win32 (v1.2.7.3)，必要时重试或先跑 .\test.ps1 -Restore。" -ForegroundColor Yellow
+        exit 1
+    }
+    Write-Host "[OK] 手动绑定已就绪；继续注入，结束时自动还原 Windows 原生 USBSTOR 驱动。" -ForegroundColor Green
 }
 
 # One injection per boot. The module cannot be dlclose'd, so a second injection
@@ -543,7 +569,7 @@ $rc = Invoke-Py $injectArgs
 if ($rc -ne 0) {
     Write-Host "`n[FAIL] injector exit=$rc" -ForegroundColor Red
     Write-Host "  1) camera on, USB = Mass Storage (not MTP), cable in" -ForegroundColor Yellow
-    Write-Host "  2) driver bind failed?  run  .\test.ps1 -Arm   (Zadig 2.8, first time only)" -ForegroundColor Yellow
+    Write-Host "  2) driver bind failed?  run  .\test.ps1 -Arm   (re-open bundled Zadig 2.8 and rebind)" -ForegroundColor Yellow
     Write-Host "  3) to read a previous run's log:        .\test.ps1 -Log" -ForegroundColor Yellow
     exit $rc
 }

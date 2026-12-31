@@ -193,9 +193,10 @@ class DoubleExpContract(unittest.TestCase):
         self.assertIn('#include "a7r3_double_exp.h"', tab)
         self.assertIn("#define PROC_ID_EXT_DEXP_SUBMENU     0x7f74", tab)
         self.assertIn("#define PROC_ID_EXT_DEXP_HIDEKEY     0x7f7b", tab)
-        # A2 appends the V2.10 radial-menu shortcut row at 0x7f7c.
+        # A2 appends the V2.10 radial-menu shortcut row at 0x7f7c; A3 appends
+        # the V2 focus-bracket sidebar rows at 0x7f7d..0x7f7f.
         self.assertIn("#define PROC_ID_EXT_RADIAL_SHORTCUT  0x7f7c", tab)
-        self.assertIn("#define PROC_ID_EXT_MAX               0x7f7c", tab)
+        self.assertIn("#define PROC_ID_EXT_MAX               0x7f7f", tab)
         self.assertIn("DECL_SUBMENU_ITEM(g_sub_dexp_root, STR_SYN_DEXP_SUB_T, STR_SYN_DEXP_SUB_G,", tab)
         self.assertIn("DECL_TOGGLE_ITEM(g_dexp_en,", tab)
         self.assertIn("DECL_TOGGLE_ITEM(g_dexp_blend,", tab)
@@ -255,8 +256,8 @@ class DoubleExpContract(unittest.TestCase):
         entry = self.entry
         self.assertIn('#include "a7r3_double_exp.h"', entry)
         self.assertRegex(self.life, r"A7R3A_LIFE_DEXP\s*=\s*1u << 25")
-        # A2 adds RADIAL at bit 26.
-        self.assertIn("#define A7R3A_LIFE_ALL 0x7ffffffu", self.life)
+        # A2 adds RADIAL at bit 26; A3 adds FB_VIEW at bit 27.
+        self.assertIn("#define A7R3A_LIFE_ALL 0xfffffffu", self.life)
         order = self.life.split("static const unsigned A7R3A_TEARDOWN_ORDER[] = {", 1)[1]
         self.assertIn("A7R3A_LIFE_DEXP", order)
         self.assertLess(order.index("A7R3A_LIFE_TAB7"), order.index("A7R3A_LIFE_DEXP"))

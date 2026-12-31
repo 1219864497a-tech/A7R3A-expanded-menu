@@ -1,5 +1,6 @@
 #include "a7r3_native_tab7.h"
 #include "a7r3_focus_bracket.h"
+#include "a7r3_focus_bracket_view.h"
 #include "a7r3_dual_hud.h"
 #include "a7r3_input.h"
 #include "a7r3_menu_touch.h"
@@ -169,7 +170,9 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_DCAL_SHORTCUT    0x7f69
 #define PROC_ID_EXT_DCAL_SIDE        0x7f6a
 #define PROC_ID_EXT_DCAL_S1          0x7f6b
-/* Old R3 v3.1 focus-bracket menu (从 worktree 并入当前分支). */
+/* V2 focus-bracket menu (structure/content from V2.22; ids of the classic
+ * worktree port kept so the page-4 entry does not move).  V2's extra sidebar
+ * rows live in free slots after the radial shortcut. */
 #define PROC_ID_EXT_FB_SUBMENU       0x7f6c
 #define PROC_ID_EXT_FB_START         0x7f6d
 #define PROC_ID_EXT_FB_SHOTS         0x7f6e
@@ -190,7 +193,11 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_DEXP_HIDEKEY     0x7f7b
 /* V2.10 circular quick menu shortcut selector (page 2 row 6). */
 #define PROC_ID_EXT_RADIAL_SHORTCUT  0x7f7c
-#define PROC_ID_EXT_MAX               0x7f7c
+/* V2 focus-bracket sidebar rows. */
+#define PROC_ID_EXT_FB_HUD           0x7f7d
+#define PROC_ID_EXT_FB_SHORTCUT      0x7f7e
+#define PROC_ID_EXT_FB_VIEW_OPEN     0x7f7f
+#define PROC_ID_EXT_MAX               0x7f7f
 
 /* Custom synthetic string resource IDs */
 #define STR_SYN_BASE              0x7f010000u
@@ -432,7 +439,10 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_DCAL_KEY_BASE     0x7f0102d4u /* 7 shortcut labels */
 #define STR_SYN_DCAL_SIDE_BASE    0x7f0102dbu /* 2 side labels */
 
-/* R3 v3.1 focus-bracket submenu (0x1d4..0x1f5; free window in this tree). */
+/* V2 focus-bracket submenu.  0x1d4..0x1f5 kept from the classic port;
+ * V2's new sidebar strings use the free 0x4e2..0x4e7 window, and the 9-entry
+ * shots table / 10-entry step table moved to 0x540 / 0x550 so they no longer
+ * overlap the DEXP block at 0x500..0x53f. */
 #define STR_SYN_FB_SUB_T          0x7f0101d4u
 #define STR_SYN_FB_SUB_G          0x7f0101d5u
 #define STR_SYN_FB_START_T        0x7f0101d6u
@@ -447,10 +457,16 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_FB_DIR_NEAR       0x7f0101dfu
 #define STR_SYN_FB_RET_T          0x7f0101e0u
 #define STR_SYN_FB_RET_G          0x7f0101e1u
-#define STR_SYN_FB_SHOTS_BASE     0x7f0101e2u /* 8 items: 3..99 */
-#define STR_SYN_FB_STEP_BASE      0x7f0101eau /* 10 items: 1..10 */
 #define STR_SYN_FB_GRP_T          0x7f0101f4u
 #define STR_SYN_FB_GRP_G          0x7f0101f5u
+#define STR_SYN_FB_HUD_T          0x7f0104e2u
+#define STR_SYN_FB_HUD_G          0x7f0104e3u
+#define STR_SYN_FB_KEY_T          0x7f0104e4u
+#define STR_SYN_FB_KEY_G          0x7f0104e5u
+#define STR_SYN_FB_OPEN_T         0x7f0104e6u
+#define STR_SYN_FB_OPEN_G         0x7f0104e7u
+#define STR_SYN_FB_SHOTS_BASE     0x7f010540u /* 9 items: 5..21 */
+#define STR_SYN_FB_STEP_BASE      0x7f010550u /* 10 items: 1..10 steps */
 
 /* Shoot-assist (Tab7 page 4): 0x7f010300..0x7f0103f4 (tab7_text_setstr_hook
  * range limit raised from 0x7f0102ff to 0x7f0103ff). */
@@ -881,7 +897,7 @@ DECL_TOGGLE_ITEM(g_dcal_key,   STR_SYN_DCAL_KEY_T,   STR_SYN_DCAL_KEY_G,   PROC_
 DECL_TOGGLE_ITEM(g_dcal_side,  STR_SYN_DCAL_SIDE_T,  STR_SYN_DCAL_SIDE_G,  PROC_ID_EXT_DCAL_SIDE)
 DECL_TOGGLE_ITEM(g_dcal_s1,    STR_SYN_DCAL_S1_T,    STR_SYN_DCAL_S1_G,    PROC_ID_EXT_DCAL_S1)
 
-/* Old R3 v3.1 focus-bracket submenu rows (own Tab7 page 6 in this tree). */
+/* V2 focus-bracket submenu rows (own Tab7 page 6 in this tree). */
 DECL_SUBMENU_ITEM(g_sub_fb_root, STR_SYN_FB_SUB_T, STR_SYN_FB_SUB_G, PROC_ID_EXT_FB_SUBMENU)
 DECL_EXEC_ITEM  (g_fb_start, STR_SYN_FB_START_T, STR_SYN_FB_START_G, PROC_ID_EXT_FB_START)
 DECL_TOGGLE_ITEM(g_fb_shots, STR_SYN_FB_SHOTS_T, STR_SYN_FB_SHOTS_G, PROC_ID_EXT_FB_SHOTS)
@@ -889,6 +905,9 @@ DECL_TOGGLE_ITEM(g_fb_step,  STR_SYN_FB_STEP_T,  STR_SYN_FB_STEP_G,  PROC_ID_EXT
 DECL_TOGGLE_ITEM(g_fb_dir,   STR_SYN_FB_DIR_T,   STR_SYN_FB_DIR_G,   PROC_ID_EXT_FB_DIR)
 DECL_TOGGLE_ITEM(g_fb_ret,   STR_SYN_FB_RET_T,   STR_SYN_FB_RET_G,   PROC_ID_EXT_FB_RETURN)
 DECL_TOGGLE_ITEM(g_fb_grp,   STR_SYN_FB_GRP_T,   STR_SYN_FB_GRP_G,   PROC_ID_EXT_FB_GROUP)
+DECL_TOGGLE_ITEM(g_fb_hud,   STR_SYN_FB_HUD_T,   STR_SYN_FB_HUD_G,   PROC_ID_EXT_FB_HUD)
+DECL_TOGGLE_ITEM(g_fb_key,   STR_SYN_FB_KEY_T,   STR_SYN_FB_KEY_G,   PROC_ID_EXT_FB_SHORTCUT)
+DECL_EXEC_ITEM  (g_fb_open,  STR_SYN_FB_OPEN_T,  STR_SYN_FB_OPEN_G,  PROC_ID_EXT_FB_VIEW_OPEN)
 
 DECL_TOGGLE_ITEM(g_p3_lut_pack, STR_SYN_LUT_PACK_T, STR_SYN_LUT_PACK_G, PROC_ID_EXT_LUT_PACK)
 DECL_TOGGLE_ITEM(g_p3_lut_sel,  STR_SYN_LUT_SEL_T,  STR_SYN_LUT_SEL_G,  PROC_ID_EXT_LUT_SELECT)
@@ -984,6 +1003,8 @@ DECL_OPT_REC(g_opt_on_fb_ret,   SONY_STR_ON,  STR_SYN_FB_RET_G, SONY_ICON_ON,  S
 DECL_OPT_REC(g_opt_off_fb_ret,  SONY_STR_OFF, STR_SYN_FB_RET_G, SONY_ICON_OFF, SONY_STAT_OFF, 1u)
 DECL_OPT_REC(g_opt_on_fb_grp,   SONY_STR_ON,  STR_SYN_FB_GRP_G, SONY_ICON_ON,  SONY_STAT_ON,  0u)
 DECL_OPT_REC(g_opt_off_fb_grp,  SONY_STR_OFF, STR_SYN_FB_GRP_G, SONY_ICON_OFF, SONY_STAT_OFF, 1u)
+DECL_OPT_REC(g_opt_on_fb_hud,   SONY_STR_ON,  STR_SYN_FB_HUD_G, SONY_ICON_ON,  SONY_STAT_ON,  0u)
+DECL_OPT_REC(g_opt_off_fb_hud,  SONY_STR_OFF, STR_SYN_FB_HUD_G, SONY_ICON_OFF, SONY_STAT_OFF, 1u)
 DECL_OPT_REC(g_opt_fb_dir_far,  STR_SYN_FB_DIR_FAR,  STR_SYN_FB_DIR_G, 0u, 0u, 0u)
 DECL_OPT_REC(g_opt_fb_dir_near, STR_SYN_FB_DIR_NEAR, STR_SYN_FB_DIR_G, 0u, 0u, 1u)
 
@@ -1101,13 +1122,24 @@ static struct cmn_setting_node g_fb_ret_nodes[2];
 static void *g_fb_ret_opt_ptrs[2] = { &g_fb_ret_nodes[0], &g_fb_ret_nodes[1] };
 static struct cmn_setting_node g_fb_grp_nodes[2];
 static void *g_fb_grp_opt_ptrs[2] = { &g_fb_grp_nodes[0], &g_fb_grp_nodes[1] };
+static struct cmn_setting_node g_fb_hud_nodes[2];
+static void *g_fb_hud_opt_ptrs[2] = { &g_fb_hud_nodes[0], &g_fb_hud_nodes[1] };
+/* V2: focus-bracket sidebar shortcut options (same labels as LUT sidebar). */
+static struct cmn_setting_prop_rec g_fb_keyopt_recs[A7R3_FBVIEW_SHORTCUT_COUNT][8];
+static struct cmn_setting_props g_fb_keyopt_props[A7R3_FBVIEW_SHORTCUT_COUNT];
+static struct cmn_setting_node g_fb_keyopt_nodes[A7R3_FBVIEW_SHORTCUT_COUNT];
+static void *g_fb_keyopt_ptrs[A7R3_FBVIEW_SHORTCUT_COUNT];
 static struct cmn_setting_node g_sub_fb_p1_nodes[6];
 static void *g_sub_fb_p1_ptrs[6] = {
     &g_sub_fb_p1_nodes[0], &g_sub_fb_p1_nodes[1], &g_sub_fb_p1_nodes[2],
     &g_sub_fb_p1_nodes[3], &g_sub_fb_p1_nodes[4], &g_sub_fb_p1_nodes[5]
 };
-static struct cmn_setting_node g_sub_fb_pages[1];
-static void *g_sub_fb_page_ptrs[1] = { &g_sub_fb_pages[0] };
+static struct cmn_setting_node g_sub_fb_p2_nodes[3];
+static void *g_sub_fb_p2_ptrs[3] = {
+    &g_sub_fb_p2_nodes[0], &g_sub_fb_p2_nodes[1], &g_sub_fb_p2_nodes[2]
+};
+static struct cmn_setting_node g_sub_fb_pages[2];
+static void *g_sub_fb_page_ptrs[2] = { &g_sub_fb_pages[0], &g_sub_fb_pages[1] };
 
 static struct cmn_setting_node g_opt_nodes_onoff[8];
 static void *g_ev_opt_ptrs[2]    = { &g_opt_nodes_onoff[0], &g_opt_nodes_onoff[1] };
@@ -1259,7 +1291,7 @@ static void *g_sub_lut_ptrs[6] = {
  *   page 2 = the six tone/colour parameters */
 static struct cmn_setting_node g_sub_lut_detail_root;
 static struct cmn_setting_node g_sub_lut_detail_adj_root;
-static struct cmn_setting_node g_sub_fb_root; /* old R3 focus-bracket submenu root */
+static struct cmn_setting_node g_sub_fb_root; /* V2 focus-bracket submenu root */
 static struct cmn_setting_node g_sub_lut_p1_nodes[4];
 static void *g_sub_lut_p1_ptrs[4] = {
     &g_sub_lut_p1_nodes[0], &g_sub_lut_p1_nodes[1],
@@ -1689,13 +1721,17 @@ static void build_native_tree_nodes(unsigned node_vptr)
     init_seq_opt_table(node_vptr, g_dcal_sideopt_recs, g_dcal_sideopt_props,
                        g_dcal_sideopt_nodes, g_dcal_sideopt_ptrs,
                        2u, STR_SYN_DCAL_SIDE_BASE, STR_SYN_DCAL_SIDE_G);
-    /* Old R3 focus-bracket option tables. */
+    /* V2 focus-bracket option tables (9 shot counts, 10 step sizes). */
     init_seq_opt_table(node_vptr, g_fb_shots_opt_recs, g_fb_shots_opt_props,
                        g_fb_shots_opt_nodes, g_fb_shots_ptrs,
                        A7R3_FB_SHOTS_COUNT, STR_SYN_FB_SHOTS_BASE, STR_SYN_FB_SHOTS_G);
     init_seq_opt_table(node_vptr, g_fb_step_opt_recs, g_fb_step_opt_props,
                        g_fb_step_opt_nodes, g_fb_step_ptrs,
                        A7R3_FB_STEP_COUNT, STR_SYN_FB_STEP_BASE, STR_SYN_FB_STEP_G);
+    init_seq_opt_table(node_vptr, g_fb_keyopt_recs, g_fb_keyopt_props,
+                       g_fb_keyopt_nodes, g_fb_keyopt_ptrs,
+                       A7R3_FBVIEW_SHORTCUT_COUNT, STR_SYN_LUTVIEW_KEY_BASE,
+                       STR_SYN_FB_KEY_G);
     /* V2.10 double exposure option tables. */
     init_seq_opt_table(node_vptr, g_dexp_en_opt_recs, g_dexp_en_opt_props,
                        g_dexp_en_opt_nodes, g_dexp_en_opt_ptrs,
@@ -1803,21 +1839,30 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_lut_detail_adj_root, node_vptr, g_sub_lut_detail_adj_page_ptrs, 1, &g_sub_lut_detail_adj_root_props);
     zero_node(&g_sub_lut_detail_root, node_vptr, g_sub_lut_detail_page_ptrs, 2, &g_sub_lut_detail_root_props);
 
-    /* Old R3 focus-bracket submenu (single child of Tab7 page 6). */
+    /* V2 focus-bracket submenu: page 1 = start/shots/step/dir/group/return,
+     * page 2 = HUD sticky/shortcut/open sidebar.  Around-focus (V2 dir 2) is
+     * intentionally omitted: it needs the V2 LEXP kernel S2 block that ABI3
+     * does not have. */
     zero_node(&g_fb_dir_nodes[0], node_vptr, NULL, 0, &g_opt_fb_dir_far_props);
     zero_node(&g_fb_dir_nodes[1], node_vptr, NULL, 0, &g_opt_fb_dir_near_props);
     zero_node(&g_fb_ret_nodes[0], node_vptr, NULL, 0, &g_opt_on_fb_ret_props);
     zero_node(&g_fb_ret_nodes[1], node_vptr, NULL, 0, &g_opt_off_fb_ret_props);
     zero_node(&g_fb_grp_nodes[0], node_vptr, NULL, 0, &g_opt_on_fb_grp_props);
     zero_node(&g_fb_grp_nodes[1], node_vptr, NULL, 0, &g_opt_off_fb_grp_props);
+    zero_node(&g_fb_hud_nodes[0], node_vptr, NULL, 0, &g_opt_on_fb_hud_props);
+    zero_node(&g_fb_hud_nodes[1], node_vptr, NULL, 0, &g_opt_off_fb_hud_props);
     zero_node(&g_sub_fb_p1_nodes[0], node_vptr, NULL,              0,                   &g_fb_start_props);
     zero_node(&g_sub_fb_p1_nodes[1], node_vptr, g_fb_shots_ptrs,   A7R3_FB_SHOTS_COUNT, &g_fb_shots_props);
     zero_node(&g_sub_fb_p1_nodes[2], node_vptr, g_fb_step_ptrs,    A7R3_FB_STEP_COUNT,  &g_fb_step_props);
     zero_node(&g_sub_fb_p1_nodes[3], node_vptr, g_fb_dir_ptrs,     2,                   &g_fb_dir_props);
-    zero_node(&g_sub_fb_p1_nodes[4], node_vptr, g_fb_ret_opt_ptrs, 2,                   &g_fb_ret_props);
-    zero_node(&g_sub_fb_p1_nodes[5], node_vptr, g_fb_grp_opt_ptrs, 2,                   &g_fb_grp_props);
+    zero_node(&g_sub_fb_p1_nodes[4], node_vptr, g_fb_grp_opt_ptrs, 2,                   &g_fb_grp_props);
+    zero_node(&g_sub_fb_p1_nodes[5], node_vptr, g_fb_ret_opt_ptrs, 2,                   &g_fb_ret_props);
     zero_node(&g_sub_fb_pages[0], node_vptr, g_sub_fb_p1_ptrs, 6, &g_subpage_props);
-    zero_node(&g_sub_fb_root, node_vptr, g_sub_fb_page_ptrs, 1, &g_sub_fb_root_props);
+    zero_node(&g_sub_fb_p2_nodes[0], node_vptr, g_fb_hud_opt_ptrs, 2, &g_fb_hud_props);
+    zero_node(&g_sub_fb_p2_nodes[1], node_vptr, g_fb_keyopt_ptrs, A7R3_FBVIEW_SHORTCUT_COUNT, &g_fb_key_props);
+    zero_node(&g_sub_fb_p2_nodes[2], node_vptr, NULL, 0, &g_fb_open_props);
+    zero_node(&g_sub_fb_pages[1], node_vptr, g_sub_fb_p2_ptrs, 3, &g_subpage_props);
+    zero_node(&g_sub_fb_root, node_vptr, g_sub_fb_page_ptrs, 2, &g_sub_fb_root_props);
 
     /* V1.50/V1.82: sub-menu page 1 — live-view sidebar settings + LUT细节 */
     zero_node(&g_lutv_s1_nodes[0], node_vptr, NULL, 0, &g_opt_on_lutv_s1_props);
@@ -1843,7 +1888,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_sub_sa_ivl_nodes[5], node_vptr, NULL, 0, &g_sa_ivl_stop_row_props);
     zero_node(&g_sub_sa_ivl_page, node_vptr, g_sub_sa_ivl_ptrs, 6, &g_subpage_props);
 
-    /* Page 4: classic focus bracket / B门选项 / interval / progress / stop-all. */
+    /* Page 4: focus bracket / B门选项 / interval / progress / stop-all. */
     zero_node(&g_p4_nodes[0], node_vptr, g_sub_sa_ivl_page_ptrs, 1, &g_sa_sub_ivl_props);
     zero_node(&g_p4_nodes[1], node_vptr, g_sa_prog_opt_ptrs, 2, &g_sa_prog_row_props);
     zero_node(&g_p4_nodes[2], node_vptr, NULL, 0, &g_sa_stop_all_props);
@@ -2075,11 +2120,11 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
     };
     static const char *const fb_shots_labels[A7R3_FB_SHOTS_COUNT] = {
-        "3张", "5张", "10张", "15张", "20张", "30张", "50张", "99张"
+        "5张", "7张", "9张", "11张", "13张", "15张", "17张", "19张", "21张"
     };
     static const char *const fb_step_labels[A7R3_FB_STEP_COUNT] = {
-        "1 档", "2 档", "3 档", "4 档", "5 档",
-        "6 档", "7 档", "8 档", "9 档", "10 档"
+        "1 步", "2 步", "3 步", "4 步", "5 步",
+        "6 步", "7 步", "8 步", "9 步", "10 步"
     };
 
     if (res_id >= STR_SYN_SFX_ITEM_BASE &&
@@ -2454,25 +2499,31 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
         return a7r3_display_cal_is_ready()
             ? "开启后半按快门关闭浮窗，对焦事件照常透传"
             : "校色模块未就绪，当前不可用";
-    /* Old R3 v3.1 focus-bracket submenu strings. */
-    case STR_SYN_FB_SUB_T:    return "经典对焦包围";
-    case STR_SYN_FB_SUB_G:    return "旧 R3 版：可拍 3-99 张，每张移焦 1-10 档，可选方向、拍完回起点、连拍组显示。只拍不叠图";
+    /* V2 focus-bracket submenu strings. */
+    case STR_SYN_FB_SUB_T:    return "包围对焦设置";
+    case STR_SYN_FB_SUB_G:    return "进入二级菜单设置包围对焦张数、步幅、方向、间隔并启动拍摄";
     case STR_SYN_FB_START_T:
         return a7r3_focus_bracket_is_running() ? "停止包围对焦" : "开始包围对焦";
     case STR_SYN_FB_START_G:
-        return "对好焦按一下快门：第 1 张由你按，之后相机自动移焦并拍完。拍摄中按 MENU 可停止";
+        return "返回取景页并提示等待按快门，对好焦点按快门后自动开始包围对焦";
     case STR_SYN_FB_SHOTS_T:  return "拍摄张数";
-    case STR_SYN_FB_SHOTS_G:  return "这一组一共拍几张（含你按快门拍的第 1 张）。张数越多，覆盖的清晰范围越大";
-    case STR_SYN_FB_STEP_T:   return "每张移焦幅度";
-    case STR_SYN_FB_STEP_G:   return "每拍一张，焦点挪多少（1-10 档）：数字越大相邻两张焦点相差越远，数字小更细密";
-    case STR_SYN_FB_DIR_T:    return "移焦方向";
-    case STR_SYN_FB_DIR_G:    return "焦点移动的方向：从近处到远处，或从远处到近处。开始前请先把焦点对在起点上";
+    case STR_SYN_FB_SHOTS_G:  return "设置包围对焦序列的最大拍摄张数 (到限位自动停机)";
+    case STR_SYN_FB_STEP_T:   return "对焦步幅";
+    case STR_SYN_FB_STEP_G:   return "设置每两张照片之间步进马达移动的步数 (1 至 10 步)";
+    case STR_SYN_FB_DIR_T:    return "步进方向";
+    case STR_SYN_FB_DIR_G:    return "设置对焦点移动方向：由近到远或由远到近";
     case STR_SYN_FB_DIR_FAR:  return "近 -> 远";
     case STR_SYN_FB_DIR_NEAR: return "远 -> 近";
-    case STR_SYN_FB_RET_T:    return "拍完回到起点";
-    case STR_SYN_FB_RET_G:    return "开：拍完自动回到开始时的焦点；关：停在最后一张的焦点";
+    case STR_SYN_FB_RET_T:    return "拍完回原点";
+    case STR_SYN_FB_RET_G:    return "拍摄结束后自动退回起始焦点并恢复原对焦模式";
     case STR_SYN_FB_GRP_T:    return "照片以组显示";
-    case STR_SYN_FB_GRP_G:    return "开：这组照片在回放时显示为一个连拍组（需开启连拍组显示）；关：逐张分开";
+    case STR_SYN_FB_GRP_G:    return "将同一次包围对焦拍摄的照片合并为原生连拍组（需开启相机连拍组显示）";
+    case STR_SYN_FB_HUD_T:    return "拍摄时状态常驻";
+    case STR_SYN_FB_HUD_G:    return "开始拍摄后自动显示张数计数并保持到拍摄结束（关闭则仅用短暂提示）";
+    case STR_SYN_FB_KEY_T:    return "浮窗快捷键";
+    case STR_SYN_FB_KEY_G:    return "设置在取景器长按哪个按键打开/关闭包围对焦浮窗（长按切换）";
+    case STR_SYN_FB_OPEN_T:   return "打开包围对焦浮窗";
+    case STR_SYN_FB_OPEN_G:   return "退出设置菜单并打开包围对焦侧栏（也可用长按快捷键唤出）";
     case STR_SYN_SA_FMEM_SUB_T:    return "焦点记忆 A/B";
     case STR_SYN_SA_FMEM_SUB_G:    return "记录当前镜头对焦刻度并闭环回位（需镜头距离回读）";
     case STR_SYN_SA_FMEM_SAVE_A_T: return "记录焦点 A";
@@ -2787,7 +2838,8 @@ static int is_lut_detail_proc(int proc_id)
 
 static int is_fb_proc(int proc_id)
 {
-    return proc_id >= PROC_ID_EXT_FB_SUBMENU && proc_id <= PROC_ID_EXT_FB_GROUP;
+    return (proc_id >= PROC_ID_EXT_FB_SUBMENU && proc_id <= PROC_ID_EXT_FB_GROUP) ||
+           (proc_id >= PROC_ID_EXT_FB_HUD && proc_id <= PROC_ID_EXT_FB_VIEW_OPEN);
 }
 
 static int is_lutview_proc(int proc_id)
@@ -2861,6 +2913,20 @@ void a7r3_tab7_model_set(int proc_id, int val)
     m = g_mgr_self ? g_mgr_self
                    : (void *)(uintptr_t)(g_vu2_base + VU2_PROC_MGR_INST);
     (void)g_real_set_value(m, proc_id, val);
+}
+
+/* V2 focus-bracket compatibility wrappers (same manager bridge). */
+int a7r3_native_tab7_get_native_value(int proc_id, int *out_val)
+{
+    return a7r3_tab7_model_get(proc_id, out_val);
+}
+
+int a7r3_native_tab7_set_native_value(int proc_id, int val)
+{
+    if (!g_real_set_value)
+        return 0;
+    a7r3_tab7_model_set(proc_id, val);
+    return 1;
 }
 
 static void do_reset_all(void);
@@ -3010,6 +3076,12 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
             return 1;
         case PROC_ID_EXT_FB_GROUP:
             *out_val = a7r3_focus_bracket_get_group_photos() ? 0 : 1;
+            return 1;
+        case PROC_ID_EXT_FB_HUD:
+            *out_val = a7r3_focus_bracket_get_hud_sticky() ? 0 : 1;
+            return 1;
+        case PROC_ID_EXT_FB_SHORTCUT:
+            *out_val = a7r3_focus_bracket_view_get_shortcut();
             return 1;
         case PROC_ID_EXT_LUTVIEW_KEY:
             *out_val = a7r3_lut_view_get_shortcut();
@@ -3249,7 +3321,25 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
         case PROC_ID_EXT_FB_GROUP:
             a7r3_focus_bracket_set_group_photos(val == 0 ? 1 : 0);
             return 1;
+        case PROC_ID_EXT_FB_HUD:
+            a7r3_focus_bracket_set_hud_sticky(val == 0 ? 1 : 0);
+            return 1;
+        case PROC_ID_EXT_FB_SHORTCUT:
+            if (val != 0 && a7r3_lut_view_is_ready() &&
+                a7r3_lut_view_get_shortcut() == val)
+                a7r3_lut_view_set_shortcut(A7R3_LUTVIEW_SHORTCUT_OFF);
+            if (val != 0 && a7r3_display_cal_get_shortcut() == val)
+                a7r3_display_cal_set_shortcut(A7R3_DCAL_SHORTCUT_OFF);
+            if (val >= 1 && val <= 6 && a7r3_ev_dial_get_hold_key() == val)
+                a7r3_ev_dial_set_hold_key(A7R3_EV_HOLD_OFF);
+            if (val != 0 && a7r3_radial_menu_is_ready() &&
+                a7r3_radial_menu_get_shortcut() == val)
+                a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF);
+            a7r3_focus_bracket_view_set_shortcut(val);
+            return 1;
         case PROC_ID_EXT_LUTVIEW_KEY:
+            if (val >= 1 && val <= 6 && a7r3_focus_bracket_view_get_shortcut() == val)
+                a7r3_focus_bracket_view_set_shortcut(A7R3_FBVIEW_SHORTCUT_OFF);
             if (val >= 1 && val <= 6 && a7r3_ev_dial_get_hold_key() == val)
                 a7r3_ev_dial_apply_hold_key(0);
             if (val >= 1 && val <= 6 && a7r3_display_cal_get_shortcut() == val)
@@ -3266,6 +3356,8 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
             a7r3_lut_view_set_s1_exit(val == 0 ? 1 : 0);
             return 1;
         case PROC_ID_EXT_EV_HOLD_KEY:
+            if (val >= 1 && val <= 6 && a7r3_focus_bracket_view_get_shortcut() == val)
+                a7r3_focus_bracket_view_set_shortcut(A7R3_FBVIEW_SHORTCUT_OFF);
             if (val >= 1 && val <= 6 && a7r3_display_cal_get_shortcut() == val)
                 a7r3_display_cal_set_shortcut(0);
             if (val >= 1 && val <= 6 && a7r3_radial_menu_is_ready() &&
@@ -3274,6 +3366,8 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
             a7r3_ev_dial_apply_hold_key(val);
             return 1;
         case PROC_ID_EXT_RADIAL_SHORTCUT:
+            if (val != 0 && a7r3_focus_bracket_view_get_shortcut() == val)
+                a7r3_focus_bracket_view_set_shortcut(A7R3_FBVIEW_SHORTCUT_OFF);
             if (val != 0 && a7r3_lut_view_is_ready() &&
                 a7r3_lut_view_get_shortcut() == val)
                 a7r3_lut_view_set_shortcut(A7R3_LUTVIEW_SHORTCUT_OFF);
@@ -3329,6 +3423,8 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
             /* One physical key has one owner: picking it for dcal clears the
              * same key on EV hold and on the LUT sidebar. */
             if (val >= 1 && val <= 6) {
+                if (a7r3_focus_bracket_view_get_shortcut() == val)
+                    a7r3_focus_bracket_view_set_shortcut(A7R3_FBVIEW_SHORTCUT_OFF);
                 if (a7r3_ev_dial_get_hold_key() == val)
                     a7r3_ev_dial_set_hold_key(0);
                 if (a7r3_lut_view_is_ready() && a7r3_lut_view_get_shortcut() == val)
@@ -3347,9 +3443,9 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
         default:
             if (is_sa_proc(proc_id)) {
                 int item = sa_item_for_proc(proc_id);
-                /* The classic R3 focus-bracket engine owns the lens while it
-                 * runs: do not let any SA2 task (DOF/TB/interval/bracket) start
-                 * or change parameters underneath it. */
+                /* The focus-bracket engine owns the lens while it runs: do
+                 * not let any SA2 task (DOF/TB/interval/bracket) start or
+                 * change parameters underneath it. */
                 if (a7r3_focus_bracket_is_running())
                     return 1;
                 if (item >= 0)
@@ -3366,7 +3462,7 @@ __attribute__((noinline))
 static int mgr_is_grayout_hook(void *mgr, int proc_id)
 {
     T7_MARK(0x33);
-    /* Cross-engine interlock (2026-12-28): classic 包围对焦 and SA2 直驱包围
+    /* Cross-engine interlock (2026-12-28): 包围对焦 and SA2 直驱包围
      * share the lens; gray the other engine's rows while one is busy. */
     if (is_sa_proc(proc_id) && a7r3_focus_bracket_is_running())
         return 1;
@@ -3377,6 +3473,10 @@ static int mgr_is_grayout_hook(void *mgr, int proc_id)
     if (is_lut_proc(proc_id) && !a7r3_lut_is_ready())
         return 1;
     if (is_fb_proc(proc_id) && !a7r3_focus_bracket_is_ready())
+        return 1;
+    if ((proc_id == PROC_ID_EXT_FB_HUD || proc_id == PROC_ID_EXT_FB_SHORTCUT ||
+         proc_id == PROC_ID_EXT_FB_VIEW_OPEN) &&
+        !a7r3_focus_bracket_view_is_ready())
         return 1;
     /* V1.82: LUT Detail is only usable while a LUT is actually selected. */
     if (is_lut_detail_proc(proc_id) && !lut_detail_is_available())
@@ -3426,6 +3526,10 @@ static int mgr_is_grayout_val_hook(void *mgr, int proc_id, int val)
     if (is_lut_proc(proc_id) && !a7r3_lut_is_ready())
         return 1;
     if (is_fb_proc(proc_id) && !a7r3_focus_bracket_is_ready())
+        return 1;
+    if ((proc_id == PROC_ID_EXT_FB_HUD || proc_id == PROC_ID_EXT_FB_SHORTCUT ||
+         proc_id == PROC_ID_EXT_FB_VIEW_OPEN) &&
+        !a7r3_focus_bracket_view_is_ready())
         return 1;
     /* V1.82: LUT Detail is only usable while a LUT is actually selected. */
     if (is_lut_detail_proc(proc_id) && !lut_detail_is_available())
@@ -3506,6 +3610,7 @@ static void do_reset_all(void)
     a7r3_lut_view_reset();
     a7r3_radial_menu_reset();
     a7r3_focus_bracket_reset();
+    a7r3_focus_bracket_view_reset();
     a7r3_bulb14_reset();
     a7r3_staple_track_reset();
     a7r3_shutter_sfx_reset();
@@ -3546,10 +3651,13 @@ static int mgr_exec_hook(void *mgr, int proc_id)
             a7r3_shutter_sfx_rescan_sd();
             return 1;
         case PROC_ID_EXT_FB_START:
-            /* Cross-engine interlock: never start classic focus bracket while
+            /* Cross-engine interlock: never start focus bracket while
              * any SA2 shoot-assist task is running. */
             if (!a7r3_shoot_assist_is_busy())
                 a7r3_focus_bracket_start_or_stop();
+            return 1;
+        case PROC_ID_EXT_FB_VIEW_OPEN:
+            a7r3_focus_bracket_view_request_open_from_menu();
             return 1;
         case PROC_ID_EXT_RESET_ALL:
             do_reset_all();
@@ -3585,7 +3693,7 @@ static int mgr_exec_hook(void *mgr, int proc_id)
             return 1;
         case PROC_ID_EXT_SA_STOP_ALL:
             a7r3_shoot_assist_abort_all();
-            /* "停止当前拍摄任务" also stops the classic focus bracket. */
+            /* "停止当前拍摄任务" also stops the focus bracket. */
             if (a7r3_focus_bracket_is_running())
                 a7r3_focus_bracket_start_or_stop();
             return 1;

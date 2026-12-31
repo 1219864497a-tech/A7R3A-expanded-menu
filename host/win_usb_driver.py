@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Windows libusb-win32 driver manager for Sony A7R3A (GPL-3.0).
 
-One-click flow: bind `libusb-win32` to Sony Mass Storage (`054C:0D99`) with the
-bundled Zadig 2.8 package (libusb-win32 **1.2.7.3**), inject, then restore native
-Windows `USBSTOR` and remove every temporary Sony `libusb-win32` INF package
-via `pnputil`.  The Service Mode node (`054C:0336` / `054C:02A9`) is bound from
-inside the injector's wait loop with bundled `wdi-simple.exe` (libwdi, 1.4.0) —
-that path is the only one where 1.4.0 works; binding MSC with 1.4.0 makes
+One-click injection flow (since 2026-12-31): pin a clean driver ownership
+baseline while the camera is on native USBSTOR, launch the bundled Zadig 2.8
+for a manual `libusb-win32` **1.2.7.3** bind of Sony Mass Storage
+(`054C:0D99`), verify the binding with a read-only libusb probe, inject, then
+restore native Windows `USBSTOR` and remove every temporary Sony
+`libusb-win32` INF package installed after that baseline via `pnputil`.
+The Service Mode node (`054C:0336` / `054C:02A9`) is still bound from inside
+the injector's wait loop with bundled `wdi-simple.exe` (libwdi, 1.4.0) — that
+path is the only one where 1.4.0 works; binding MSC with 1.4.0 makes
 `libusb_open` fail with Access denied on this machine.
 
 All device and driver store detection is locale-independent (JSON / INF text).
@@ -623,18 +626,18 @@ def install_libusb0_for_pid(
 
 
 def zadig_hint(pid: int | None = None) -> str:
-    """自动绑定失败时的兜底：用随包 Zadig 2.8 手动绑一次（只需一次）。"""
+    """自动绑定失败时的兜底：用随包 Zadig 2.8 手动绑定。"""
     exe = ZADIG_EXE
     pidtxt = f"0x{pid:04X}" if pid else "0x0D99"
     lines = [
-        "自动绑定驱动失败。第一次在这台机器上用（或系统重装过）时，需要先用 Zadig 2.8",
-        f"手动绑一次 libusb-win32 {LIBUSB1273_VERSION}（它会登记驱动签名证书），之后就能全自动。",
+        "自动绑定驱动失败。请用随包 Zadig 2.8 手动绑定",
+        f"libusb-win32 {LIBUSB1273_VERSION}（当前一键注入也会先引导这一步）。",
         "",
         f"  1) 双击（右键 → 以管理员身份运行）: {exe}",
         "  2) 菜单 Options → 勾选 List All Devices",
         f"  3) 下拉选 Sony 相机（VID 054C / PID {pidtxt}）",
         f"  4) 驱动栏选 libusb-win32 (v{LIBUSB1273_VERSION})，点 Replace Driver",
-        "  5) 回到这里重新双击 一键注入.cmd",
+        "  5) 绑定完成后关闭 Zadig，回到这里重新运行 一键注入.cmd",
         "",
         "装好后相机不会出现在「我的电脑」里，属正常；注入结束会自动还原成原生驱动。",
     ]
@@ -783,6 +786,77 @@ def ensure_service_mode_driver_ready(seen_pids: set[int] | None = None) -> bool:
     return False
 
 
+def pin_clean_baseline() -> dict:
+    """Pin the pre-injection driver state before the manual Zadig bind.
+
+    ``restore_all_sony_drivers`` only removes packages that appear after this
+    ownership baseline.  The baseline must therefore be captured while the
+    camera is still on native ``USBSTOR`` and no Sony libusb package exists;
+    otherwise the manual Zadig package could not be proven ours and would not
+    be removed at the end.
+    """
+    infos = find_sony_libusb_infs()
+    if infos:
+        names = ", ".join(str(i.get("published_name") or "?") for i in infos)
+        raise RuntimeError(
+            "系统中已存在 Sony libusb 驱动包（" + names + "）。\n"
+            "请先运行 .\\test.ps1 -Restore 恢复原生 USBSTOR 驱动，再重新运行一键注入。"
+        )
+    present = [d for d in list_sony_pnp_devices() if d["present"]]
+    if present:
+        msc = [
+            d for d in present
+            if d["pid"] == A7R3A_MSC_PID
+            and d["service_lower"] == "usbstor"
+            and d.get("status_upper", str(d["status"]).upper()) == "OK"
+        ]
+        if not msc:
+            desc = ", ".join(
+                f"0x{d['pid']:04X}({d['service'] or '无驱动'}/Status={d['status']})"
+                for d in present
+            )
+            raise RuntimeError(
+                "相机当前不是原生 USBSTOR 大容量存储状态（" + desc + "）。\n"
+                "请先拔插/切回大容量存储并运行 .\\test.ps1 -Restore，确认原生驱动后再试。"
+            )
+    return _ensure_driver_backup()
+
+
+def check_manual_binding(timeout: float = 20.0) -> tuple[bool, str]:
+    """Read-only check of the user's manual Zadig binding.
+
+    Requires 0x054C:0x0D99 to be present as libusb0/Status=OK and verifies
+    with a fresh-process libusb open that the driver is actually usable.
+    Never installs, removes, or binds any driver.
+    """
+    deadline = time.time() + timeout
+    last = "未检测到 0x054C:0x0D99（大容量存储模式）"
+    while True:
+        present = [d for d in list_sony_pnp_devices() if d["present"]]
+        msc = [d for d in present if d["pid"] == A7R3A_MSC_PID]
+        if msc:
+            d = msc[0]
+            status_up = d.get("status_upper", str(d["status"]).upper())
+            if d["service_lower"] == "libusb0" and status_up == "OK":
+                remaining = max(1.0, deadline - time.time())
+                ok, why = probe_libusb_device_fresh(
+                    A7R3A_MSC_PID, timeout=min(15.0, remaining)
+                )
+                if ok:
+                    return True, f"0x054C:0x0D99 libusb0 ({why})"
+                last = f"libusb 打不开设备: {why}"
+            else:
+                last = (
+                    f"当前驱动 {d['service'] or '无驱动'} "
+                    f"(Status={d['status']})，不是 libusb0/OK"
+                )
+        else:
+            last = "未检测到 0x054C:0x0D99（大容量存储模式）"
+        if time.time() >= deadline:
+            return False, last
+        time.sleep(1.0)
+
+
 def restore_all_sony_drivers(verbose: bool = True) -> dict:
     """Remove only Sony libusb packages installed after this tool's baseline.
 
@@ -929,7 +1003,8 @@ def format_status_lines() -> list[str]:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Sony A7R3A Windows USB driver manager")
     ap.add_argument("action",
-                    choices=("status", "auto-bind", "check-camera", "install-msc", "install-senser",
+                    choices=("status", "pin-baseline", "check-binding", "auto-bind",
+                             "check-camera", "install-msc", "install-senser",
                              "restore", "zadig-path"))
     args = ap.parse_args()
 
@@ -937,6 +1012,21 @@ def main() -> int:
         for line in format_status_lines():
             print(line)
         return 0
+    if args.action == "pin-baseline":
+        try:
+            pin_clean_baseline()
+        except (RuntimeError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(f"OK: clean driver baseline pinned ({BACKUP_FILE})")
+        return 0
+    if args.action == "check-binding":
+        ok, why = check_manual_binding()
+        if ok:
+            print(f"OK: manual binding usable: {why}")
+            return 0
+        print(f"[X] manual binding not usable: {why}", file=sys.stderr)
+        return 1
     if args.action == "zadig-path":
         print(ZADIG_EXE)
         print(f"present={ZADIG_EXE.is_file()} verified={verify_zadig_binary()}")

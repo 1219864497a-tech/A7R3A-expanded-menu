@@ -1,6 +1,6 @@
 @echo off
 REM One-click injector. Self-elevates once (same idea as the upstream
-REM a7r3-ram-extension-menu launcher): the WHOLE flow - bind libusb-win32,
+REM a7r3-ram-extension-menu launcher): the WHOLE flow - manual Zadig 2.8 bind,
 REM inject, restore - then runs inside a single elevated process.  That is what
 REM lets the injector bind the camera's Service Mode node (0x0336) from inside
 REM its wait loop, right after the camera re-enumerates from the driver swap.
@@ -21,7 +21,8 @@ color 0A
 cd /d "%~dp0"
 title A7R3A Expanded Menu V1.82 (final 5-page menu / touch and mask fix)
 echo Starting... (log: inject-log.txt)
-echo   driver : auto-bind libusb-win32 1.2.7.3, restore Windows driver when done
+echo   driver : manual Zadig 2.8 bind (libusb-win32 1.2.7.3), restore Windows driver when done
+echo   note   : when Zadig opens, select Sony 054C:0D99 -> libusb-win32 1.2.7.3 -> Replace Driver, then close it
 echo   [1/2] FL4 kernel module  (RAM only, enables the LUT page)
 echo   [2/2] menu module .so
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0test.ps1" -OneClick

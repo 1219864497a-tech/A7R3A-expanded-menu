@@ -18,6 +18,9 @@ void a7r3_config_remove(void);
 int  a7r3_config_get_auto_save(void);
 void a7r3_config_set_auto_save(int on);
 void a7r3_config_request_save_now(void);
+/* V2 modules call this after a setting change; local autosave is poll-based,
+ * so this only brings the next live scan forward. */
+void a7r3_config_mark_dirty(void);
 void a7r3_config_guide(char *dst, unsigned cap);
 
 #endif /* A7R3_CONFIG_H */

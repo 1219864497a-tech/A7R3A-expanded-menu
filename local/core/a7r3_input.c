@@ -114,6 +114,7 @@ static volatile a7r3_key_intercept_cb g_pbwave_key_cb;
 static volatile a7r3_key_raw_cb g_radial_raw_cb;
 static volatile a7r3_key_raw_cb g_ev_hold_cb;
 static volatile a7r3_key_intercept_cb g_dexp_key_cb;
+static volatile a7r3_key_intercept_cb g_fbview_cb;
 static volatile a7r3_key_intercept_cb g_radial_cb;
 static volatile a7r3_touch_intercept_cb g_touch_intercept_cb;
 static volatile a7r3_touch_intercept_cb g_dexp_touch_cb;
@@ -164,9 +165,7 @@ static void record_ev_real(unsigned code, unsigned w1, unsigned w2)
 
 static int is_passive_sensor_event(unsigned code)
 {
-    return code == 0x18000001u || /* KEY_DIGITALLEVEL_ANGLE */
-           code == 0x17000001u || code == 0x17000002u || code == 0x17000003u || /* KEY_ILLUMI_LEVEL_* */
-           code == 0x06000001u || code == 0x06000002u || code == 0x06000081u;   /* KEY_TP_* */
+    return a7r3_input_is_passive_sensor(code);
 }
 
 static int is_nav_key(unsigned code)
@@ -304,6 +303,16 @@ static int nm_osal_rcv_hook(unsigned qid, void **msg_out, int timeout)
                 if (!is_pass && g_dexp_key_cb) {
                     a7r3_key_intercept_cb dcb = g_dexp_key_cb;
                     if (dcb(w[0], w[2])) {
+                        if (g_osal_free_msg) {
+                            g_osal_free_msg(qid, msg);
+                            continue;
+                        }
+                        return rc;
+                    }
+                }
+                if (!is_pass && g_fbview_cb) {
+                    a7r3_key_intercept_cb fcb = g_fbview_cb;
+                    if (fcb(w[0], w[2])) {
                         if (g_osal_free_msg) {
                             g_osal_free_msg(qid, msg);
                             continue;
@@ -773,6 +782,7 @@ void a7r3_input_remove(void)
     g_radial_raw_cb = NULL;
     g_ev_hold_cb = NULL;
     g_dexp_key_cb = NULL;
+    g_fbview_cb = NULL;
     g_radial_cb = NULL;
     g_touch_intercept_cb = NULL;
     g_dexp_touch_cb = NULL;
@@ -943,6 +953,12 @@ void a7r3_input_set_pbwave_key_cb(a7r3_key_intercept_cb cb)
 void a7r3_input_set_radial_key_cb(a7r3_key_intercept_cb cb)
 {
     g_radial_cb = cb;
+    a7r3_dsb();
+}
+
+void a7r3_input_set_fbview_cb(a7r3_key_intercept_cb cb)
+{
+    g_fbview_cb = cb;
     a7r3_dsb();
 }
 

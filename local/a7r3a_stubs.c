@@ -94,7 +94,7 @@ WEAK void a7r3_shoot_assist_ivl_status(char *dst, unsigned cap) { (void)dst; (vo
 WEAK void a7r3_shoot_assist_reset_defaults(void) {}
 WEAK unsigned sa_tb_custom_seconds(unsigned idx) { (void)idx; return 0u; }
 
-/* ---- old R3 focus-bracket menu (full build only; weak for Core/Release) -- */
+/* ---- V2 focus-bracket menu (full build only; weak for Core/Release) ----- */
 WEAK int  a7r3_focus_bracket_install(void) { return -1; }
 WEAK void a7r3_focus_bracket_remove(void) {}
 WEAK void a7r3_focus_bracket_reset(void) {}
@@ -111,6 +111,17 @@ WEAK int  a7r3_focus_bracket_get_auto_return(void) { return 0; }
 WEAK void a7r3_focus_bracket_set_auto_return(int on) { (void)on; }
 WEAK int  a7r3_focus_bracket_get_group_photos(void) { return 0; }
 WEAK void a7r3_focus_bracket_set_group_photos(int on) { (void)on; }
+WEAK int  a7r3_focus_bracket_get_shots_count(void) { return 0; }
+WEAK int  a7r3_focus_bracket_get_shots_count_at(int idx) { (void)idx; return 0; }
+WEAK int  a7r3_focus_bracket_get_hud_sticky(void) { return 0; }
+WEAK void a7r3_focus_bracket_set_hud_sticky(int on) { (void)on; }
+WEAK int  a7r3_focus_bracket_get_done_count(void) { return 0; }
+WEAK int  a7r3_focus_bracket_get_total_count(void) { return 0; }
+
+/* The V2 around-focus mode needs the FL4 LEXP S2 block, which A7R3A ABI3 does
+ * not have.  A7R3_FB_DIR_COUNT=2 keeps that branch unreachable; this weak
+ * no-op also keeps Core/Release linkable without V2's long-exp module. */
+WEAK void a7r3_long_exp_set_s2_on_block(int on) { (void)on; }
 
 /* ---- lut ------------------------------------------------------------- */
 WEAK int  a7r3_lut_install(void) { return -1; }
@@ -312,7 +323,14 @@ WEAK void a7r3_radial_menu_set_shortcut(int mode) { (void)mode; }
 WEAK void a7r3_radial_menu_reset(void) {}
 WEAK void a7r3_radial_menu_tick(void) {}
 
-/* ---- focus-bracket sidebar not ported: radial slot must stay disabled -- */
+/* ---- V2 focus-bracket sidebar (full build only; weak for Core/Release) -- */
+WEAK int  a7r3_focus_bracket_view_install(void) { return -1; }
+WEAK void a7r3_focus_bracket_view_remove(void) {}
 WEAK int  a7r3_focus_bracket_view_is_ready(void) { return 0; }
 WEAK int  a7r3_focus_bracket_view_is_open(void) { return 0; }
 WEAK void a7r3_focus_bracket_view_request_open_from_menu(void) {}
+WEAK void a7r3_focus_bracket_view_force_close(int save_cfg) { (void)save_cfg; }
+WEAK int  a7r3_focus_bracket_view_get_shortcut(void) { return 0; }
+WEAK void a7r3_focus_bracket_view_set_shortcut(int mode) { (void)mode; }
+WEAK void a7r3_focus_bracket_view_reset(void) {}
+WEAK void a7r3_focus_bracket_view_tick(void) {}

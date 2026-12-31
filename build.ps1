@@ -242,8 +242,9 @@ if ((-not $Core) -and (-not $Release)) {
         (Join-Path $src "modules\a7r3_radial_menu.c"),
         # V2.10: move the audio meter while a live-view scope is active
         (Join-Path $src "modules\a7r3_audio_pos.c"),
-        # Old R3 v3.1 focus-bracket menu (from the worktree; default on now)
-        (Join-Path $src "modules\a7r3_focus_bracket.c")
+        # V2 focus-bracket engine + sidebar (default on; around-focus omitted on ABI3)
+        (Join-Path $src "modules\a7r3_focus_bracket.c"),
+        (Join-Path $src "modules\a7r3_focus_bracket_view.c")
     )
 }
 }

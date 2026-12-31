@@ -114,7 +114,7 @@ class ScopeMenuAndConfig(unittest.TestCase):
         life = read("local/a7r3a_lifecycle.h")
         entry = read("local/a7r3a_entry.c")
         self.assertIn("A7R3A_LIFE_LV_WAVE  = 1u << 23", life)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x7ffffffu", life)
+        self.assertIn("#define A7R3A_LIFE_ALL 0xfffffffu", life)
         order = life.split("static const unsigned A7R3A_TEARDOWN_ORDER[] = {", 1)[1]
         self.assertLess(order.index("A7R3A_LIFE_LV_WAVE"),
                         order.index("A7R3A_LIFE_FB_HOOK"))

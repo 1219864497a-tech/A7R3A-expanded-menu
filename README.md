@@ -99,28 +99,32 @@
 | Python | **3.8+ 64 位**（依赖已随包在 `.toolchain\`，只是解释器要自己装；3.11 与 3.12 都实测可用） |
 | 相机设置 | MENU → 设置 → **USB连接 → 大容量存储** |
 
-### 2. USB 驱动：**一键注入自己管**（不用每次手动绑了）
+### 2. USB 驱动：**一键注入先引导 Zadig 手动绑定，结束后自动还原**（无需重启）
 
-一键注入现在的顺序是：**绑 `libusb-win32` 1.2.7.3（Zadig 2.8 同款）→ 注入 → 结束再还原成
-Windows 原生驱动**。全部在那一次 UAC 提权里完成，不额外弹窗；成功或失败都会还原，
-相机回到原生 `USBSTOR`，可以直接读卡。
+一键注入现在的顺序是：**固定干净驱动基线 → 自动打开随包 Zadig 2.8，手动绑
+`libusb-win32` 1.2.7.3 → 只读校验绑定可用 → 注入 → 结束自动还原成 Windows 原生
+`USBSTOR` 驱动**。全部在那一次 UAC 提权里完成；成功或失败都会还原，相机回到原生
+`USBSTOR`，可以直接读卡，**不需要为驱动提示重启 Windows**。
 
-- 驱动包随包在 `host\win_driver\drv\libusb-win32-1.2.7.3\`（INF / CAT / SYS / DLL 齐全，
-  从 Zadig 2.8 装过的机器上导出）。一键注入用 `pnputil /add-driver` 装、结束 `pnputil
-  /delete-driver` 删，不写注册表全局项；
-- 装完会**用 libusb 真打开一次设备**做校验——libwdi 1.5.1 自带的 1.4.0 那种“装得上、
-  跑不起来”会被直接拦下，不会带着坏驱动去注入；
-- **第一次在这台机器上**（或系统重装后）如果自动安装失败（驱动签名证书还没登记），
-  用随包 Zadig 2.8 手动绑一次即可，**之后永久全自动**：
+- 本机 `pnputil /add-driver` 自动安装会因驱动签名根证书未受信任失败（`0x800B0109`），
+  因此不再走自动绑定，改为每次由随包 Zadig 2.8 手动绑定；结束时按“注入前固定的干净
+  基线之后新增的驱动包”自动卸载并恢复原生驱动。
+- 驱动包随包在 `host\win_driver\drv\libusb-win32-1.2.7.3\`；随包 `zadig-2.8.exe`
+  位于 `host\win_driver\`。
+- 每次一键注入会先固定基线，然后**自动弹出 Zadig 2.8**；按下面步骤操作后关闭 Zadig，
+  脚本会自动继续：
 
-  1. 双击（或右键 → 以管理员身份运行）**`host\win_driver\zadig-2.8.exe`**
-  2. 菜单 **Options → 勾选 List All Devices**
-  3. 下拉框选 **Sony 相机**（右侧显示 `USB 054C 0D99`）
-  4. 驱动栏选 **`libusb-win32 (v1.2.7.3)`** → **Replace Driver**
+  1. 菜单 **Options → 勾选 List All Devices**
+  2. 下拉框选 **Sony 相机**（右侧显示 `USB 054C 0D99`，`ILCE-7RM3A`）
+  3. 驱动栏选 **`libusb-win32 (v1.2.7.3)`** → **Replace Driver**
+  4. 绑定完成后**关闭 Zadig**；脚本用只读 libusb 探测确认绑定可用后再继续注入
 
-- 想让驱动留着（下次注入更快）：在仓库根放一个空文件 `keep-driver.txt`；
-  想读卡时删掉它，再跑一次 `test.ps1 -Restore`；
-- 手动还原：`test.ps1 -Restore`；只看驱动状态：`test.ps1 -Status`。
+- 若绑定校验失败，注入中止并尝试还原驱动。新流程要求开始时相机处于原生 `USBSTOR`、
+  且没有残留 Sony libusb 驱动包；如有残留，先跑 `test.ps1 -Restore` 再重试。
+- 旧的 `keep-driver.txt` 不适用于新的手动 Zadig 一键流程（该流程每次都会还原原生驱动；
+  若仓库根仍有该文件建议删除）。
+- 手动兜底绑定（只打开 Zadig，不注入）：`test.ps1 -Arm`；手动还原：`test.ps1 -Restore`；
+  只看驱动状态：`test.ps1 -Status`。
 
 > 注入后相机还在 Service Mode，驱动已经还给 Windows；想读卡时把相机断电/拔插回
 > 大容量存储即可（不用再跑 Zadig）。
@@ -157,8 +161,11 @@ Windows 驱动。**支持反复运行**：同版本不重写；旧版或残缺�
 ```
 [OK] 型号校验通过：ILCE-7RM3A
 [OK] USB 模式正确
-[*] 相机驱动：需要时自动绑定 libusb-win32 1.2.7.3（Zadig 2.8 同款）...
-[+] 0x054C:0x0D99 已绑定 libusb-win32 1.2.7.3（bus 1 / addr 7）
+[*] 驱动步骤 1/3：固定当前干净驱动基线...
+[*] 驱动步骤 2/3：打开随包 Zadig 2.8，请手动绑定 libusb-win32 1.2.7.3 ...
+（在 Zadig 中绑定 054C:0D99 → libusb-win32 1.2.7.3 → Replace Driver，然后关闭 Zadig）
+[*] 驱动步骤 3/3：校验手动绑定是否可用（只读）...
+[OK] 手动绑定已就绪；继续注入，结束时自动还原 Windows 原生 USBSTOR 驱动。
 a7r3_fl4: installed 5/5 hooks ...
 [OK] FL4 内核模块已加载
 [OK] 注入成功：相机上按 MENU，第 7 个大类就是拓展菜单
@@ -166,8 +173,9 @@ a7r3_fl4: installed 5/5 hooks ...
 [+] 相机已恢复为 Windows 原生 USBSTOR 驱动。
 ```
 
-> 顺序是**先驱动、再内核模块、最后菜单模块**；内核模块只改 RAM，未启用时全部直通。
-> 驱动在注入结束（含失败）时自动还原，不需要再手动跑 Zadig 或 `-Restore`。
+> 顺序是**先固定基线并由 Zadig 手动绑定驱动、再内核模块、最后菜单模块**；内核模块只改
+> RAM，未启用时全部直通。驱动在注入结束（含失败）时自动还原，不需要重启 Windows，
+> 也不需要再手动跑 Zadig 或 `-Restore`。
 
 **换构建 / 回退**（默认直接使用当前发布包，不需要本地 `build\`）：
 

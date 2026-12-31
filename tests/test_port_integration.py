@@ -232,8 +232,9 @@ class DisplayCalibrationPort(unittest.TestCase):
         self.assertIn('#include "a7r3_display_cal.h"', tab)
         self.assertIn("#define PROC_ID_EXT_DCAL_SUBMENU     0x7f2f", tab)
         self.assertIn("#define PROC_ID_EXT_DCAL_RESET       0x7f37", tab)
-        # A2 appends the radial-menu shortcut proc at 0x7f7c.
-        self.assertRegex(tab, r"#define\s+PROC_ID_EXT_MAX\s+0x7f7c\b")
+        # A2 added the radial-menu shortcut at 0x7f7c; A3 appends the V2
+        # focus-bracket sidebar procs 0x7f7d..0x7f7f.
+        self.assertRegex(tab, r"#define\s+PROC_ID_EXT_MAX\s+0x7f7f\b")
         self.assertIn("is_dcal_proc(proc_id) && !a7r3_display_cal_is_ready()", tab)
         self.assertIn("a7r3_display_cal_set_param(A7R3_DCAL_PARAM_TEMP", tab)
         self.assertIn("case PROC_ID_EXT_DCAL_RESET:", tab)
@@ -251,7 +252,7 @@ class DisplayCalibrationPort(unittest.TestCase):
     def test_lifecycle_tears_down_menu_before_dcal(self) -> None:
         life = read("local/a7r3a_lifecycle.h")
         self.assertIn("A7R3A_LIFE_DCAL", life)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x7ffffffu", life)
+        self.assertIn("#define A7R3A_LIFE_ALL 0xfffffffu", life)
         order = life.split("static const unsigned A7R3A_TEARDOWN_ORDER[] = {", 1)[1]
         self.assertLess(order.index("A7R3A_LIFE_TAB7"), order.index("A7R3A_LIFE_DCAL"))
 
@@ -386,7 +387,7 @@ class RemovedExperimentalFeatures(unittest.TestCase):
         self.assertFalse((ROOT / "local/modules/a7r3_lcd60_probe.h").exists())
         lifecycle = read("local/a7r3a_lifecycle.h")
         self.assertIn("A7R3A_LIFE_REAR_LCD60", lifecycle)
-        self.assertIn("#define A7R3A_LIFE_ALL 0x7ffffffu", lifecycle)
+        self.assertIn("#define A7R3A_LIFE_ALL 0xfffffffu", lifecycle)
         self.assertIn("a7r3_rear_lcd60_remove();", read("local/a7r3a_entry.c"))
         self.assertIn("WEAK int  a7r3_rear_lcd60_install(void) { return -1; }",
                       read("local/a7r3a_stubs.c"))
