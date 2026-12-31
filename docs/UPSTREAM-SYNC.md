@@ -2,6 +2,8 @@
 
 > 状态（2026-12-31 更新）：双重曝光已恢复到 `feat/upstream-sync`（默认关闭、实验性）。2026-12-30 实机初测发现单拍 + 纯 RAW 门控失败；用户决定**暂缓/忽略门控问题**先继续功能验证，门控修复提示见 [DEXP-GATE-PROMPT.md](DEXP-GATE-PROMPT.md)。
 > 研究详情与证据见 [DEXP-RESEARCH.md](DEXP-RESEARCH.md)。`main` 仍为 `6109234`，未合并、未替换稳定发布件；`prebuilt`/`dist` 未改，仍未实机通过门控。
+>
+> **阶段 A 进度（2026-12-31）**：A1.1 回放删除确认框保护已按 V2 `2c4e082` 移植，并经用户实机确认通过；详见下文与 [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md)。A1.2 与 A2 尚未开始，阶段 A 未整体签收。
 
 ## 固定来源
 
@@ -72,6 +74,26 @@
 - **音频电平条避让**：导入 V2.10 的 ACT_AudioLevelMeter 槽位 80 钩子和
   `Widget::getLocalPos/setLocalPos` 运行期解析；只在实时示波器开启时移动，关闭时由 UI
   线程原位恢复。补了运行期函数缺失不挂钩子、只在仍是自身钩子时恢复。没有新菜单项。
+
+### 阶段 A：A1.1 回放删除确认框保护（实机确认）
+
+- 来源：V2 提交 `2c4e0826b4b460f90ac6d635cae5a53288277975`
+  `fix(playback): keep UP key for native delete confirmation`。本地已有 V2.10 的
+  `a7r3_fb_pb_box_suppress()`/`a7r3_fb_pb_box_is_suppressed()` 与 `pb_focus` 非导航键
+  回调；本次仅在 `local/modules/a7r3_pb_wave.c` 补齐两处保护：删除确认框抑制期间
+  不消费首个 UP 键，且 `a7r3_pb_wave_tick()` 立即隐藏示波器叠加。
+- 离线验证：新增 `tests/test_playback_delete_guard.py` 4 项契约测试通过；主回归 211 项
+  通过（另 1 项在补设 `A7R3A_LIB_DIR` 后通过）；相关 SD/LUT 测试通过；生命周期 C 检查
+  通过；`check_release_hashes.py` 通过。`test_dcal_upgrade` 静态项通过，主机 harness 仍受
+  本机既有 `build/agent-dcal` Zig 缓存权限阻塞，不计作通过。
+- 候选：`C:\dsh workspace\candidates\upstream-sync-a11-deleteguard.so`，2,933,524 B，
+  SHA-256 `6F84539F84FFAA79E9D3C1F0284A1689FD06AC0AE772534D1464E707B4FE1737`；
+  强未定义符号 0，固定 `rt_map` 审计通过。
+- 实机：用户明确确认 A1.1 验收清单全部正常（见 [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md)）。
+  因本地入口默认跳过 `pb_focus`（仅五门时日志 `SDK_PB_SKIPPED_DEFAULT`），本次经用户
+  明确选择 A，额外使用 `i1..i7` 门使其安装；测试门为
+  `lut,grid,lutdetail,fnswipe,dcal,i1,i2,i3,i4,i5,i6,i7`。仍使用现有 A7R3A FL4 ABI3
+  `A54701B4…`，纯 RAM，不刷写、不固化。
 - **纯整数 JPEG 编解码器（双重曝光前置件）**：原文导入 V2.10 的
   `a7r3_sw_jpeg.c/.h`（SHA-256 `3b4d1d65…b4afb3` / `8af23ab9…3da64`），
   使用 64×32 平面 YCbCr 4:2:2 样本完成编码→SOI/SOF0/EOI 检查→解码往返，

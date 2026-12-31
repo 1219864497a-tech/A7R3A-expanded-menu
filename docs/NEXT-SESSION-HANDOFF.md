@@ -3,13 +3,15 @@
 更新时间：2026-12-30。`main` 未改动；工作已保存在远端分支，可停止本次开发并在新会话继续。
 
 > **2026-12-31 当前状态**：用户决定**恢复机内双重曝光**，门控失败问题**暂缓/忽略**，先继续实验性验证。DEXP 已恢复到 `feat/upstream-sync`（默认关闭、实验性，门控代码未修复）；`research/double-exposure` 保留 2026-12-30 研究归档。门控风险、使用边界与后续修复提示见 [DEXP-GATE-PROMPT.md](DEXP-GATE-PROMPT.md)，实机记录见 [DEXP-RESEARCH.md](DEXP-RESEARCH.md)。`main` 仍为 `6109234`；本阶段未实机通过、不进入发布。
+>
+> **2026-12-31 阶段 A 进度**：A1.1 回放删除确认框保护已按 V2 `2c4e082` 移植，并经用户明确实机确认通过。候选 `C:\dsh workspace\candidates\upstream-sync-a11-deleteguard.so`（2,933,524 B，SHA-256 `6F84539F84FFAA79E9D3C1F0284A1689FD06AC0AE772534D1464E707B4FE1737`）在 `lut,grid,lutdetail,fnswipe,dcal,i1,i2,i3,i4,i5,i6,i7` 门下测试；额外 `i1..i7` 用于使当前默认跳过的 `pb_focus` 实际安装。A1.2、A2 尚未开始，阶段 A 未整体签收。详见 [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md) 与 [UPSTREAM-SYNC.md](UPSTREAM-SYNC.md)。
 
 ## 1. 仓库与分支
 
 - 本地仓库：`C:\Users\12198\Desktop\A7R3A-拓展菜单`
 - 远端：<https://github.com/1219864497a-tech/A7R3A-expanded-menu>
 - 支线：<https://github.com/1219864497a-tech/A7R3A-expanded-menu/tree/feat/upstream-sync>
-- 支线最新代码提交：`84a2d8edb46631f5b33e1b7b1085f9e45adb83ed`（其前为 SD 闭环提交 `3a3c1ac`）
+- 支线最新代码提交：以当前 `git log -1` 为准（A1.1 已实机确认并记录于本文档与 `docs/DEVICE-VERIFIED.md`；下方 `84a2d8e` 为 SD/双重曝光阶段历史记录）
 - `main` 基线：`6109234c6aec22a32e2cbfaf226cf72f7e5afa19`，仍为 V1.82
 - `feat/upstream-sync` 已推送到 `origin`，没有合并到 `main`。
 

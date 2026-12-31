@@ -86,6 +86,28 @@ SDK_MT_EN=0x1
 - 原候选在单拍 + JPEG/RAW+JPEG 下完成一次合成：生成有效 `DXP_0001.JPG`（7952×5304）和 `DEXP_IDX.TXT`（`F:\DCIM\100MSDCF\DXP_0001.JPG`），900 个基线原文件未被修改；长按隐藏、清除第 1 张、浏览器、多档位切换与完整旧功能回归均未确认。
 - 2026-12-31 用户决定**恢复该功能**并暂缓/忽略门控问题，DEXP 已恢复到 `feat/upstream-sync`（默认关闭、实验性），门控代码未修复；门控风险、使用边界和后续修复提示见 [DEXP-GATE-PROMPT.md](DEXP-GATE-PROMPT.md)，证据见 [DEXP-RESEARCH.md](DEXP-RESEARCH.md)。仍不得将门控或整阶段记为实机通过，不进入发布。
 
+## 阶段 A / A1.1 回放删除确认框保护（2026-12-31，用户确认通过）
+
+| 项 | 值 |
+|---|---|
+| 测试候选 | `C:\dsh workspace\candidates\upstream-sync-a11-deleteguard.so`，2,933,524 B，SHA-256 `6F84539F84FFAA79E9D3C1F0284A1689FD06AC0AE772534D1464E707B4FE1737` |
+| FL4 | 现有 A7R3A FL4 ABI3 `prebuilt/oneclick-a7r3a-20261226/a7r3_fl4_r3a.ko`，34,652 B，SHA-256 `A54701B4AEADFBA4928A505A352E43718741CA1F2625ECAF10C5362D1DE83978`（未更换 ABI） |
+| 注入门 | `lut,grid,lutdetail,fnswipe,dcal,i1,i2,i3,i4,i5,i6,i7` |
+| 方式 | 纯 RAM；仓库 `test.ps1 -OneClick` 临时绑定并自动还原 Windows 驱动；未刷写、未固化、未动 `/etc` 或启动链 |
+| 日志证据 | `SDK_INSTALL_MASK=0x7f`、`SDK_FULL_DEFAULT=1`、`SDK_PB_HOOKS=1`、`SDK_PBWAVE_INSTALLED=1`、`SDK_INSTALL_COMPLETE`、`VERDICT: PASS`；无 `SDK_PB_SKIPPED_DEFAULT`、无 `SDK_FAULT` |
+| 实机确认 | 用户明确确认 A1.1 实际验收清单全部正常 |
+
+- 门控说明：当前入口在仅五门配置下跳过 `pb_focus`（`SDK_PB_SKIPPED_DEFAULT`），而
+  `a7r3_fb_pb_box_suppress()` 只由 `pb_focus` 调用。经用户明确选择 A，本次额外加入
+  `addon_i1..i7`，使 `mask=0x7f`、`default_config=0` 并安装 `pb_focus`；否则 A1.1 的
+  新增分支不会被触发。该变化只相对默认配置启用 `pb_focus`，未改默认关闭/DEXP 门控。
+- 用户确认的实际现象：固定五页与「显示增强」正常；相册焦点标记与示波器独立页正常；
+  C4 打开原生删除确认框时焦点框/示波器不叠画；确认框打开时按 UP 由原生确认框正常接收，
+  不切入示波器页、不出现叠加层；取消后照片未被删除/改动，焦点恢复，再按 UP 可正常
+  进入/退出示波器页；无死机、花屏、异常声音、SD 写入或原图被改。
+- 结论：A1.1 实机确认通过。阶段 A 的 A1.2、A2 尚未开始，阶段 A 未整体签收，未合并
+  `main`。
+
 ## 已知限制 / 未验证项
 
 - 未从 PC 读取 SD 卡：照片数量、`A7R3EXT\CONFIG.CFG`、`SHUTTER_SFX` 文件未做文件级复核。

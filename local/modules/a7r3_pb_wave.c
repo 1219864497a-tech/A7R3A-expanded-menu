@@ -119,6 +119,19 @@ static int pb_wave_key_cb(unsigned code, unsigned status)
     if (status == 1u && g_mode != 0 && a7r3_pb_focus_in_playback() &&
         !a7r3_pb_focus_in_group_cover() && !a7r3_pb_focus_is_movie() &&
         disp_now() == DISP_NO_INFO) {
+        /*
+         * A non-navigation key (for example the playback delete button) may
+         * have opened a native confirmation dialog.  The focus module keeps
+         * the reticle suppressed while that dialog covers the photo; do not
+         * let the first UP press be consumed to open the scope page, otherwise
+         * the dialog never receives the key and the waveform / focus / score
+         * overlays pop up over the confirmation first.
+         */
+        if (a7r3_fb_pb_box_is_suppressed()) {
+            g_up_swallow = 0;
+            a7r3_dsb();
+            return 0;
+        }
         if (!g_scope_page) {
             g_scope_page = 1;
             g_up_swallow = 1;
@@ -1445,7 +1458,7 @@ void a7r3_pb_wave_tick(void)
     /* 只在：开启 + 独立示波器页(DISP_NO_INFO 后一档) + 单张回放 + 非连拍封面 + 非视频 时显示；否则撤掉 */
     if (g_mode == 0 || !g_scope_page || g_cover || buf == NULL || dn != DISP_NO_INFO ||
         !a7r3_pb_focus_in_playback() || a7r3_pb_focus_in_group_cover() ||
-        a7r3_pb_focus_is_movie()) {
+        a7r3_pb_focus_is_movie() || a7r3_fb_pb_box_is_suppressed()) {
         wave_hide();
         return;
     }
