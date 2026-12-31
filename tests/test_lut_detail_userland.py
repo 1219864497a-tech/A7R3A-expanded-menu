@@ -624,9 +624,10 @@ class NativeDetailMenu(unittest.TestCase):
         # SA2 appended proc ids 0x7f41..0x7f63, then the P1-1 dcal upgrade was
         # shifted above them to 0x7f64..0x7f6b; the old focus-bracket block is
         # 0x7f6c..0x7f72.  The trimmed "B门选项" submenu takes 0x7f73;
-        # V2.10 double exposure takes 0x7f74..0x7f7b (MAX = 0x7f7b).  The LUT Detail
-        # block itself is unchanged at 0x7f38..0x7f40.
-        self.assertEqual(define_int(TAB7, "PROC_ID_EXT_MAX"), 0x7F7B)
+        # V2.10 double exposure takes 0x7f74..0x7f7b; A2 appends the radial-menu
+        # shortcut at 0x7f7c (MAX = 0x7f7c).  The LUT Detail block itself is
+        # unchanged at 0x7f38..0x7f40.
+        self.assertEqual(define_int(TAB7, "PROC_ID_EXT_MAX"), 0x7F7C)
         existing = {}
         for m in re.finditer(
             r"#define\s+(PROC_ID_EXT_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+)", TAB7

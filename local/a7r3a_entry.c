@@ -44,6 +44,7 @@ extern unsigned long a7r3_frame_mask_stat(int idx);
 #include "a7r3_shoot_assist.h"
 #include "a7r3_focus_bracket.h"
 #include "a7r3_double_exp.h"
+#include "a7r3_radial_menu.h"
 #include "a7r3a_offsets.h"
 #include "a7r3a_lifecycle.h"
 
@@ -316,6 +317,7 @@ static void retire_modules(unsigned *live)
         case A7R3A_LIFE_FOCUS_BRACKET: a7r3_focus_bracket_remove(); break;
         case A7R3A_LIFE_CONFIG:   a7r3_config_remove();          break;
         case A7R3A_LIFE_TAB7:     a7r3_native_tab7_remove();     break;
+        case A7R3A_LIFE_RADIAL:   a7r3_radial_menu_remove();      break;
         case A7R3A_LIFE_DEXP:     a7r3_dexp_remove();            break;
         case A7R3A_LIFE_EVDIAL:   a7r3_ev_dial_remove();         break;
         case A7R3A_LIFE_DCAL:     a7r3_display_cal_remove();     break;
@@ -850,6 +852,20 @@ static void *port_worker(void *arg)
             a7r3_log_hex("SDK_DEXP_INSTALLED=", 1UL);
         }
     }
+    /* V2.10 circular quick menu.  Only the verified V2.10 core is wired;
+     * DEXP sector omitted and the unported focus-bracket sidebar stays dim. */
+    if (full_features) {
+        rc = a7r3_radial_menu_install();
+        live |= A7R3A_LIFE_RADIAL;
+        if (rc != 0 || !a7r3_radial_menu_is_ready()) {
+            a7r3_log_hex("SDK_RADIAL_INSTALL_ERR=", (unsigned long)(-rc));
+            a7r3_radial_menu_remove();
+            live &= ~A7R3A_LIFE_RADIAL;
+            a7r3_log_hex("SDK_RADIAL_INSTALLED=", 0UL);
+        } else {
+            a7r3_log_hex("SDK_RADIAL_INSTALLED=", 1UL);
+        }
+    }
     if (want_grid) {
         a7r3_log_str("SDK_NEW_GRID_BEFORE\n");
         rc = a7r3_frame_mask_install();
@@ -961,6 +977,8 @@ static void *port_worker(void *arg)
         a7r3_audio_pos_set_moved(a7r3_lv_wave_get_mode() != A7R3_LV_WAVE_OFF);
         if (live & A7R3A_LIFE_DEXP)
             a7r3_dexp_tick();
+        if (live & A7R3A_LIFE_RADIAL)
+            a7r3_radial_menu_tick();
 
         if (want_grid) {
             a7r3_log_hex("SDK_MASK_HITS=", a7r3_frame_mask_stat(0));

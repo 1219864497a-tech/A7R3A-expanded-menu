@@ -301,3 +301,18 @@ WEAK void a7r3_dexp_note_prereg(void *mpr_if, unsigned long media_id,
 WEAK void a7r3_dexp_tick(void) {}
 WEAK void a7r3_dexp_get_diag(int *out_drv_mode, int *out_img_qual)
 { if (out_drv_mode) *out_drv_mode = -1; if (out_img_qual) *out_img_qual = -1; }
+
+/* ---- V2.10 circular quick menu (full build only) ----------------------- */
+WEAK int  a7r3_radial_menu_install(void) { return -1; }
+WEAK void a7r3_radial_menu_remove(void) {}
+WEAK int  a7r3_radial_menu_is_ready(void) { return 0; }
+WEAK int  a7r3_radial_menu_is_open(void) { return 0; }
+WEAK int  a7r3_radial_menu_get_shortcut(void) { return 0; }
+WEAK void a7r3_radial_menu_set_shortcut(int mode) { (void)mode; }
+WEAK void a7r3_radial_menu_reset(void) {}
+WEAK void a7r3_radial_menu_tick(void) {}
+
+/* ---- focus-bracket sidebar not ported: radial slot must stay disabled -- */
+WEAK int  a7r3_focus_bracket_view_is_ready(void) { return 0; }
+WEAK int  a7r3_focus_bracket_view_is_open(void) { return 0; }
+WEAK void a7r3_focus_bracket_view_request_open_from_menu(void) {}

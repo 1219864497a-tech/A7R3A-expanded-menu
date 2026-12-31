@@ -4,14 +4,14 @@
 
 > **2026-12-31 当前状态**：用户决定**恢复机内双重曝光**，门控失败问题**暂缓/忽略**，先继续实验性验证。DEXP 已恢复到 `feat/upstream-sync`（默认关闭、实验性，门控代码未修复）；`research/double-exposure` 保留 2026-12-30 研究归档。门控风险、使用边界与后续修复提示见 [DEXP-GATE-PROMPT.md](DEXP-GATE-PROMPT.md)，实机记录见 [DEXP-RESEARCH.md](DEXP-RESEARCH.md)。`main` 仍为 `6109234`；本阶段未实机通过、不进入发布。
 >
-> **2026-12-31 阶段 A 进度**：A1.1 回放删除确认框保护、A1.2 双显 EVF 路径保护均已按 V2 固定参考移植，并经用户明确实机确认通过。A1.1 候选在五门基础上额外使用 `i1..i7` 以安装默认跳过的 `pb_focus`；A1.2 候选使用标准完整五门，并在本机自动绑定 PnP 挂起后按用户同意改用仓库自带 Zadig 2.8 手动绑定。A2 尚未完成，阶段 A 未整体签收。详见 [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md) 与 [UPSTREAM-SYNC.md](UPSTREAM-SYNC.md)。
+> **2026-12-31 阶段 A 进度**：A1.1 回放删除确认框保护、A1.2 双显 EVF 路径保护、A2 圆盘快捷菜单（含长按多选择器中央）均已按 V2 固定参考移植，并经用户明确实机确认通过。A1.1 使用 `i1..i7` 以安装默认跳过的 `pb_focus`；A1.2/A2 使用标准完整五门，并在本机自动绑定失败（PnP 挂起/证书不受信任）后按用户同意改用仓库自带 Zadig 2.8 手动绑定。A2 起结构冲突优先采用 V2.22 结构；A2 固定范围（无 DEXP 槽/无槽位编辑/焦点包围槽位禁用）不变。**阶段 A 尚未整体签收，未进入 Kevin B0**。详见 [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md) 与 [UPSTREAM-SYNC.md](UPSTREAM-SYNC.md)。
 
 ## 1. 仓库与分支
 
 - 本地仓库：`C:\Users\12198\Desktop\A7R3A-拓展菜单`
 - 远端：<https://github.com/1219864497a-tech/A7R3A-expanded-menu>
 - 支线：<https://github.com/1219864497a-tech/A7R3A-expanded-menu/tree/feat/upstream-sync>
-- 支线最新代码提交：以当前 `git log -1` 为准（A1.1、A1.2 已实机确认并记录于本文档与 `docs/DEVICE-VERIFIED.md`；下方 `84a2d8e` 为 SD/双重曝光阶段历史记录）
+- 支线最新代码提交：以当前 `git log -1` 为准（A1.1、A1.2、A2 已实机确认并记录于本文档与 `docs/DEVICE-VERIFIED.md`；下方 `84a2d8e` 为 SD/双重曝光阶段历史记录）
 - `main` 基线：`6109234c6aec22a32e2cbfaf226cf72f7e5afa19`，仍为 V1.82
 - `feat/upstream-sync` 已推送到 `origin`，没有合并到 `main`。
 
@@ -49,6 +49,8 @@
 
 ## 4. 已实机确认的范围（历史记录）
 
+**阶段 A 实机确认（2026-12-31）**：A1.1（`e9206ba`）、A1.2（`9fd5aae`）、A2（本次提交）均已由用户实机确认通过；候选、SHA-256、注入门与实机现象见 [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md)。A2 候选为 `C:\dsh workspace\candidates\upstream-sync-a2-radial.so`（2,974,148 B，SHA-256 `9D4AEB73…B7CF7`），标准五门无 `i1..i7`；仅启用 LUT/校色/示波器槽位，焦点包围侧栏灰显禁用，无 DEXP 槽位与槽位编辑。A2 的自动绑定失败、非管理员注入尝试与 Windows 待重启提示记录见 `candidates\a2-driver-bind-incident-20261231.txt`。以下为更早阶段历史记录：
+
 测试候选：`C:\dsh workspace\candidates\upstream-sync-audiopos.so`
 
 - 2,535,216 B；SHA-256 `a753fa97c390fe35a8def5a3d97de25f43691ce5abf44f6e5de4ab2729fbbdde`
@@ -60,6 +62,21 @@
 **重要：以上历史验收不包含 `3a3c1ac` 与 `84a2d8e` 的 SD 写入与机内双重曝光。后者只完成了构建、静态契约和主机闭环测试，没有任何 A7R3A 实机通过记录。**
 
 ## 5. 当前候选与离线验证
+
+### A2（2026-12-31，已实机确认）
+
+- 候选 `C:\dsh workspace\candidates\upstream-sync-a2-radial.so`：2,974,148 B，SHA-256
+  `9D4AEB738DDC351B90A5504D738F334D863C3859A2C9F26E7091D623108B7CF7`；强未定义符号 0，
+  `runtime-offset gate: PASS`，`-Core` 构建强未定义符号 0。
+- 新增 `tests/test_radial_menu_port.py` 7 项；相关回归 20 模块 303 项通过；
+  `tests/test_lifecycle.c` 通过；`test_dcal_upgrade` 主机 harness 改遵循 `A7R3A_HOST_TMP`
+  （ASCII 缓存）后实际运行通过；`tools/check_release_hashes.py` 通过。
+- 全量 discovery 仍有与 A2 无关的既有环境阻塞（persist 构建的 Zig 缓存中文路径
+  AccessDenied、缺 numpy、SD 探测缺构建产物），未计入通过。
+- 实机注入日志确认 `FL4_READY_5_OF_5`、`SDK_RADIAL_READY=1`、`SDK_RADIAL_INSTALLED=1`、
+  `SDK_INSTALL_COMPLETE`、`VERDICT: PASS`，驱动已还原原生 USBSTOR；用户确认 A2 清单全部正常。
+
+### 历史候选（2026-12-30 DEXP）
 
 - 完整 ARM 候选：`C:\dsh workspace\candidates\upstream-sync-dexp.so`
   - 2,933,376 B；SHA-256 `92278e709d775fe0595e8739fadc8acce6d60f8e1eb57e37ce5058483ac75bd6`
@@ -79,6 +96,7 @@
 
 - 不同来源的 `.so`/`.ko` 不得混用。本地 FL4 ABI3 有 LUT Detail；V2.10 FL4 有 LUT FD_BANK/VIDEO/LEXP/ASPECT 等不同能力。不能只用 V2 `.so` 配本地 FL4 或反过来。
 - 当前新功能都是用户态/只读 RAM 映射与已验证 hook，不改 Flash、启动链或固化 loader。测试只使用纯 RAM 注入；首次覆盖稳定件前先保留旧包和哈希。
+- 本机 Windows 驱动绑定：自动 `pnputil` 绑定可能在注入前失败（`0x800B0109` 证书不受信任，或 A1.2 的 PnP 0x5B4 挂起），需按用户同意用 `test.ps1 -Arm` + 随包 Zadig 2.8 手动绑定；必须先保存干净原生基线并只读探测 `LIBUSB_OK`。**注入 helper 必须从管理员 PowerShell 运行**：非管理员会话在相机切入 Service Mode(`0336`) 后无法绑定 libusb0，FL4 准入失败（未注入、相机 RAM 未动）。为 Service Mode 安装临时 libusb 驱动会覆盖被 MSC 占用的 `libusb0.sys`，Windows SetupAPI 会记录 `Driver 'libusb0' required reboot` / `Reboot needed to complete driver update`（A1.2 成功注入时也已存在，非 A2 新增）；建议每次注入验证后重启 Windows 清理驱动临时文件，避免积累 PnP 异常。记录见 `candidates\a2-driver-bind-incident-20261231.txt`。
 - framebuffer 使用 V2.10 的多槽机制是新栈；本地保留 `g_ioctl_installed_once` close 保护，未把通用 overlay 接到 VDF pre-flip。旧功能回归仍要逐项测。
 - `pb_focus` 的旧 A7R3A 问题仍要谨慎：本地原设计跳过 GetDispType 的污染 GOT；目前只增量加入了 movie/get_point 等查询，分组封面检测仍是已知待改善点。
 - 双重曝光尚未实机验证的高风险点：DMM 84 MB 单元 `0x1bf` 与 24 MB ENC 缓冲分配、PHYC 映射/cache 模式、MPF 重影、42MP 解码/编码耗时、真实 SD 写入/持久化索引、浏览器触摸/按键、MPR 触发时序。`DmmCh::open` 第 4 个 flags 参数已按 A7R3A `libBizFw.so` 反汇编修正；未调用且无证据的 MPR 槽位死代码已删除。
@@ -89,7 +107,7 @@
 
 1. **双重曝光实机验证（门控暂缓）**：DEXP 已恢复到 `feat/upstream-sync`；纯 RAW 门控失败暂缓/忽略，未通过前不得合并 `main`。风险边界与修复提示见 [DEXP-GATE-PROMPT.md](DEXP-GATE-PROMPT.md)，初测记录见 [DEXP-RESEARCH.md](DEXP-RESEARCH.md)。
 2. **新版对焦包围 + 侧栏**：V2 有更多状态/侧栏、新版张数 5–21；本地有 3–99、线程启动修复和经典模式实测。只能合并而非替换，需保留本地计数/约束，四周方向可能依赖新 LEXP 内核命令，未解决前不能启用。
-3. **圆盘快捷菜单**：依赖 DEXP、对焦包围侧栏、实时示波器以及输入回调/快捷键配置冲突，建议最后接；没有的槽位不能假装可用。
+3. **圆盘快捷菜单（A2 已完成并实机确认）**：已接入 V2.10 圆盘核心与长按多选择器中央；A2 仅启用 LUT/校色/实时示波器槽位，焦点包围侧栏未接入故灰显禁用，不提供 DEXP 槽位与 v3.4 槽位编辑。后续若要接入焦点包围侧栏或 DEXP 槽位，需另行批准并重新实机验收。
 4. **新 FL4 能力**：原生 4:3、扩展长曝光、视频增强、新版 LUT 影调/PP。需要合并新 ABI、在真实机冷启动验证；必须保留本地 LUT Detail、ABI3 已有 BULB14/STAPLE/校色、本地快门音效/SA2 等。失败就不合并这部分。
 5. **收尾**：本地独有功能和全部旧门控回归、干净未加载/卸载/异常拔线检查、版本号与 README/VERSION/SHA、一键注入默认包和固化 pin 的一致性。全部通过后才合并 `main`；V2 WIP 不得搭车。
 
@@ -102,6 +120,6 @@
 - 设 `A7R3A_PYTHON=py`、`ZIG_EXE=<zig.exe>`，`TMP/TEMP`、`ZIG_GLOBAL_CACHE_DIR`、`ZIG_LOCAL_CACHE_DIR`、`A7R3_HOST_TMP` 指向可写工作区（如 `C:\dsh workspace\temp\...`）。Zig 会因用户 Temp / 仓库 build 权限失败。
 - 示例：`& .\build.ps1 -Out 'C:\dsh workspace\candidates\<name>.so'`；输出写到仓库 `build` 在本机可能 Permission denied，写工作区候选路径可成功。`-Release` 目前硬编码输出到 `build\addon_release.so`，需先解决环境或改到可写路径。
 - A7R3A 固件库证据：`C:\dsh workspace\a7r3-fw\rootfs_n15\lib`；`A7R3A_LIB_DIR` 指向它可跑 `tools/verify_sd_file_offsets.py`。
-- 相关离线测试：`tests/test_sd_file_port.py`、`tests/test_double_exp_port.py`、`test_upstream_sync_foundation.py`、`test_ev_hold_independent.py`、`test_scope_suite_port.py`、`test_sw_jpeg_port.py`、`test_rear_lcd60_port.py`、`test_port_integration.py`、`test_sfx_v22.py`、`test_kernel_source_guards.py` 等；`tests/test_lifecycle.c` 用 Zig C 编译。新会话要再读实际状态，不把历史数字当当前结果。
+- 相关离线测试：`tests/test_radial_menu_port.py`、`tests/test_sd_file_port.py`、`tests/test_double_exp_port.py`、`test_upstream_sync_foundation.py`、`test_ev_hold_independent.py`、`test_scope_suite_port.py`、`test_sw_jpeg_port.py`、`test_rear_lcd60_port.py`、`test_port_integration.py`、`test_sfx_v22.py`、`test_kernel_source_guards.py` 等；`tests/test_lifecycle.c` 用 Zig C 编译。`test_dcal_upgrade` 的主机 harness 现遵循 `A7R3A_HOST_TMP`（原来固定写入仓库中文路径导致 Zig 缓存 AccessDenied）。新会话要再读实际状态，不把历史数字当当前结果。
 
 实机重测时用完整门 `lut,grid,lutdetail,fnswipe,dcal` 和纯 RAM 候选，日志只能证明加载，不代替用户屏幕确认；不正常先停手、必要时拔电池 10 秒冷启动，驱动残留用仓库工具恢复。

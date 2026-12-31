@@ -54,6 +54,10 @@ int main(void)
     assert(order_index(A7R3A_LIFE_TAB7) < order_index(A7R3A_LIFE_DEXP));
     assert(order_index(A7R3A_LIFE_DEXP) < order_index(A7R3A_LIFE_INPUT));
     assert(order_index(A7R3A_LIFE_DEXP) < order_index(A7R3A_LIFE_FB_HOOK));
+    /* A2: the radial menu owns input raw/key callbacks and is menu-driven. */
+    assert(order_index(A7R3A_LIFE_TAB7) < order_index(A7R3A_LIFE_RADIAL));
+    assert(order_index(A7R3A_LIFE_RADIAL) < order_index(A7R3A_LIFE_INPUT));
+    assert(order_index(A7R3A_LIFE_RADIAL) < order_index(A7R3A_LIFE_FB_HOOK));
     assert(order_index(A7R3A_LIFE_PB_WAVE) < order_index(A7R3A_LIFE_FB_HOOK));
     assert(order_index(A7R3A_LIFE_PB_FOCUS) < order_index(A7R3A_LIFE_FB_HOOK));
     assert(order_index(A7R3A_LIFE_DUAL) < order_index(A7R3A_LIFE_FB_HOOK));

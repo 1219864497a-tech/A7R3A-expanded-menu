@@ -22,6 +22,7 @@ extern int a7r3_frame_mask_is_ready(void);
 #include "a7r3_ev_dial.h"
 #include "a7r3_config.h"
 #include "a7r3_double_exp.h"
+#include "a7r3_radial_menu.h"
 #include "a7r3_sys.h"
 
 /* crash breadcrumb: the last hook entered is logged by the SIGSEGV handler */
@@ -187,7 +188,9 @@ extern volatile unsigned long g_a7r3a_res;
 #define PROC_ID_EXT_DEXP_CLEAR       0x7f79
 #define PROC_ID_EXT_DEXP_BROWSE      0x7f7a
 #define PROC_ID_EXT_DEXP_HIDEKEY     0x7f7b
-#define PROC_ID_EXT_MAX               0x7f7b
+/* V2.10 circular quick menu shortcut selector (page 2 row 6). */
+#define PROC_ID_EXT_RADIAL_SHORTCUT  0x7f7c
+#define PROC_ID_EXT_MAX               0x7f7c
 
 /* Custom synthetic string resource IDs */
 #define STR_SYN_BASE              0x7f010000u
@@ -290,7 +293,7 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_LUTVIEW_SIDE_G    0x7f010165u
 #define STR_SYN_LUTVIEW_S1_T      0x7f010166u
 #define STR_SYN_LUTVIEW_S1_G      0x7f010167u
-#define STR_SYN_LUTVIEW_KEY_BASE  0x7f010168u /* 7 items */
+#define STR_SYN_LUTVIEW_KEY_BASE  0x7f010168u /* 8 labels (shared with radial) */
 #define STR_SYN_LUTVIEW_SIDE_BASE 0x7f010170u /* 2 items */
 
 /* V1.73: read-only plugin version row (0x172..0x19f is free; keep clear of the
@@ -328,6 +331,8 @@ extern volatile unsigned long g_a7r3a_res;
 #define STR_SYN_LVWAVE_FALSECOLOR 0x7f0104d5u
 #define STR_SYN_PBWAVE_WAVEVEC    0x7f01048du
 #define STR_SYN_PBWAVE_FALSECOLOR 0x7f01048eu
+#define STR_SYN_RADIAL_SHORTCUT_T 0x7f0104e0u
+#define STR_SYN_RADIAL_SHORTCUT_G 0x7f0104e1u
 
 /* V2.10 double exposure submenu (0x500..0x53f; free in this tree). */
 #define STR_SYN_DEXP_SUB_T        0x7f010500u
@@ -799,6 +804,9 @@ DECL_TOGGLE_ITEM(g_p2_rst,    STR_SYN_RESET_T,      STR_SYN_RESET_G,      PROC_I
 DECL_EXEC_ITEM  (g_p2_ver,    STR_SYN_VER_T,        STR_SYN_VER_G,        PROC_ID_EXT_VERSION)
 /* V1.77: 5GHz Wi-Fi channel selector (upstream v3.10 a7r3_wifi5g). */
 DECL_TOGGLE_ITEM(g_p2_wifi5g, STR_SYN_WIFI5G_T,     STR_SYN_WIFI5G_G,     PROC_ID_EXT_WIFI5G)
+/* V2.10 circular quick-menu shortcut selector (page 2 row 6). */
+DECL_TOGGLE_ITEM(g_p2_radial_key, STR_SYN_RADIAL_SHORTCUT_T, STR_SYN_RADIAL_SHORTCUT_G,
+                 PROC_ID_EXT_RADIAL_SHORTCUT)
 
 /* V1.80: 相册显示增强 —— 第 1 页第 3 行改成一个二级菜单（相册焦点 + 波形图），
  * 与上游结构一致：原来那一行「回放对焦」变成菜单里的第 1 项。 */
@@ -1181,9 +1189,10 @@ static void *g_p1_ptrs[6] = {
     &g_p1_nodes[3], &g_p1_nodes[4], &g_p1_nodes[5]
 };
 
-static struct cmn_setting_node g_p2_nodes[5];
-static void *g_p2_ptrs[5] = {
-    &g_p2_nodes[0], &g_p2_nodes[1], &g_p2_nodes[2], &g_p2_nodes[3], &g_p2_nodes[4]
+static struct cmn_setting_node g_p2_nodes[6];
+static void *g_p2_ptrs[6] = {
+    &g_p2_nodes[0], &g_p2_nodes[1], &g_p2_nodes[2], &g_p2_nodes[3], &g_p2_nodes[4],
+    &g_p2_nodes[5]
 };
 
 /* V1.81: frame-mask sub-menu (2 rows, one page) */
@@ -1311,6 +1320,12 @@ static void *g_lutv_sideopt_ptrs[2];
 
 static struct cmn_setting_node g_lutv_s1_nodes[2];
 static void *g_lutv_s1_ptrs[2] = { &g_lutv_s1_nodes[0], &g_lutv_s1_nodes[1] };
+
+/* V2.10 circular quick-menu shortcut options (8 entries, shared key labels). */
+static struct cmn_setting_prop_rec g_radial_key_recs[A7R3_RADIAL_SHORTCUT_COUNT][8];
+static struct cmn_setting_props g_radial_key_props[A7R3_RADIAL_SHORTCUT_COUNT];
+static struct cmn_setting_node g_radial_key_nodes[A7R3_RADIAL_SHORTCUT_COUNT];
+static void *g_radial_key_ptrs[A7R3_RADIAL_SHORTCUT_COUNT];
 
 /* stable names used by the popup hook */
 #define NODE_SFX_SEL   (&g_sub_sfx_nodes[1])
@@ -1567,6 +1582,10 @@ static void build_native_tree_nodes(unsigned node_vptr)
     init_seq_opt_table(node_vptr, g_lutv_sideopt_recs, g_lutv_sideopt_props,
                        g_lutv_sideopt_nodes, g_lutv_sideopt_ptrs,
                        2u, STR_SYN_LUTVIEW_SIDE_BASE, STR_SYN_LUTVIEW_SIDE_G);
+    init_seq_opt_table(node_vptr, g_radial_key_recs, g_radial_key_props,
+                       g_radial_key_nodes, g_radial_key_ptrs,
+                       A7R3_RADIAL_SHORTCUT_COUNT, STR_SYN_LUTVIEW_KEY_BASE,
+                       STR_SYN_RADIAL_SHORTCUT_G);
 
     /* Shoot-assist option tables */
     init_seq_opt_table(node_vptr, g_sa_tb_sec_recs, g_sa_tb_sec_props,
@@ -1705,7 +1724,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_bulb_opt_nodes[1], node_vptr, NULL, 0, &g_opt_off_bulb_props);
     /* V1.3: frame mask + mask style are gone until the kernel side exists. */
 
-    /* page 2: 快门音效子菜单 / STAPLE 增强 / 5GHz WiFi / 恢复全部默认 / 画幅遮罩 */
+    /* page 2: 快门音效子菜单 / STAPLE 增强 / 5GHz WiFi / 恢复全部默认 / 画幅遮罩 / 圆盘菜单快捷键 */
     zero_node(&g_staple_opt_nodes[0], node_vptr, NULL, 0, &g_opt_on_staple_props);
     zero_node(&g_staple_opt_nodes[1], node_vptr, NULL, 0, &g_opt_off_staple_props);
     zero_node(&g_p2_nodes[0], node_vptr, g_sub_sfx_page_ptrs, 1, &g_sub_sfx_root_props);
@@ -1714,6 +1733,8 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_p2_nodes[3], node_vptr, g_reset_opt_ptrs, 2, &g_p2_rst_props);
     /* V1.73: read-only version row (no child options) */
     zero_node(&g_p2_nodes[4], node_vptr, g_sub_mask_page_ptrs, 1, &g_sub_mask_root_props);
+    zero_node(&g_p2_nodes[5], node_vptr, g_radial_key_ptrs,
+              A7R3_RADIAL_SHORTCUT_COUNT, &g_p2_radial_key_props);
     zero_node(&g_sub_mask_nodes[0], node_vptr, g_mask_mode_ptrs, 3, &g_p2_mask_props);
     zero_node(&g_sub_mask_nodes[1], node_vptr, g_mstyle_ptrs, 3, &g_p2_mstyle_props);
     zero_node(&g_sub_mask_page, node_vptr, g_sub_mask_ptrs, 2, &g_subpage_props);
@@ -1849,7 +1870,7 @@ static void build_native_tree_nodes(unsigned node_vptr)
     zero_node(&g_page_nodes[4], node_vptr, g_p5_ptrs, 3, &g_page5_props);
 
     zero_node(&g_page_nodes[0], node_vptr, g_p1_ptrs, 6, &g_page1_props);
-    zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 5, &g_page2_props);
+    zero_node(&g_page_nodes[1], node_vptr, g_p2_ptrs, 6, &g_page2_props);
     zero_node(&g_page_nodes[2], node_vptr, g_p3_ptrs, 6, &g_page3_props);
 
     /* Fixed 5-page layout.  The duplicate SA2 direct-drive focus-bracket
@@ -2231,6 +2252,7 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_LUTVIEW_KEY_BASE + 4u: return "长按 C2";
     case STR_SYN_LUTVIEW_KEY_BASE + 5u: return "长按 C3";
     case STR_SYN_LUTVIEW_KEY_BASE + 6u: return "长按 C4";
+    case STR_SYN_LUTVIEW_KEY_BASE + 7u: return "长按多选择器中央";
     case STR_SYN_LUTVIEW_SIDE_BASE + 0u: return "左侧";
     case STR_SYN_LUTVIEW_SIDE_BASE + 1u: return "右侧";
     /* V1.73: read-only version row.  The title is always visible; the guide line
@@ -2312,6 +2334,10 @@ static const char *lookup_synthetic_utf8(unsigned res_id)
     case STR_SYN_LVWAVE_PARADE:  return "实时 RGB 分量图";
     case STR_SYN_LVWAVE_WAVEVEC: return "实时波形 + 矢量图";
     case STR_SYN_LVWAVE_FALSECOLOR: return "实时伪色曝光图";
+    /* V2.10 圆盘快捷菜单 */
+    case STR_SYN_RADIAL_SHORTCUT_T: return "圆盘菜单快捷键";
+    case STR_SYN_RADIAL_SHORTCUT_G:
+        return "设置在取景器长按哪个按键呼出圆盘菜单（Fn/MENU/C1~C4/多选择器中央，长按 0.45s）";
     /* V2.10 机内双重曝光（实验功能，默认关闭） */
     case STR_SYN_DEXP_SUB_T: return "机内双重曝光";
     case STR_SYN_DEXP_SUB_G:
@@ -3045,6 +3071,9 @@ static int mgr_get_value_hook(void *mgr, int proc_id, int *out_val)
         case PROC_ID_EXT_EV_HOLD_KEY:
             *out_val = a7r3_ev_dial_get_hold_key();
             return 1;
+        case PROC_ID_EXT_RADIAL_SHORTCUT:
+            *out_val = a7r3_radial_menu_get_shortcut();
+            return 1;
         case PROC_ID_EXT_CFG_AUTOSAVE:
             *out_val = a7r3_config_get_auto_save() ? 1 : 0;
             return 1;
@@ -3225,6 +3254,9 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
                 a7r3_ev_dial_apply_hold_key(0);
             if (val >= 1 && val <= 6 && a7r3_display_cal_get_shortcut() == val)
                 a7r3_display_cal_set_shortcut(0);
+            if (val >= 1 && val <= 6 && a7r3_radial_menu_is_ready() &&
+                a7r3_radial_menu_get_shortcut() == val)
+                a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF);
             a7r3_lut_view_set_shortcut(val);
             return 1;
         case PROC_ID_EXT_LUTVIEW_SIDE:
@@ -3236,7 +3268,22 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
         case PROC_ID_EXT_EV_HOLD_KEY:
             if (val >= 1 && val <= 6 && a7r3_display_cal_get_shortcut() == val)
                 a7r3_display_cal_set_shortcut(0);
+            if (val >= 1 && val <= 6 && a7r3_radial_menu_is_ready() &&
+                a7r3_radial_menu_get_shortcut() == val)
+                a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF);
             a7r3_ev_dial_apply_hold_key(val);
+            return 1;
+        case PROC_ID_EXT_RADIAL_SHORTCUT:
+            if (val != 0 && a7r3_lut_view_is_ready() &&
+                a7r3_lut_view_get_shortcut() == val)
+                a7r3_lut_view_set_shortcut(A7R3_LUTVIEW_SHORTCUT_OFF);
+            if (val != 0 && a7r3_display_cal_is_ready() &&
+                a7r3_display_cal_get_shortcut() == val)
+                a7r3_display_cal_set_shortcut(A7R3_DCAL_SHORTCUT_OFF);
+            if (val >= A7R3_EV_HOLD_FN && val <= A7R3_EV_HOLD_C4 &&
+                a7r3_ev_dial_is_ready() && a7r3_ev_dial_get_hold_key() == val)
+                a7r3_ev_dial_set_hold_key(A7R3_EV_HOLD_OFF);
+            a7r3_radial_menu_set_shortcut(val);
             return 1;
         case PROC_ID_EXT_CFG_AUTOSAVE:
             a7r3_config_set_auto_save(val == 1 ? 1 : 0);
@@ -3286,6 +3333,8 @@ static int mgr_set_value_hook(void *mgr, int proc_id, int val)
                     a7r3_ev_dial_set_hold_key(0);
                 if (a7r3_lut_view_is_ready() && a7r3_lut_view_get_shortcut() == val)
                     a7r3_lut_view_set_shortcut(0);
+                if (a7r3_radial_menu_is_ready() && a7r3_radial_menu_get_shortcut() == val)
+                    a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF);
             }
             a7r3_display_cal_set_shortcut(val);
             return 1;
@@ -3350,6 +3399,8 @@ static int mgr_is_grayout_hook(void *mgr, int proc_id)
         return !a7r3_lv_wave_is_ready();
     if (proc_id == PROC_ID_EXT_PB_WAVE)
         return !a7r3_pb_wave_is_ready();
+    if (proc_id == PROC_ID_EXT_RADIAL_SHORTCUT)
+        return !a7r3_radial_menu_is_ready();
     if (is_dexp_proc(proc_id))
         return !a7r3_dexp_is_ready();
     if (is_sa_proc(proc_id))
@@ -3397,6 +3448,8 @@ static int mgr_is_grayout_val_hook(void *mgr, int proc_id, int val)
         return !a7r3_lv_wave_is_ready();
     if (proc_id == PROC_ID_EXT_PB_WAVE)
         return !a7r3_pb_wave_is_ready();
+    if (proc_id == PROC_ID_EXT_RADIAL_SHORTCUT)
+        return !a7r3_radial_menu_is_ready();
     if (is_dexp_proc(proc_id))
         return !a7r3_dexp_is_ready();
     if (is_sa_proc(proc_id))
@@ -3451,6 +3504,7 @@ static void do_reset_all(void)
     a7r3_frame_mask_set_style(0);
     a7r3_lut_reset();
     a7r3_lut_view_reset();
+    a7r3_radial_menu_reset();
     a7r3_focus_bracket_reset();
     a7r3_bulb14_reset();
     a7r3_staple_track_reset();

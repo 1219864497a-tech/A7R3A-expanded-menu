@@ -14,6 +14,7 @@
 #include "a7r3_lut_view.h"
 #include "a7r3_display_cal.h"
 #include "a7r3_dual_hud.h"
+#include "a7r3_radial_menu.h"
 #include "a7r3_v33_compat.h"
 
 #define MAP_PHYS        0x240c5000UL

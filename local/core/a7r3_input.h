@@ -7,6 +7,7 @@
 #define A7R3_KEY_LEFT  0x015u
 #define A7R3_KEY_RIGHT 0x1afu
 #define A7R3_KEY_ENTER 0x1acu
+#define A7R3_KEY_MULTI_SELECTOR_ENTER 0x70f8u /* KEY_TACT_MULTI_SELECTOR_ENTER_WITH_5WAY_KEY */
 #define A7R3_KEY_MENU  0x1abu
 #define A7R3_KEY_FN    0x7095u
 #define A7R3_KEY_C1    0x0066u /* KEY_TACT_CUSTOM */
@@ -109,6 +110,7 @@ void a7r3_input_set_key_intercept_cb(a7r3_key_intercept_cb cb);
 void a7r3_input_set_shortcut_cb(a7r3_key_intercept_cb cb);
 void a7r3_input_set_pbwave_key_cb(a7r3_key_intercept_cb cb);
 void a7r3_input_set_panel_cb(a7r3_key_intercept_cb cb);
+void a7r3_input_set_radial_key_cb(a7r3_key_intercept_cb cb);
 /* V2.10 double exposure: passive display-switch tracking + key/touch
  * interception (browser entry/exit and hold-to-hide ghost).  Registered by
  * a7r3_dexp_install(); runs after the local EV-hold raw callback and before
@@ -124,9 +126,11 @@ void a7r3_input_set_dexp_touch_cb(a7r3_touch_intercept_cb cb);
  * Not called for keys this plugin injected itself. */
 typedef int (*a7r3_key_raw_cb)(unsigned code, unsigned w1, unsigned w2);
 void a7r3_input_set_ev_hold_cb(a7r3_key_raw_cb cb);
+void a7r3_input_set_radial_raw_cb(a7r3_key_raw_cb cb);
 
 /* Match physical key code against shared shortcut modes:
- *   0 = off, 1 = Fn, 2 = MENU, 3 = C1, 4 = C2, 5 = C3, 6 = C4. */
+ *   0 = off, 1 = Fn, 2 = MENU, 3 = C1, 4 = C2, 5 = C3, 6 = C4,
+ *   7 = long-press multi-selector centre (radial menu only). */
 static inline int a7r3_input_match_shortcut(int mode, unsigned code)
 {
     switch (mode) {
@@ -136,6 +140,7 @@ static inline int a7r3_input_match_shortcut(int mode, unsigned code)
     case 4: return code == A7R3_KEY_C2 || code == A7R3_KEY_VG_C2;
     case 5: return code == A7R3_KEY_C3 || code == A7R3_KEY_VG_C3;
     case 6: return code == A7R3_KEY_C4;
+    case 7: return code == A7R3_KEY_MULTI_SELECTOR_ENTER;
     default: return 0;
     }
 }

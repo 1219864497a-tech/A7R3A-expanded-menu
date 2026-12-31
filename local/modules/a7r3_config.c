@@ -18,6 +18,7 @@
 #include "a7r3_rear_lcd60.h"
 #include "a7r3_pb_wave.h"
 #include "a7r3_lv_wave.h"
+#include "a7r3_radial_menu.h"
 extern int a7r3_frame_mask_is_ready(void);
 
 #include <stdint.h>
@@ -104,6 +105,7 @@ static int r_wifi(void) { return a7r3_wifi5g_is_ready(); }
 static int r_sa(void) { return a7r3_shoot_assist_is_installed(); }
 static int r_dual(void) { return a7r3_dual_hud_has_payload(); }
 static int r_fm(void) { return a7r3_frame_mask_is_ready(); }
+static int r_radial(void) { return a7r3_radial_menu_is_ready(); }
 
 /* P1-1 (this tree): the 9-axis dcal upgrade and its live-sidebar settings. */
 static int dcal_on(void) { return a7r3_display_cal_get_enabled(); }
@@ -127,7 +129,13 @@ static void dcal_p6_set(int v) { a7r3_display_cal_set_param(A7R3_DCAL_PARAM_RGAI
 static void dcal_p7_set(int v) { a7r3_display_cal_set_param(A7R3_DCAL_PARAM_GGAIN, v); }
 static void dcal_p8_set(int v) { a7r3_display_cal_set_param(A7R3_DCAL_PARAM_BGAIN, v); }
 static int dcal_shortcut(void) { return a7r3_display_cal_get_shortcut(); }
-static void dcal_shortcut_set(int v) { a7r3_display_cal_set_shortcut(v); }
+static void cfg_dcal_shortcut_set(int v)
+{
+    if (v >= 1 && v <= 6 && a7r3_radial_menu_is_ready() &&
+        a7r3_radial_menu_get_shortcut() == v)
+        a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF);
+    a7r3_display_cal_set_shortcut(v);
+}
 static int dcal_side(void) { return a7r3_display_cal_get_side(); }
 static void dcal_side_set(int v) { a7r3_display_cal_set_side(v); }
 static int dcal_s1_exit(void) { return a7r3_display_cal_get_s1_exit(); }
@@ -146,6 +154,9 @@ static void cfg_lut_strength_set(int v)
 
 static void cfg_ev_hold_set(int v)
 {
+    if (v >= 1 && v <= 6 && a7r3_radial_menu_is_ready() &&
+        a7r3_radial_menu_get_shortcut() == v)
+        a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF);
     a7r3_ev_dial_apply_hold_key(v);
 }
 
@@ -158,7 +169,24 @@ static void cfg_rear_lcd60_set(int v)
 
 static void cfg_lut_shortcut_set(int v)
 {
+    if (v >= 1 && v <= 6 && a7r3_radial_menu_is_ready() &&
+        a7r3_radial_menu_get_shortcut() == v)
+        a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF);
     a7r3_lut_view_set_shortcut(v);
+}
+
+static void cfg_radial_shortcut_set(int v)
+{
+    if (v != 0 && a7r3_lut_view_is_ready() &&
+        a7r3_lut_view_get_shortcut() == v)
+        a7r3_lut_view_set_shortcut(A7R3_LUTVIEW_SHORTCUT_OFF);
+    if (v != 0 && a7r3_display_cal_is_ready() &&
+        a7r3_display_cal_get_shortcut() == v)
+        a7r3_display_cal_set_shortcut(A7R3_DCAL_SHORTCUT_OFF);
+    if (v >= A7R3_EV_HOLD_FN && v <= A7R3_EV_HOLD_C4 &&
+        a7r3_ev_dial_is_ready() && a7r3_ev_dial_get_hold_key() == v)
+        a7r3_ev_dial_set_hold_key(A7R3_EV_HOLD_OFF);
+    a7r3_radial_menu_set_shortcut(v);
 }
 
 #define DECL_SA_CFG_RW(SUFFIX, ITEM_ID) \
@@ -222,7 +250,8 @@ static const struct cfg_entry g_tbl[] = {
     { "dcal.rgain", -30, 30, r_dcal, dcal_p6, dcal_p6_set },
     { "dcal.ggain", -30, 30, r_dcal, dcal_p7, dcal_p7_set },
     { "dcal.bgain", -30, 30, r_dcal, dcal_p8, dcal_p8_set },
-    { "dcal.shortcut", 0, A7R3_DCAL_SHORTCUT_COUNT - 1, r_dcal, dcal_shortcut, dcal_shortcut_set },
+    { "dcal.shortcut", 0, A7R3_DCAL_SHORTCUT_COUNT - 1, r_dcal, dcal_shortcut, cfg_dcal_shortcut_set },
+    { "radial.shortcut", 0, A7R3_RADIAL_SHORTCUT_COUNT - 1, r_radial, a7r3_radial_menu_get_shortcut, cfg_radial_shortcut_set },
     { "dcal.side", 0, A7R3_DCAL_SIDE_COUNT - 1, r_dcal, dcal_side, dcal_side_set },
     { "dcal.s1_exit", 0, 1, r_dcal, dcal_s1_exit, dcal_s1_exit_set },
     { "dual_hud", 0, 1, r_dual, a7r3_dual_hud_get_enabled, a7r3_dual_hud_set_enabled },
@@ -543,6 +572,14 @@ int a7r3_config_install(void)
                     a7r3_display_cal_get_shortcut() == eh) {
                     a7r3_display_cal_set_shortcut(0);
                     a7r3_log_hex("SDK_CFG_DCAL_CONFLICT_FIX=", (unsigned long)eh);
+                }
+                /* Only the shared physical keys Fn..C4 (1..6) collide.  EV hold
+                 * AEL(7)/REC(8) are different keys from radial centre-long(7),
+                 * so the numeric equality must not clear a valid radial mode. */
+                if (eh >= 1 && eh <= 6 && a7r3_radial_menu_is_ready() &&
+                    a7r3_radial_menu_get_shortcut() == eh) {
+                    a7r3_radial_menu_set_shortcut(A7R3_RADIAL_SHORTCUT_OFF);
+                    a7r3_log_hex("SDK_CFG_RADIAL_CONFLICT_FIX=", (unsigned long)eh);
                 }
             }
             a7r3_log_hex("SDK_CFG_LOAD=", (unsigned long)applied);

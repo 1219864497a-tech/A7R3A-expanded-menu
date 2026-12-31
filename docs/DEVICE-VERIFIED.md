@@ -3,6 +3,10 @@
 > **状态：2026-12-29 最终构建已实机验证。**
 > 本文件是实机验证状态的唯一事实来源。只有“屏幕/声音/镜头动作”被用户确认，
 > 或对应日志/文件证据被明确读取并记录，才算已验证；日志标记不能替代视觉/听觉确认。
+>
+> **阶段 A 进度（2026-12-31）**：A1.1 回放删除确认框保护、A1.2 双显 EVF 路径保护、
+> A2 圆盘快捷菜单（含长按多选择器中央）均已由用户实机确认通过；A2 起结构冲突优先采用
+> V2.22 结构（A2 固定范围不变）。阶段 A 尚未整体签收，未合并 `main`，未进入 Kevin B0。
 
 ## 构建与测试对象
 
@@ -105,7 +109,7 @@ SDK_MT_EN=0x1
   C4 打开原生删除确认框时焦点框/示波器不叠画；确认框打开时按 UP 由原生确认框正常接收，
   不切入示波器页、不出现叠加层；取消后照片未被删除/改动，焦点恢复，再按 UP 可正常
   进入/退出示波器页；无死机、花屏、异常声音、SD 写入或原图被改。
-- 结论：A1.1 实机确认通过。阶段 A 的 A2 尚未完成，阶段 A 未整体签收，未合并 `main`。
+- 结论：A1.1 实机确认通过。阶段 A 整体签收状态见文末 A2 节；未合并 `main`。
 
 ## 阶段 A / A1.2 双显 EVF 路径保护（2026-12-31，用户确认通过）
 
@@ -132,7 +136,51 @@ SDK_MT_EN=0x1
 - 用户确认的实际现象：开启「水平仪与直方图同显」后 LCD 双显正常；切到 EVF 后显示保持
   原厂行为、无黑屏/错位/花屏/卡死；切回 LCD 双显仍正常；LCD/EVF 多次往返稳定；关闭再
   开启仍正常；无异常声音、SD 写入或原图异常，结束后冷启动并确认原生 USBSTOR。
-- 结论：A1.2 实机确认通过。阶段 A 仍需完成 A2 并整体签收；未合并 `main`。
+- 结论：A1.2 实机确认通过。阶段 A 整体签收状态见文末 A2 节；未合并 `main`。
+
+## 阶段 A / A2 圆盘快捷菜单（含长按多选择器中央，2026-12-31，用户确认通过）
+
+| 项 | 值 |
+|---|---|
+| 测试候选 | `C:\dsh workspace\candidates\upstream-sync-a2-radial.so`，2,974,148 B，SHA-256 `9D4AEB738DDC351B90A5504D738F334D863C3859A2C9F26E7091D623108B7CF7` |
+| FL4 | 现有 A7R3A FL4 ABI3 `prebuilt/oneclick-a7r3a-20261226/a7r3_fl4_r3a.ko`，34,652 B，SHA-256 `A54701B4AEADFBA4928A505A352E43718741CA1F2625ECAF10C5362D1DE83978`（未更换 ABI） |
+| 注入门 | `lut,grid,lutdetail,fnswipe,dcal`（标准完整五门，不需 `i1..i7`） |
+| 方式 | 纯 RAM；仓库 `test.ps1 -OneClick` 注入并自动还原 Windows 驱动；未刷写、未固化、未动 `/etc` 或启动链 |
+| 日志证据 | `FL4_READY_5_OF_5`、`SDK_RADIAL_READY=1`、`SDK_RADIAL_INSTALLED=1`、`SDK_DUAL_HOOKS=1`、`SDK_DUAL_PAYLOAD_OK=1`、`SDK_INSTALL_MASK=0x7f`、`SDK_INSTALL_COMPLETE`、`VERDICT: PASS`；无 `SDK_FAULT` |
+| 实机确认 | 用户明确确认 A2 实际验收清单全部正常 |
+
+- 来源与范围：V2.10 `48ea637` 圆盘本体（已含长按多选择器中央 `0x70F8`）按 A2 固定范围
+  裁剪。自 A2 起按用户指示，结构冲突优先采用 V2.22 结构（输入回调顺序、共享键码/标签、
+  配置顺序对齐）；固定五页、新入口仅第 2 页第 6 行、8 个选项含“长按多选择器中央”、
+  不提供 DEXP 槽位且不改 DEXP 门控/默认关闭、不导入 v3.4 槽位编辑、焦点包围侧栏未接入
+  故保持灰显禁用。仅启用 0=LUT 侧栏、2=屏幕校色侧栏、4=焦点包围（禁用）、6=实时示波器开关。
+- 实现：新增圆盘模块/字模/特性头/焦点包围侧栏接口头；输入 mode 7 + radial_raw/key 回调
+  与移除清理；菜单 proc `0x7f7c`、`STR_SYN_RADIAL_SHORTCUT_T/G 0x7f0104e0/e1`、共享
+  `STR_SYN_LUTVIEW_KEY_BASE+7`；配置 `radial.shortcut` 0..7 与 LUT/校色/EV hold 1..6 互斥
+  （AEL(7)/REC(8) 不与中央长按(7) 误冲突）；生命周期位 26 及 `TAB7 -> RADIAL -> DEXP` 拆卸顺序。
+- 离线验证：`tests/test_radial_menu_port.py` 7 项（静态契约 + 真实回调/tick 主机）通过；
+  相关回归 20 模块 303 项通过；`tests/test_lifecycle.c` 通过；`test_dcal_upgrade` 主机
+  harness 改为遵循 `A7R3A_HOST_TMP` 后实际运行通过；`tools/check_release_hashes.py` 通过；
+  候选强未定义符号 0、`runtime-offset gate: PASS`，`-Core` 构建强未定义符号 0。
+- 驱动过程说明：
+  - 自动绑定 `pnputil` 在注入前因证书不受信任失败（exit `2148204809 = 0x800B0109`），
+    未注入任何模块；经用户同意用 `test.ps1 -Arm` + 随包 Zadig 2.8 手动绑定，保存干净
+    原生基线并只读探测 `LIBUSB_OK`（bus 1 / addr 13）。
+  - 第一次注入从非管理员会话运行，相机进入 Service Mode(`054C:0336`) 后无法绑定 libusb0，
+    FL4 准入失败（rc=1、launcher exit 6）；未加载 FL4/.so、相机 RAM 未动。拔电池冷启动
+    相机后在**管理员 PowerShell** 重试成功；结束后驱动自动还原干净原生 USBSTOR。
+  - SetupAPI 在 13:07:09 记录 `Driver 'libusb0' required reboot: Driver did not unload` /
+    `Reboot needed to complete driver update`：注入器给 Service Mode 安装临时 libusb-win32
+    包时试图覆盖被 MSC(`0D99`) 占用的 `libusb0.sys`（Access denied），Windows 标记待重启。
+    相同记录在 A1.2 成功注入（12:45:31）及更早尝试中已存在，并不是 A2 新增；可能与重复
+    绑定后的 PnP 不稳定有关。建议每次注入验证后重启 Windows 清理驱动临时文件，并始终在
+    管理员上下文运行 helper。事故记录：`candidates\a2-driver-bind-incident-20261231.txt`。
+- 用户确认的实际现象：第 2 页第 6 行“圆盘菜单快捷键”8 个选项（含“长按多选择器中央”）；
+  Fn 普通长按呼出/松开执行、短按透传；中央长按呼出后松开保持圆盘，推摇杆选择并松开执行，
+  无选择时再按中央关闭；控制轮只切换可用槽位；无 DEXP 槽位、无槽位编辑；底部焦点包围
+  灰显不可选不可执行；顶部 LUT 侧栏、右侧屏幕校色侧栏、左侧实时示波器开关正常；旧功能
+  回归正常，无异常声音/死机/驱动残留。
+- 结论：A2 实机确认通过。阶段 A 尚未整体签收，未合并 `main`，未进入 Kevin B0。
 
 ## 已知限制 / 未验证项
 

@@ -286,7 +286,8 @@ class DcalUpgradeStatic(unittest.TestCase):
         procs = {}
         for m in re.finditer(r"#define\s+(PROC_ID_EXT_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+)", self.tab):
             procs[m.group(1)] = int(m.group(2), 16)
-        self.assertEqual(procs["PROC_ID_EXT_MAX"], 0x7F7B)
+        # A2 appends the radial-menu shortcut proc at 0x7f7c.
+        self.assertEqual(procs["PROC_ID_EXT_MAX"], 0x7F7C)
         for name, val in NEW_PROCS.items():
             self.assertEqual(procs[name], val)
             others = [v for k, v in procs.items() if k not in (name, "PROC_ID_EXT_MAX")]
@@ -1206,7 +1207,13 @@ class DcalHostHarness(unittest.TestCase):
         zig = _find_zig()
         if not zig:
             raise unittest.SkipTest("no zig compiler found (set ZIG_EXE to run the C harness)")
-        d = ROOT / "build" / "agent-dcal" / "test-tmp" / "harness"
+        override = os.environ.get("A7R3_HOST_TMP")
+        base = (
+            Path(override) / "agent-dcal"
+            if override
+            else ROOT / "build" / "agent-dcal" / "test-tmp"
+        )
+        d = base / "harness"
         d.mkdir(parents=True, exist_ok=True)
         (d / "fake").mkdir(exist_ok=True)
         files = {

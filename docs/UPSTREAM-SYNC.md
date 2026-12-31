@@ -3,7 +3,7 @@
 > 状态（2026-12-31 更新）：双重曝光已恢复到 `feat/upstream-sync`（默认关闭、实验性）。2026-12-30 实机初测发现单拍 + 纯 RAW 门控失败；用户决定**暂缓/忽略门控问题**先继续功能验证，门控修复提示见 [DEXP-GATE-PROMPT.md](DEXP-GATE-PROMPT.md)。
 > 研究详情与证据见 [DEXP-RESEARCH.md](DEXP-RESEARCH.md)。`main` 仍为 `6109234`，未合并、未替换稳定发布件；`prebuilt`/`dist` 未改，仍未实机通过门控。
 >
-> **阶段 A 进度（2026-12-31）**：A1.1 回放删除确认框保护、A1.2 双显 EVF 路径保护均已按 V2 固定参考移植，并经用户实机确认通过；详见下文与 [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md)。A2 尚未完成，阶段 A 未整体签收。
+> **阶段 A 进度（2026-12-31）**：A1.1 回放删除确认框保护、A1.2 双显 EVF 路径保护、A2 圆盘快捷菜单（含长按多选择器中央）均已按 V2 固定参考移植，并经用户实机确认通过；详见下文与 [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md)。A2 起按用户指示对结构冲突优先采用 V2.22 结构（A2 固定范围裁剪不变）。阶段 A 尚未整体签收，未进入 Kevin B0，未合并 `main`。
 
 ## 固定来源
 
@@ -121,6 +121,70 @@
   无 `SDK_FAULT`；结束后驱动回到干净原生 USBSTOR。用户明确确认 A1.2 实机验收清单全部
   正常（详见 [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md)）。
 
+### 阶段 A：A2 圆盘快捷菜单（含长按多选择器中央，实机确认）
+
+- 来源：V2.10 `48ea637` 的 `a7r3_radial_menu.c/.h` 与圆盘字模（该版已含长按多选择器
+  中央 `0x70F8`）。圆盘核心按 A2 批准范围裁剪：不导入 V3.4 槽位编辑/动作表，不提供
+  DEXP 槽位，焦点包围侧栏未接入故保持灰显禁用。用户新增优先级：自 A2 起，遇到与
+  V2.22 的结构冲突优先采用 V2.22 结构；输入回调顺序（`shortcut -> radial_raw ->
+  ev_hold -> dexp -> radial`）、多选择器键码/共享标签与配置顺序已与其对齐，A2 固定
+  范围不变。固定五页、新入口仅在**第 2 页第 6 行**、8 个快捷键选项（含“长按多选择器
+  中央”）、不因圆盘改动 DEXP 门控/默认关闭。
+- 实现：
+  - 新增 `local/modules/a7r3_radial_menu.{c,h}`、`a7r3_radial_menu_font.h`、
+    `local/core/a7r3_features.h`、`a7r3_focus_bracket_view.h`（仅接口头，无实现，由
+    弱桩提供 `is_ready()=0` 等）；输入新增 `A7R3_KEY_MULTI_SELECTOR_ENTER 0x70f8`、
+    mode 7 匹配与 `a7r3_input_set_radial_key_cb`/`a7r3_input_set_radial_raw_cb`。
+  - 圆盘仅启用槽位 0（LUT 侧栏）、2（屏幕校色侧栏）、4（焦点包围侧栏，弱桩禁用）、
+    6（实时示波器开关）；`radial_sector_selectable()` 只允许 active 且 ready 的槽位，
+    不可用槽位记录 `SDK_RADIAL_UNAVAILABLE=` 且不执行。保留 V2.10 450 ms 长按与
+    “长按呼出 → 松开中央保持 → 推摇杆选择/松开执行”；中心再按无高亮关闭。
+  - 菜单新增 `PROC_ID_EXT_RADIAL_SHORTCUT 0x7f7c`（`PROC_ID_EXT_MAX=0x7f7c`）、
+    `STR_SYN_RADIAL_SHORTCUT_T/G = 0x7f0104e0/0x7f0104e1`；共享
+    `STR_SYN_LUTVIEW_KEY_BASE + 7 = "长按多选择器中央"`；第 2 页 `g_p2_nodes[6]`、
+    `g_p2_ptrs[6]`，第 6 行 `g_p2_radial_key` 指向 8 项选项表；getter/setter/两处
+    grayout/`do_reset_all` 均已接入。
+  - 配置：`radial.shortcut`（0..7，`r_radial` 门控）位于 `dcal.shortcut` 之后，与
+    LUT/校色/EV hold 的 1..6 共享键互斥；post-load 冲突修复同样只比较 1..6，EV hold
+    的 AEL(7)/REC(8) 不会误清圆盘“中央长按(7)”。自动保存沿用 live 轮询 + 1.5 s 防抖。
+  - 生命周期：`A7R3A_LIFE_RADIAL = 1u << 26`、`A7R3A_LIFE_ALL = 0x7ffffffu`；
+    full_features 在 DEXP 之后安装圆盘，失败只撤销自身；tick 由
+    `live & A7R3A_LIFE_RADIAL` 门控；teardown 顺序 `TAB7 -> RADIAL -> DEXP -> INPUT/FB_HOOK`。
+  - Core/Release 走 `local/a7r3a_stubs.c` 圆盘/焦点包围侧栏弱桩；`a7r3_v33_compat`
+    不再伪造 `a7r3_radial_menu_is_open`，`a7r3_lv_wave.c` 包含真实头。
+- 离线验证：新增 `tests/test_radial_menu_port.py` 7 项通过（V2.10/A2 范围契约、输入回调
+  顺序、菜单/配置/生命周期接线、字符串唯一性，以及真实回调/tick 主机 harness：Fn
+  450 ms/短按回放、中央长按松开保持/摇杆松开执行/无选择中心点击关闭/控制轮预选、
+  控制轮跳过空槽与禁用槽、不可用槽位 no-op、阻塞条件、remove 清理）。相关回归 20 个
+  模块 303 项全部通过；`tests/test_lifecycle.c` 编译运行 `lifecycle: ok`；
+  `test_dcal_upgrade` 主机 harness 改遵循 `A7R3A_HOST_TMP`（ASCII 缓存）后实际运行通过；
+  `tools/check_release_hashes.py` 通过。候选
+  `C:\dsh workspace\candidates\upstream-sync-a2-radial.so`，2,974,148 B，SHA-256
+  `9D4AEB738DDC351B90A5504D738F334D863C3859A2C9F26E7091D623108B7CF7`；强未定义符号 0，
+  `runtime-offset gate: PASS`；`-Core` 构建强未定义符号 0。
+- 实机注入：标准完整五门 `lut,grid,lutdetail,fnswipe,dcal`，现有 A7R3A FL4 ABI3
+  `A54701B4…`，纯 RAM。Windows 自动绑定再次因证书不受信任（`pnputil` exit
+  `2148204809 = 0x800B0109`）在注入前失败，未注入任何模块；按用户同意改用
+  `test.ps1 -Arm` + 随包 Zadig 2.8 手动绑定，保存干净原生基线、只读 `LIBUSB_OK` 后，
+  在**管理员 PowerShell** 运行 helper 成功：`FL4_READY_5_OF_5`、`SDK_RADIAL_READY=1`、
+  `SDK_RADIAL_INSTALLED=1`、`SDK_DUAL_HOOKS=1`、`SDK_DUAL_PAYLOAD_OK=1`、
+  `SDK_INSTALL_MASK=0x7f`、`SDK_INSTALL_COMPLETE`、`VERDICT: PASS`，无 `SDK_FAULT`；
+  结束后驱动自动还原为干净原生 USBSTOR。
+- 驱动事故与“重启提示”结论：第一次注入尝试从非管理员会话运行，相机进入 Service Mode
+  (`054C:0336`) 后无法绑定 libusb0，FL4 准入失败（rc=1），未加载 FL4/.so、相机 RAM
+  未动；拔电池冷启动相机后在管理员 PowerShell 重试成功。SetupAPI 在 13:07:09 记录
+  `Driver 'libusb0' required reboot: Driver did not unload` / `Reboot needed to complete
+  driver update`：注入器给 Service Mode 安装临时 libusb-win32 包时试图覆盖正被 MSC
+  (`0D99`) 占用的 `libusb0.sys`，Windows 无法卸载而标记待重启。相同记录在 A1.2 成功
+  注入（12:45:31）及更早多次尝试中已存在，并非 A2 新增；可能与反复绑定后的 PnP 不稳定
+  有关，建议每次注入/验收后重启 Windows 清理待处理驱动文件，并始终从管理员上下文运行
+  helper。事故记录：`C:\dsh workspace\candidates\a2-driver-bind-incident-20261231.txt`。
+- 实机确认：用户明确确认 A2 验收清单全部正常（固定五页/第 2 页第 6 行/8 选项含长按
+  多选择器中央、Fn 普通长按、中央长按松开保持→摇杆选择/松开执行、控制轮仅切可用槽位、
+  无 DEXP 槽位、底部焦点包围灰显禁用、顶部 LUT/右侧校色/左侧示波器可用、无槽位编辑、
+  旧功能回归正常）。结论：A2 实机确认通过；阶段 A 未整体签收，未合并 `main`，未进入
+  Kevin B0。报告：`C:\dsh workspace\candidates\upstream-sync-a2-radial-report.md`。
+
 - **纯整数 JPEG 编解码器（双重曝光前置件）**：原文导入 V2.10 的
   `a7r3_sw_jpeg.c/.h`（SHA-256 `3b4d1d65…b4afb3` / `8af23ab9…3da64`），
   使用 64×32 平面 YCbCr 4:2:2 样本完成编码→SOI/SOF0/EOI 检查→解码往返，
@@ -217,7 +281,11 @@
 
 ### 当前支线检查结果
 
-- 完整候选 `upstream-sync-dexp.so`：2,933,376 B，SHA-256
+- A2 最新候选 `upstream-sync-a2-radial.so`：2,974,148 B，SHA-256
+  `9D4AEB738DDC351B90A5504D738F334D863C3859A2C9F26E7091D623108B7CF7`，强未定义符号 0，
+  `runtime-offset gate: PASS`，Core 构建强未定义符号 0；新增 7 项圆盘测试、相关回归
+  303 项通过；实机 5/5 FL4 准入与 A2 注入通过并已由用户验收确认。
+- 历史 DEXP 候选 `upstream-sync-dexp.so`：2,933,376 B，SHA-256
   `92278e709d775fe0595e8739fadc8acce6d60f8e1eb57e37ce5058483ac75bd6`，强未定义符号 0，
   固定 `rt_map` 的调用审计通过，`tests/test_lifecycle.c` 通过。
 - 本轮相关离线测试 156 项中，除 `test_dcal_upgrade` 的 C harness 因本机 Zig 缓存
@@ -250,5 +318,7 @@
 2. 机内双重曝光已恢复到 `feat/upstream-sync`（默认关闭、实验性）；单拍 + 纯 RAW 门控失败暂缓/忽略，后续按 [DEXP-GATE-PROMPT.md](DEXP-GATE-PROMPT.md) 调研修复；未通过门控前不得合并 `main`。
 3. 合并新 FL4 能力（原生 4:3、扩展长曝、视频、新版 LUT）并回归本地独有能力。
 4. 全部实机验收后再提升发布与合并 `main`。
+5. 阶段 A 的 A1.1/A1.2/A2 均已实机确认；阶段 A 是否还有后续项及整体签收由用户明确决定。
+   未获明确签收前不得进入 Kevin B0，不得合并 `main`。
 
 本文件只记录支线新增验证范围；其余未列出的功能不默认算作本轮通过，整体仍未完成合并。
