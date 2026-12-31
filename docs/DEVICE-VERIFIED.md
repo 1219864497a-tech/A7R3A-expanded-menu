@@ -105,8 +105,34 @@ SDK_MT_EN=0x1
   C4 打开原生删除确认框时焦点框/示波器不叠画；确认框打开时按 UP 由原生确认框正常接收，
   不切入示波器页、不出现叠加层；取消后照片未被删除/改动，焦点恢复，再按 UP 可正常
   进入/退出示波器页；无死机、花屏、异常声音、SD 写入或原图被改。
-- 结论：A1.1 实机确认通过。阶段 A 的 A1.2、A2 尚未开始，阶段 A 未整体签收，未合并
-  `main`。
+- 结论：A1.1 实机确认通过。阶段 A 的 A2 尚未完成，阶段 A 未整体签收，未合并 `main`。
+
+## 阶段 A / A1.2 双显 EVF 路径保护（2026-12-31，用户确认通过）
+
+| 项 | 值 |
+|---|---|
+| 测试候选 | `C:\dsh workspace\candidates\upstream-sync-a12-evfguard.so`，2,933,744 B，SHA-256 `3EC5E2CC46FA578B49ECFEEADB3DE02F97C9D2716C66510F8EDC53AD7799717A` |
+| FL4 | 现有 A7R3A FL4 ABI3 `prebuilt/oneclick-a7r3a-20261226/a7r3_fl4_r3a.ko`，34,652 B，SHA-256 `A54701B4AEADFBA4928A505A352E43718741CA1F2625ECAF10C5362D1DE83978`（未更换 ABI） |
+| 注入门 | `lut,grid,lutdetail,fnswipe,dcal`（标准完整五门，不需 `i1..i7`） |
+| 方式 | 纯 RAM；仓库 `test.ps1 -OneClick` 注入并自动还原 Windows 驱动；未刷写、未固化、未动 `/etc` 或启动链 |
+| 日志证据 | `FL4_READY_5_OF_5`、`SDK_DUAL_HOOKS=1`、`SDK_DUAL_PAYLOAD_OK=1`、`SDK_INSTALL_COMPLETE`、`VERDICT: PASS`；无 `SDK_FAULT` |
+| 实机确认 | 用户明确确认 A1.2 实际验收清单全部正常 |
+
+- 实现：仅移植 V2 `67b4084`（导入 Kevin `0a4579b`）的 dual_hud EVF 路径保护到现有
+  A7R3A V1 双显载荷；载荷替换、原始直方图路由与 Gate1 限定 LCD，EVF 保留原厂路由。
+  A7R3A `switchLcdDisp` 偏移 `0x1B1F76 / 0x1B1F94` 已由 `recovered_p5` 带入生成树并
+  核对；未移植 WB/PTP RAW/LIRO/DMA 等其它 v3.4 内容。
+- 驱动过程说明：本机 Windows 自动绑定连续两次在 `pnputil` 阶段因设备重启超时挂起
+  （SetupAPI `Query-remove/Start ... Device install process timeout exceeded 0x000005B4`；
+  两次均在 FL4/.so 注入前中止，相机 RAM 未被改动）。经用户明确同意，改用仓库
+  `test.ps1 -Arm` 启动随包 Zadig 2.8 手动绑定 `libusb-win32 1.2.7.3`，并在绑定前保存
+  干净原生驱动所有权基线；只读探测 `LIBUSB_OK bus 1 / addr 8` 后，`test.ps1 -OneClick`
+  正常完成注入与还原。事故与恢复记录见工作区
+  `candidates\a12-driver-bind-incident-20261231.txt`。
+- 用户确认的实际现象：开启「水平仪与直方图同显」后 LCD 双显正常；切到 EVF 后显示保持
+  原厂行为、无黑屏/错位/花屏/卡死；切回 LCD 双显仍正常；LCD/EVF 多次往返稳定；关闭再
+  开启仍正常；无异常声音、SD 写入或原图异常，结束后冷启动并确认原生 USBSTOR。
+- 结论：A1.2 实机确认通过。阶段 A 仍需完成 A2 并整体签收；未合并 `main`。
 
 ## 已知限制 / 未验证项
 

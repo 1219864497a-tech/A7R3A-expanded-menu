@@ -3,17 +3,18 @@
 > 状态（2026-12-31 更新）：双重曝光已恢复到 `feat/upstream-sync`（默认关闭、实验性）。2026-12-30 实机初测发现单拍 + 纯 RAW 门控失败；用户决定**暂缓/忽略门控问题**先继续功能验证，门控修复提示见 [DEXP-GATE-PROMPT.md](DEXP-GATE-PROMPT.md)。
 > 研究详情与证据见 [DEXP-RESEARCH.md](DEXP-RESEARCH.md)。`main` 仍为 `6109234`，未合并、未替换稳定发布件；`prebuilt`/`dist` 未改，仍未实机通过门控。
 >
-> **阶段 A 进度（2026-12-31）**：A1.1 回放删除确认框保护已按 V2 `2c4e082` 移植，并经用户实机确认通过；详见下文与 [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md)。A1.2 与 A2 尚未开始，阶段 A 未整体签收。
+> **阶段 A 进度（2026-12-31）**：A1.1 回放删除确认框保护、A1.2 双显 EVF 路径保护均已按 V2 固定参考移植，并经用户实机确认通过；详见下文与 [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md)。A2 尚未完成，阶段 A 未整体签收。
 
 ## 固定来源
 
 | 来源 | 提交 | 用途 |
 |---|---|---|
-| V2 发布 tag `V2.10` | `48ea637f06a491c958b2825aab83631fdef39ee0` | 本次同步的 A7R3A 已验证基线 |
+| V2 发布 tag `V2.10` | `48ea637f06a491c958b2825aab83631fdef39ee0` | 先前同步的 A7R3A 已验证基线 |
+| V2 `V2.22fix` 固定参考 | `782a94716180e4b265662dd375366b34ce529b10` | 阶段 A 固定参考；只按用户批准范围移植提交，不整体纳入 |
 | Kevin `v3.3`（V2.10 所记录的上游） | `8edba593eebd1e2dd37880c0605f53574af8b410` | 功能来源与署名 |
-| V2 `main` / v3.4 WIP | 不固定、不纳入 | WB、USB RAW、LIRO 等仍未完成 A7R3A 验收 |
+| V2 `main` / v3.4 WIP | 不整体纳入 | WB、USB RAW、LIRO 等仍排除在本轮之外 |
 
-对照源码只放在工作区的 `upstream-refs/v2-10`，不是构建依赖，也不会被注入。
+对照源码只放在工作区的 `upstream-refs/v2-10` 与 `upstream-refs/v2-latest`，不是构建依赖，也不会被注入。
 许可仍是 GPL-3.0-only；V2 移植代码保留上游署名与来源。
 
 ## 支线规则
@@ -94,6 +95,32 @@
   明确选择 A，额外使用 `i1..i7` 门使其安装；测试门为
   `lut,grid,lutdetail,fnswipe,dcal,i1,i2,i3,i4,i5,i6,i7`。仍使用现有 A7R3A FL4 ABI3
   `A54701B4…`，纯 RAM，不刷写、不固化。
+
+### 阶段 A：A1.2 双显 EVF 路径保护（实机确认）
+
+- 来源：V2 提交 `67b40844cd3b4d6340e677806cf15e5631807c1b` 中导入 Kevin `0a4579b` 的
+  `a7r3_dual_hud.c` EVF 路径保护；只移植设备隔离逻辑，不带入 WB/PTP RAW/LIRO/DMA 等
+  其它 v3.4 改动，保留本地 A7R3A V1 双显载荷（2380 B）。
+- 适配：`vendor/upstream-src/modules/a7r3_dual_hud.c` 增加 `g_cur_dev`（0=LCD、1=EVF、
+  2=PB），仅在 `VU2_SWITCH_RAW_RET`/`VU2_SWITCH_PICK_RET` 调用点更新；只允许 LCD 做
+  Level 载荷替换、原始直方图重定向与 Gate1；插件自己的 `WID_NEW_MASTER -> WID_ROOT_MASTER`
+  始终映射。`tools/recovered_p5/offsets.h` 增加 A7R3A 调用点偏移 `VU2_SWITCH_RAW_RET`
+  `0x001B1F76`、`VU2_SWITCH_PICK_RET` `0x001B1F94`（R3 +0x70），来源为
+  `tools/carry_map.json` 中的 `r3a-libs 2026-12-23` 证据。
+- 离线验证：新增 `tests/test_dual_hud_evf_guard.py` 6 项（源/偏移契约 + 真实路由主机
+  harness）通过；相关回归 213 项通过；`check_release_hashes.py` 通过。候选
+  `C:\dsh workspace\candidates\upstream-sync-a12-evfguard.so`，2,933,744 B，SHA-256
+  `3EC5E2CC46FA578B49ECFEEADB3DE02F97C9D2716C66510F8EDC53AD7799717A`，强未定义符号 0，
+  `runtime-offset gate: PASS`。
+- 实机：使用标准完整五门 `lut,grid,lutdetail,fnswipe,dcal`（A1.2 不需 `i1..i7`），现有
+  FL4 ABI3 `A54701B4…`，纯 RAM。本机 Windows 自动绑定曾两次卡在 PnP 设备重启（SetupAPI
+  `0x000005B4`，均发生在注入前、相机 RAM 未动）；经用户明确同意改用仓库 `test.ps1 -Arm`
+  启动随包 Zadig 2.8 手动绑定，先保存干净原生驱动基线并只读探测 `LIBUSB_OK`，再执行
+  `test.ps1 -OneClick` 完成注入与自动还原。日志确认 `FL4_READY_5_OF_5`、
+  `SDK_DUAL_HOOKS=1`、`SDK_DUAL_PAYLOAD_OK=1`、`SDK_INSTALL_COMPLETE`、`VERDICT: PASS`，
+  无 `SDK_FAULT`；结束后驱动回到干净原生 USBSTOR。用户明确确认 A1.2 实机验收清单全部
+  正常（详见 [DEVICE-VERIFIED.md](DEVICE-VERIFIED.md)）。
+
 - **纯整数 JPEG 编解码器（双重曝光前置件）**：原文导入 V2.10 的
   `a7r3_sw_jpeg.c/.h`（SHA-256 `3b4d1d65…b4afb3` / `8af23ab9…3da64`），
   使用 64×32 平面 YCbCr 4:2:2 样本完成编码→SOI/SOF0/EOI 检查→解码往返，

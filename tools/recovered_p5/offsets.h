@@ -17,6 +17,8 @@
 
 #define LIBOBJ_PARSER_CALL_RET  0x0059FF4AUL
 #define VU2_LEVEL_ROUTE_REAL    0x0017A121UL
+#define VU2_SWITCH_RAW_RET      0x001B1F76UL /* A7R3A: switchLcdDisp raw-mode call site (R3 +0x70) */
+#define VU2_SWITCH_PICK_RET     0x001B1F94UL /* A7R3A: switchLcdDisp layout-picker call site (R3 +0x70) */
 #define VU2_GATE1_CALL_RET      0x001AE7FCUL
 
 #define VU2_GRID_VT_DTOR1       0x0089BB78UL

@@ -17,6 +17,8 @@
 #define VU2_GET_LAYOUT_REAL     0x0029c411UL /* Thumb */
 #define VU2_LEVEL_ROUTE_SLOT    0x008602d4UL
 #define VU2_LEVEL_ROUTE_REAL    0x0017a0b1UL /* Thumb */
+#define VU2_SWITCH_PICK_RET     0x001b1f24UL /* switchLcdDisp layout picker */
+#define VU2_SWITCH_RAW_RET      0x001b1f06UL /* raw mode query to leave untouched */
 #define VU2_GATE1_CALL_RET      0x001ae78cUL /* Gate 1: blx UserGetLayoutMode */
 
 #define RES_ID_LEVEL_OUTER      0x02008029u
@@ -66,6 +68,7 @@ static volatile int g_dual_installed;
 static volatile int g_dual_enabled;
 static volatile int g_dual_ever_parsed;
 static volatile int g_real_mode = -1;
+static volatile int g_cur_dev = -1; /* 0=LCD, 1=EVF, 2=PB; guard dual-HUD hooks to LCD only */
 
 static volatile unsigned g_parse_hits;
 static volatile unsigned g_gate1_hits;
@@ -137,6 +140,7 @@ static unsigned dual_get_res_id_hook(void *rec_ptr)
 
     if (g_dual_has_payload &&
         g_dual_enabled &&
+        g_cur_dev == 0 &&
         res_id == RES_ID_LEVEL_OUTER &&
         (lr & ~1UL) == (g_obj_base + LIBOBJ_PARSER_CALL_RET) &&
         rec_ptr != NULL) {
@@ -185,13 +189,15 @@ __attribute__((noinline))
 static int dual_level_route_hook(void *self, unsigned widget_id, unsigned *out_master_id)
 {
     if (g_dual_has_payload && (g_dual_enabled || g_dual_ever_parsed) && out_master_id != NULL) {
-        if (widget_id == WID_HISTOGRAM) {
-            *out_master_id = WID_NEW_MASTER;
+        /* Cloned widget IDs only ever exist in our LCD payload. */
+        if (widget_id == WID_NEW_MASTER) {
+            *out_master_id = WID_ROOT_MASTER;
             g_route_hits++;
             return 0;
         }
-        if (widget_id == WID_NEW_MASTER) {
-            *out_master_id = WID_ROOT_MASTER;
+        /* Never hijack stock EVF (dev != 0) Histogram / Level routing. */
+        if (g_cur_dev == 0 && widget_id == WID_HISTOGRAM) {
+            *out_master_id = WID_NEW_MASTER;
             g_route_hits++;
             return 0;
         }
@@ -203,16 +209,24 @@ __attribute__((noinline))
 static int dual_get_layout_mode_hook(void *self, int dev)
 {
     unsigned long lr = (unsigned long)(uintptr_t)__builtin_return_address(0);
+    unsigned long pc = lr & ~1UL;
     int mode = g_real_get_layout_mode(self, dev);
 
-    g_real_mode = mode;
     if (dev == 2)
         a7r3_pb_focus_on_disp_mode(mode);
 
+    if (pc == (g_vu2_base + VU2_SWITCH_RAW_RET) ||
+        pc == (g_vu2_base + VU2_SWITCH_PICK_RET)) {
+        g_cur_dev = dev;
+        if (dev == 0)
+            g_real_mode = mode;
+    }
+
     if (g_dual_has_payload &&
         g_dual_enabled &&
+        dev == 0 &&
         mode == 4 &&
-        (lr & ~1UL) == (g_vu2_base + VU2_GATE1_CALL_RET)) {
+        pc == (g_vu2_base + VU2_GATE1_CALL_RET)) {
         g_gate1_hits++;
         return 5;
     }
